@@ -15,6 +15,15 @@ const exposed = [dsn, 'loom_reader', 'p%40ss-fixture', 'p@ss-fixture', 'fixture-
 function fixture(t: TestContext) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'loom-dbhub-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // Real installations in the user's home and PATH must not affect missing-runtime fixtures.
+  const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, PATH: process.env.PATH };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, { HOME: root, USERPROFILE: root, PATH: '' });
   const project = path.join(root, 'host');
   fs.mkdirSync(project);
   const settings = path.join(root, 'config');
@@ -24,12 +33,12 @@ function fixture(t: TestContext) {
   const entryDir = path.join(cache, 'runtime', 'node_modules', '@bytebase', 'dbhub');
   const command = (command: string, props: Record<string, unknown> = {}) => market.command({ command, id: 'dbhub', ...props });
   const set = (key: string, value: unknown) => command('plugin_config_set', { key, value });
-  return { workspace, project, settings, cache, entryDir, market, command, set };
+  return { root, workspace, project, settings, cache, entryDir, market, command, set };
 }
 
 function installFixture(entryDir: string, source: string) {
   fs.mkdirSync(path.join(entryDir, 'dist'), { recursive: true });
-  fs.writeFileSync(path.join(entryDir, 'package.json'), JSON.stringify({ type: 'module', version: '2.1.0' }));
+  fs.writeFileSync(path.join(entryDir, 'package.json'), JSON.stringify({ name: '@bytebase/dbhub', type: 'module', version: '2.1.0', bin: 'dist/index.js' }));
   fs.writeFileSync(path.join(entryDir, 'dist', 'index.js'), source);
 }
 
@@ -53,11 +62,18 @@ test('doctor checks dependency and DSN status and keeps the credential in privat
   const { command, set, settings, project, entryDir, workspace } = fixture(t);
   const missing = await command('plugin_doctor');
   assert.ok(!missing.ok && missing.doctor);
-  assert.match(missing.doctor.checks.find(check => check.key === 'dbhub')?.installCmd ?? '', /@bytebase\/dbhub@2\.1\.0/);
-  assert.equal(missing.doctor.checks.find(check => check.key === 'dsn')?.status, 'warn');
+  assert.equal(missing.doctor.checks.find(check => check.key === 'dbhub')?.status, 'fail');
+  assert.equal(missing.doctor.checks.find(check => check.key === 'dbhub')?.missingRequired, 'component');
+  assert.doesNotMatch(JSON.stringify(missing.doctor), /installCmd|npm|npx/);
+  assert.equal(missing.doctor.checks.find(check => check.key === 'dsn')?.status, 'fail');
+  assert.equal(missing.doctor.checks.find(check => check.key === 'dsn')?.missingRequired, 'configuration');
   assert.equal((await set('dsn', 'bad-input:' + dsn)).ok, false);
   assert.equal((await set('dbType', 'mongo')).ok, false);
   assert.equal((await set('queryTimeoutMs', 0)).ok, false);
+  assert.equal((await set('dsn', dsn)).ok, true);
+  const inferred = await command('plugin_doctor');
+  assert.ok(!inferred.ok && inferred.doctor);
+  assert.equal(inferred.doctor.checks.find(check => check.key === 'dsn')?.status, 'pass');
   assert.equal((await set('dbType', 'mysql')).ok, true);
   const saved = await set('dsn', dsn);
   assert.deepEqual(JSON.parse(JSON.stringify(saved)), { ok: true, result: { id: 'dbhub', values: {
@@ -66,12 +82,14 @@ test('doctor checks dependency and DSN status and keeps the credential in privat
   const mismatch = await command('plugin_doctor');
   assert.ok(!mismatch.ok && mismatch.doctor);
   assert.equal(mismatch.doctor.checks.find(check => check.key === 'dsn')?.status, 'fail');
+  assert.equal(mismatch.doctor.checks.find(check => check.key === 'dsn')?.missingRequired, undefined);
   installFixture(entryDir, '');
   await set('dbType', 'postgres');
   const doctor = await command('plugin_doctor');
   const checks = doctor.ok && 'checks' in doctor.result ? doctor.result.checks : !doctor.ok ? doctor.doctor?.checks : [];
   assert.equal(checks?.find(check => check.key === 'dsn')?.status, 'pass');
   assert.equal(checks?.find(check => check.key === 'dbhub')?.status, 'pass');
+  assert.equal(checks?.find(check => check.key === 'dbhub')?.missingRequired, undefined);
   for (const output of [saved, mismatch, doctor, await command('plugin_logs'), await command('plugin_status')]) {
     assert.ok(exposed.every(secret => !JSON.stringify(output).includes(secret)));
   }
@@ -82,6 +100,34 @@ test('doctor checks dependency and DSN status and keeps the credential in privat
   assert.deepEqual(fs.readdirSync(project), []);
   assert.throws(() => parsePluginArgs(['config', 'set', 'dbhub', '--key', 'dsn', '--value', dsn]), { code: 'INVALID_PLUGIN_REQUEST' });
   assert.equal(parsePluginArgs(['config', 'set', 'dbhub', '--key', 'dsn', '--stdin']).fromStdin, true);
+});
+
+test('managed DBHub requires the pinned version, preserves DSN checks and reuses existing runtimes', async t => {
+  const { command, root, cache, entryDir } = fixture(t);
+  const base = path.join(root, '.config', 'quiteer-loom', 'tools', 'plugin-resources', 'dbhub');
+  const sha256 = 'a'.repeat(64);
+  const resource = path.join(base, sha256);
+  const pkg = path.join(resource, 'node_modules', '@bytebase', 'dbhub');
+  installFixture(pkg, '');
+  fs.writeFileSync(path.join(base, 'active.json'), JSON.stringify({ active: sha256 }));
+  fs.writeFileSync(path.join(resource, '.installed.json'), JSON.stringify({
+    id: 'dbhub', version: '2.1.0', target: process.platform + '-' + process.arch, sha256,
+  }));
+  const check = async () => {
+    const result = await command('plugin_doctor');
+    const checks = result.ok && 'checks' in result.result ? result.result.checks : !result.ok ? result.doctor?.checks : [];
+    assert.equal(checks?.find(check => check.key === 'dsn')?.status, 'fail');
+    assert.equal(checks?.find(check => check.key === 'dsn')?.missingRequired, 'configuration');
+    return checks?.find(check => check.key === 'dbhub')?.status;
+  };
+  assert.equal(await check(), 'pass');
+  assert.equal(fs.existsSync(path.join(cache, 'runtime')), false);
+  fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({
+    name: '@bytebase/dbhub', version: '2.0.0', bin: 'dist/index.js',
+  }));
+  assert.equal(await check(), 'fail');
+  installFixture(entryDir, '');
+  assert.equal(await check(), 'pass');
 });
 
 test('the bridge launches with --readonly, exposes only metadata and redacts credential fragments', async t => {

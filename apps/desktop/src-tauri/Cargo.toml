@@ -1,6 +1,6 @@
 [package]
 name = "quiteer-desktop"
-version = "0.3.9"
+version = "0.4.0"
 edition = "2021"
 description = "Quiteer Loom — Modular AI Shadow Toolchain Desktop Workbench (Tauri 2)"
 
@@ -23,6 +23,9 @@ shadow-core = { path = "../../../crates/shadow-core" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 tauri-plugin-updater = "2"
 tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39.1"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }

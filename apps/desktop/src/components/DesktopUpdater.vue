@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { Channel, invoke } from '@tauri-apps/api/core';
-import { SButton, SDialog } from '@vean/ui';
+import { SButton, SDialog, SIcon } from '@vean/ui';
+import { pluginIcon } from './plugins/pluginIcons';
 import { isTauriRuntime } from '../composables/useShadowBridge';
 
 type Phase = 'idle' | 'checking' | 'current' | 'unconfigured' | 'available' | 'downloading' | 'ready' | 'installing' | 'failed';
@@ -52,7 +53,11 @@ onMounted(() => void check());
 </script>
 
 <template>
-  <SButton :variant="phase === 'available' || phase === 'ready' ? 'outline' : 'pure'" size="sm" @click="show">{{ label }}</SButton>
+  <SButton v-if="release?.version && (busy || phase === 'available' || phase === 'ready')" class="loom-update"
+    :aria-label="label" :title="label" variant="outline" size="sm" @click="show">
+    <SIcon :icon="pluginIcon('lucide:refresh-cw')" aria-hidden="true" />
+    <span class="loom-update-label">{{ label }}</span>
+  </SButton>
   <SDialog :open="open" title="Quiteer Loom 软件更新" :description="release ? '当前版本 ' + release.current : '检查正式发布版本'" @update:open="open = $event">
     <div class="update-status" role="status" aria-live="polite">
       <p v-if="phase === 'checking'">正在检查新版本…</p>

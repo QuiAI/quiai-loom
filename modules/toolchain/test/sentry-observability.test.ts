@@ -24,12 +24,17 @@ test('Sentry lifecycle, scoped GETs, release filtering and deterministic redacte
   const id = 'sentry-observability';
   const token = 'sensitive-test-token';
   const captured: URL[] = [];
+  let deniedStatus = 0;
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://localhost');
     captured.push(url);
     assert.equal(req.method, 'GET');
     if (req.headers.authorization !== 'Bearer ' + token) {
       res.writeHead(401).end(token);
+      return;
+    }
+    if (deniedStatus && url.pathname === '/api/0/projects/org/ui/issues/') {
+      res.writeHead(deniedStatus).end(token);
       return;
     }
     const issue = { id: '19', project: { slug: 'backend' }, title: token, status: 'unresolved',
@@ -57,14 +62,26 @@ test('Sentry lifecycle, scoped GETs, release filtering and deterministic redacte
     assert.ok(!JSON.stringify(result).includes(token));
     return result;
   };
+  const missing = await call('plugin_doctor');
+  assert.ok(!missing.ok && missing.doctor);
+  assert.equal(missing.doctor.checks[0].missingRequired, 'configuration');
+  assert.equal(captured.length, 0);
   for (const [key, value] of Object.entries({ baseUrl: 'http://127.0.0.1:' + address.port,
     orgSlug: 'org', projectSlug: 'ui, backend', environment: 'production', authToken: 'wrong' })) {
     assert.ok((await call('plugin_config_set', { key, value })).ok);
   }
-  assert.equal((await call('plugin_doctor')).ok, false);
+  const denied = await call('plugin_doctor');
+  assert.ok(!denied.ok && denied.doctor);
+  assert.equal(denied.doctor.checks[0].detail, 'Sentry HTTP 401');
+  assert.equal(denied.doctor.checks[0].missingRequired, undefined);
   await call('plugin_config_set', { key: 'authToken', value: '' });
   const envToken = process.env.SENTRY_AUTH_TOKEN;
   try {
+    delete process.env.SENTRY_AUTH_TOKEN;
+    const noToken = await call('plugin_doctor');
+    assert.ok(!noToken.ok && noToken.doctor);
+    assert.equal(noToken.doctor.checks[0].missingRequired, 'configuration');
+    assert.equal(captured.length, 1);
     process.env.SENTRY_AUTH_TOKEN = token;
     assert.ok((await call('plugin_doctor')).ok);
   } finally {
@@ -76,6 +93,7 @@ test('Sentry lifecycle, scoped GETs, release filtering and deterministic redacte
   const query = (action: string, input = {}) => call('plugin_sentry', { action, input });
   assert.equal((await query('sentry_list_issues')).ok, false);
   await call('plugin_enable');
+  assert.equal((await call('plugin_sentry', { action: 'sentry_list_issues', caller: 'mcp', input: {} })).ok, false);
   const listed = await query('sentry_list_issues', { sort: 'freq' });
   assert.ok(listed.ok && 'issues' in listed.result && listed.result.issues?.length === 1);
   assert.equal(captured.at(-1)?.searchParams.get('sort'), 'freq');
@@ -95,6 +113,28 @@ test('Sentry lifecycle, scoped GETs, release filtering and deterministic redacte
   assert.deepEqual(packet.breadcrumbs.map((b: {message:string}) => b.message), Array.from({length:20}, (_,i) => String(i+2)));
   assert.deepEqual([packet.os,packet.runtime,packet.release], ['Linux','node','v1']);
   assert.deepEqual(await query('recent'), listed);
+  deniedStatus = 403;
+  const deniedIssues = await call('plugin_doctor', { disableMissing: true });
+  assert.ok(!deniedIssues.ok && deniedIssues.doctor && !deniedIssues.toggle);
+  assert.equal(deniedIssues.doctor.checks[0].status, 'pass');
+  const issuesCheck = deniedIssues.doctor.checks.find(c => c.key === 'issues');
+  assert.equal(issuesCheck?.status, 'fail');
+  assert.match(issuesCheck?.detail ?? '', /ui.*403.*event:read/);
+  assert.equal(issuesCheck?.missingRequired, undefined);
+  for (let i = 0; i < 4; i++) {
+    const forbidden = await query('sentry_list_issues');
+    assert.ok(!forbidden.ok && forbidden.incomplete && forbidden.code === 'PLUGIN_ACCESS_DENIED');
+    assert.match(forbidden.message, /403.*event:read/);
+  }
+  deniedStatus = 401;
+  const expired = await query('sentry_list_issues');
+  assert.ok(!expired.ok && expired.code === 'PLUGIN_AUTH_REQUIRED');
+  assert.equal(market.runtime.state(id).consecutiveFailures, 0);
+  assert.deepEqual(await query('recent'), listed);
+  deniedStatus = 0;
+  assert.ok((await call('plugin_config_set', { key: 'environment', value: '' })).ok);
+  assert.ok((await query('sentry_list_issues')).ok);
+  assert.equal(captured.at(-1)?.searchParams.has('environment'), false);
   for (const name of ['plugin_logs','plugin_status','plugin_config_get','plugin_cache_clear','plugin_recover','plugin_disable'])
     assert.ok((await call(name)).ok);
   assert.deepEqual(fs.readdirSync(project), []);
@@ -102,7 +142,7 @@ test('Sentry lifecycle, scoped GETs, release filtering and deterministic redacte
   assert.ok(parsePluginArgs(['config','set',id,'--key','authToken','--stdin']).fromStdin);
 });
 
-test('one MCP session follows project enable and disable changes', async t => {
+test('Sentry remains CLI-only across enable and disable in an MCP session', async t => {
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
   const { setTimeout: delay } = await import('node:timers/promises');
@@ -121,11 +161,7 @@ test('one MCP session follows project enable and disable changes', async t => {
   assert.equal((await names()).length, 0);
   for (const enabled of [true,false]) {
     assert.ok((await market.command({ command: enabled ? 'plugin_enable' : 'plugin_disable', id: 'sentry-observability' })).ok);
-    const deadline = Date.now() + 6000;
-    const count = enabled ? 3 : 0;
-    while ((await names()).length !== count && Date.now() < deadline) await delay(100);
-    const tools = await names();
-    assert.equal(tools.length, count);
-    assert.ok(tools.every(tool => tool.annotations?.readOnlyHint));
+    await delay(350);
+    assert.equal((await names()).length, 0);
   }
 });

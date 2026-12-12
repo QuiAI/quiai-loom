@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
   AgentCaller,
+  IpcMethod,
   DaemonHealthResult,
   GetDiagnosticsParams,
   GetDiagnosticsResult,
@@ -30,8 +31,9 @@ import { parsePorcelainV1Z } from '../tools/git-porcelain.js';
 import { generateReleaseNotes } from '../tools/release-notes.js';
 import { closeDocumentLogins, type LoginAction } from '../tools/document-session.js';
 import { promptSource, sourceCatalog } from '../tools/source-awareness.js';
-import { deleteConfiguredSource, formatSourcesCompact, manageDocumentLogin, manageLanhuCatalog, listConfiguredSources, pullConfiguredSource, reportBackConfiguredSource, reportBackParams, saveConfiguredSource, type ConfiguredDataSource } from '../tools/sources-registry.js';
-import { ShadowWorkspace } from '../workspace/shadow-workspace.js';
+import { handleGlobalSources, deleteConfiguredSource, formatSourcesCompact, manageDocumentLogin, manageLanhuCatalog, listConfiguredSources, listLocalSources, pullConfiguredSource, reportBackConfiguredSource, reportBackParams, saveConfiguredSource, type ConfiguredDataSource } from '../tools/sources-registry.js';
+import { listAllTodos } from '../tools/all-todos.js';
+import { isGlobalServiceRoot, ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { projectContext, traceOperation } from '../../runtime/operation-history.mjs';
 
 export interface DaemonOptions {
@@ -45,8 +47,15 @@ export interface DaemonOptions {
   vueTscBinary?: string;
 }
 
+// Only personal resources and tools belong to the global service.
+const GLOBAL_METHODS = new Set<IpcMethod>([
+  'health', 'shutdown', 'plugin_command', 'global_sources', 'feishu_table_command',
+  feishuTaskMethods.list, feishuTaskMethods.show, feishuTaskMethods.report,
+  'list_all_todos', 'list_todos', 'add_todo', 'add_todo_once', 'update_todo', 'update_todo_status', 'delete_todo',
+]);
+
 const DIAGNOSTICS_LIFECYCLE_COMMANDS = new Set([
-  'plugin_enable', 'plugin_disable', 'plugin_config_set', 'plugin_cache_clear', 'plugin_restart', 'plugin_recover',
+  'plugin_enable', 'plugin_disable', 'plugin_inherit', 'plugin_config_set', 'plugin_cache_clear', 'plugin_restart', 'plugin_recover',
 ]);
 
 const IGNORED_DIRS = new Set([
@@ -110,6 +119,7 @@ export class ShadowToolchainDaemon {
   private configReloadTimer: NodeJS.Timeout | null = null;
   private startedAt = 0;
   private running = false;
+  private readonly globalService: boolean;
 
   private get market(): PluginMarket {
     return this.pluginMarket ??= new PluginMarket(this.workspace, undefined, {
@@ -125,6 +135,7 @@ export class ShadowToolchainDaemon {
   constructor(options: DaemonOptions) {
     this.options = options;
     this.workspace = new ShadowWorkspace(options.projectRoot, options.cacheBaseDir);
+    this.globalService = isGlobalServiceRoot(this.workspace.paths.projectRoot);
     this.store = new DiagnosticsStore(this.workspace.paths.projectRoot);
     this.telemetry = new TelemetryTracker();
     const actions: Record<string, string> = { create_snapshot: '创建 Git 快照',
@@ -136,7 +147,7 @@ export class ShadowToolchainDaemon {
       const params = (raw || {}) as { taskId?: string; action?: string; version?: number; label?: string };
       const target = [params.taskId, params.action, params.version, params.label].filter(Boolean).join(' ');
       return traceOperation(ctx, actions[method], target, run);
-    });
+    }, this.globalService ? GLOBAL_METHODS : undefined);
     this.registerIpcHandlers();
   }
 
@@ -201,7 +212,7 @@ export class ShadowToolchainDaemon {
 
   private async startFrontendDiagnostics(): Promise<void> {
     this.frontendError = undefined;
-    if (this.options.enableLint === false && this.options.enableTypecheck === false) return;
+    if (this.globalService || (this.options.enableLint === false && this.options.enableTypecheck === false)) return;
     try {
       const settings = this.market.frontendSettings();
       if (!settings) return;
@@ -239,19 +250,25 @@ export class ShadowToolchainDaemon {
   private async runFrontendLint(params: TriggerLintParams): Promise<TriggerLintResult> {
     const engine = this.frontendDiagnostics;
     let result: TriggerLintResult | undefined;
+    let incomplete: PluginError | undefined;
     if (engine) {
       try {
         return await this.market.runtime.execute(FRONTEND_DIAGNOSTICS_ID, 'lint', params.caller ?? 'cli', async ctx => {
           const abort = () => engine.stop();
           ctx.signal.addEventListener('abort', abort, { once: true });
           try {
-            result = await engine.lintFiles(params.files);
-            if (result.lintFailure) throw new PluginError('PLUGIN_CALL_FAILED', result.lintFailure);
+            const { unavailable, ...report } = await engine.lintFiles(params.files);
+            result = report;
+            if (report.lintFailure) {
+              const error = new PluginError('PLUGIN_CALL_FAILED', report.lintFailure);
+              if (unavailable) incomplete = error;
+              throw error;
+            }
             return result;
           } finally {
             ctx.signal.removeEventListener('abort', abort);
           }
-        });
+        }, { countFailure: error => error !== incomplete });
       } catch (error) {
         await this.stopIneligibleFrontend();
         return result ?? { scannedFiles: [], durationMs: 0, lintFailure: error instanceof Error ? error.message : String(error) };
@@ -278,8 +295,9 @@ export class ShadowToolchainDaemon {
     return {
       pid: process.pid,
       runtimePath: fileURLToPath(import.meta.url),
+      scope: this.globalService ? 'global' : 'project',
       ipcMethods: this.ipcServer.registeredMethods(),
-      lanhuCatalogActions: ['get', 'sync', 'select', 'pull', 'refresh', 'enqueue', 'enqueue-refresh', 'retry-failed', 'cancel', 'page'],
+      lanhuCatalogActions: this.globalService ? [] : ['get', 'sync', 'select', 'pull', 'refresh', 'enqueue', 'enqueue-refresh', 'retry-failed', 'confirm-blank', 'cancel', 'page'],
       projectRoot: this.workspace.paths.projectRoot,
       projectHash: this.workspace.paths.projectHash,
       shadowDir: this.workspace.paths.rootDir,
@@ -305,6 +323,10 @@ export class ShadowToolchainDaemon {
 
   private registerIpcHandlers(): void {
     this.ipcServer.register('health', () => this.getHealth());
+    if (this.globalService) {
+      this.ipcServer.register('global_sources', params => handleGlobalSources(this.workspace, params, this.market));
+      this.ipcServer.register('list_all_todos', () => listAllTodos(this.workspace));
+    }
     this.ipcServer.register('plugin_command', async (raw) => {
       try {
         const { id, command } = (raw ?? {}) as { id?: string; command?: string };
@@ -476,6 +498,9 @@ export class ShadowToolchainDaemon {
       this.ipcServer.register(method, async raw => {
         const { runFeishuTask, requireCleanFeishuCheck, FeishuTaskApi, feishuTaskFailure } = await import('../tools/feishu-tasks.js');
         const caller = (raw as { caller?: AgentCaller } | undefined)?.caller;
+        if (this.globalService && (raw as { requireCleanCheck?: boolean })?.requireCleanCheck) {
+          return feishuTaskFailure(new Error('代码验收需要指定工作区。'), 'FEISHU_TASK_INVALID_INPUT');
+        }
         let result: FeishuTaskResult | undefined;
         try {
           return await this.market.runtime.execute(FEISHU_PLUGIN_ID, method, caller ?? 'cli', async ctx => {
@@ -623,7 +648,7 @@ export class ShadowToolchainDaemon {
 
     this.ipcServer.register('list_sources', (rawParams) => {
       const params = (rawParams ?? {}) as { caller?: AgentCaller };
-      const sources = listConfiguredSources(this.workspace);
+      const sources = params.caller === 'desktop' ? listLocalSources(this.workspace) : listConfiguredSources(this.workspace);
       const compactText = formatSourcesCompact(sources);
       if (params.caller && params.caller !== 'desktop') {
         const summary = this.store.summarize();
@@ -655,7 +680,7 @@ export class ShadowToolchainDaemon {
       return manageDocumentLogin(this.workspace, alias, action);
     });
     this.ipcServer.register('lanhu_catalog', async raw => {
-      const params = raw as { alias: string; action: 'get' | 'sync' | 'select' | 'pull' | 'refresh' | 'enqueue' | 'enqueue-refresh' | 'retry-failed' | 'cancel' | 'page'; selectedUrls?: string[]; pageUrl?: string };
+      const params = raw as Parameters<typeof manageLanhuCatalog>[1];
       return manageLanhuCatalog(this.workspace, params, this.market);
     });
 
@@ -945,6 +970,11 @@ export class ShadowToolchainDaemon {
     });
 
     this.ipcServer.register('get_telemetry', async () => {
+      // Polling the dashboard must not walk every compiler dependency when
+      // recorded errors already preclude acceptance. Explicit fresh reads still
+      // check the full program, as does every candidate zero-error result.
+      const errors = this.store.summarize().errorCount;
+      if (errors > 0) return this.telemetry.getSnapshot(errors, false);
       const frontend = this.frontendDiagnostics;
       const freshness = await frontend?.getFreshness(undefined, 0);
       const { typecheck, lint } = this.diagnosticStates();

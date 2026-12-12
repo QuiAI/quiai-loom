@@ -10,7 +10,7 @@ description: 检查 Flutter 设备，连接本机 Dart VM Service，区分已选
 
 ## 依赖
 
-在「插件 → 研发诊断与工具 → Flutter / Dart 调试」打开「环境体检」。需要 Flutter SDK、配套 Dart SDK 和 Dart MCP。VM Service 查询需要 Node.js 22 或更高版本。若守护进程找不到 SDK，在「配置」中把 `flutterBin` 设为 Flutter 可执行文件的完整路径。
+在「插件 → 研发诊断与工具 → Flutter / Dart 调试」打开「环境体检」。需要 Flutter SDK、配套 Dart SDK 和 Dart MCP。VM Service 查询需要 Node.js 22 或更高版本。Loom 可从 `FLUTTER_ROOT/bin` 或 `PATH` 查找 SDK。常规体检无需设备或会话，Harness 可用 `shadow-check plugin flutter-dart doctor --extended --json` 进一步核对设备、客户端和已保存会话。
 
 ## 一步验证
 
@@ -22,11 +22,11 @@ shadow-check plugin flutter-dart devices --json
 
 检查 `devices` 中的名称和 ID。若配置了 `targetDeviceId`，还应看到 `targetAvailable` 为 `true`。
 
-要定位运行时异常，手动启动 `flutter run --print-dtd`。把终端给出的 **Dart VM Service** 本机地址填入 `vmServiceUri`，保留鉴权路径，避免分享完整地址。**Dart Tooling Daemon** 地址供 Dart MCP 客户端使用。依次运行以下查询，先确认 `status` 为 `connected`。
+查询运行时异常时，Harness 可以通过标准输入向以下两条命令分别提供 `flutter run` 返回的本机 **Dart VM Service** 地址。保留鉴权路径，避免写入命令参数。使用已保存会话时省略 `--stdin`。**Dart Tooling Daemon** 地址供 Dart MCP 客户端使用。依次运行以下查询，先确认 `status` 为 `connected`。
 
 ```sh
-shadow-check plugin flutter-dart session-status --json
-shadow-check plugin flutter-dart runtime-errors --json
+shadow-check plugin flutter-dart session-status --stdin --json
+shadow-check plugin flutter-dart runtime-errors --stdin --json
 ```
 
 ## 常见报错

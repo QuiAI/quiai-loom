@@ -228,7 +228,7 @@ export async function scanBranchFileOverlaps(
 ): Promise<BranchOverlapReport> {
   async function gitOutput(cwd: string, args: string[]) {
     signal?.throwIfAborted();
-    const result = await execGit('git', args, { cwd, signal, timeout: 4000, windowsHide: true });
+    const result = await execGit('git', ['--no-optional-locks', ...args], { cwd, signal, timeout: 4000, windowsHide: true });
     return result.stdout;
   }
   const rawWt = await gitOutput(projectRoot, ['worktree', 'list', '--porcelain', '-z']);
@@ -249,6 +249,11 @@ export async function scanBranchFileOverlaps(
     if (!wtPath) throw new Error('无法解析 Git 工作树目录。');
     const branchRef = fields.find(field => field.startsWith('branch '))?.slice(7);
     const branch = branchRef?.replace(/^refs\/heads\//, '') ?? 'detached';
+    if (fields.some(field => field === 'prunable' || field.startsWith('prunable '))) {
+      warnings.push('Git 工作树登记已失效，未扫描：' + wtPath);
+      worktrees.push({ path: wtPath, branch, changedFiles: [] });
+      continue;
+    }
     const files = new Set<string>();
     try {
       const status = await gitOutput(wtPath, ['status', '--porcelain=v1', '--untracked-files=all', '-z']);

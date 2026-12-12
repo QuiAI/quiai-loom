@@ -28,6 +28,11 @@ async function mountDesktop(): Promise<void> {
     void dbSetSetting('desktopTheme', baseline).catch(() => {});
   }
   createApp(App, { hadPreferences }).mount('#app');
+  if (!document.querySelector('#app .desktop-shell')) throw new Error('Desktop shell did not mount');
+  document.getElementById('desktop-startup')?.dispatchEvent(new Event('startup-ready'));
 }
 
-void mountDesktop();
+void mountDesktop().catch(error => {
+  document.getElementById('desktop-startup')?.dispatchEvent(new Event('startup-failed'));
+  console.error('Desktop startup failed', error);
+});

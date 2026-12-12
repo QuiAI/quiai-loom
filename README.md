@@ -19,10 +19,12 @@ Quiteer Loom 是按项目启用插件的本地工作台。团队在桌面整理�
 
 | 分类 | 插件与 ID | 可以核对的结果 |
 | --- | --- | --- |
-| 协作与资料源 | 飞书表格 `quiteer-plugin-feishu-tables`、蓝湖原型 `lanhu-design` | 表格记录、任务包历史、原型页面与失败队列 |
+| 协作与资料源 | 飞书 CLI `quiteer-plugin-feishu-tables`、蓝湖原型 `lanhu-design` | 飞书任务、表格记录、任务包历史、原型页面与失败队列 |
 | AI 接入与知识 | AI 接入 `ai-harness`、Context7 `context7`、Graphify `graphify` | 客户端配置、库文档、项目知识图谱 |
 | 研发诊断与工具 | 前端项目诊断 `frontend-diagnostics`、Flutter / Dart `flutter-dart`、DBHub `dbhub`、Web / Electron 验证 `web-electron-verify` | 本轮错误与覆盖范围、分析结果、数据库结构、页面验证结果 |
 | 研发运维与安全 | Sentry `sentry-observability`、端口雷达 `port-radar`、Git 安全 `git-safety` | 只读事件证据、端口占用者、文件租约和 worktree 重叠 |
+
+在「插件市场 → 飞书 CLI」启用插件后，从「工具 → 飞书 CLI」管理安装、账号和飞书任务。已登记的链接都在「资料库」，按飞书资料、蓝湖原型、接口文档和其他分类。列表默认展示全部工作区，可单独筛选。[飞书使用指南](./apps/docs/guide/harness-workflow.md)
 
 `plugins/antigravity` 是客户端接入包，单独维护。工作区按本地路径区分，插件设置、缓存和客户端配置在工作树外。Git 快照使用独立引用 `refs/quiteer-snapshots/*`。[存储位置](./apps/docs/guide/architecture.md) · [命令与 MCP 对照](./apps/docs/reference/capabilities.md)
 

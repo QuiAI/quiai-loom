@@ -6,14 +6,14 @@ import { PluginError } from '@shadow/protocol';
 import type { PluginCommandName, PluginCommandResult } from '@shadow/protocol';
 import { IpcClient } from '../ipc/client.js';
 import { pluginFailure } from '../plugins/market.js';
-import { ShadowWorkspace } from '../workspace/shadow-workspace.js';
+import { globalServiceRoot, ShadowWorkspace } from '../workspace/shadow-workspace.js';
 
 const aliases = new Map<string, PluginCommandName>([
   ['sentry_list_issues', 'plugin_sentry'], ['sentry_get_crash_packet', 'plugin_sentry'],
   ['sentry_release_regressions', 'plugin_sentry'],
   ['schema', 'plugin_schema'],
   ['list', 'plugin_list'], ['doctor', 'plugin_doctor'],
-  ['enable', 'plugin_enable'], ['disable', 'plugin_disable'],
+  ['enable', 'plugin_enable'], ['disable', 'plugin_disable'], ['inherit', 'plugin_inherit'],
   ['config get', 'plugin_config_get'], ['config set', 'plugin_config_set'],
   ['cache clear', 'plugin_cache_clear'], ['status', 'plugin_status'],
   ['logs', 'plugin_logs'], ['restart', 'plugin_restart'], ['recover', 'plugin_recover'],
@@ -23,12 +23,20 @@ export function parsePluginArgs(argv: string[]) {
   const args = [...argv];
   let action = args.shift();
   if (action && ['graphify', 'context7', 'flutter-dart', 'web-electron-verify'].includes(action)) {
+    const global = args.indexOf('--global');
+    if (global >= 0) {
+      if (action === 'graphify' || action === 'context7' || args.some(arg => /^--project(?:=|$)/.test(arg)) || global !== args.lastIndexOf('--global')) {
+        throw new PluginError('INVALID_PLUGIN_REQUEST', 'Graphify and dependency scans require a workspace. Do not combine --global with --project.');
+      }
+      args.splice(global, 1);
+    }
     const project = args.indexOf('--project');
-    const projectRoot = project < 0 ? process.cwd() : args.splice(project, 2)[1];
+    const projectRoot = global >= 0 ? globalServiceRoot() : project < 0 ? process.cwd() : args.splice(project, 2)[1];
     if (!projectRoot || projectRoot.startsWith('--') || args.includes('--project')) {
       throw new PluginError('INVALID_PLUGIN_REQUEST', 'Invalid --project.');
     }
-    return { projectRoot, fromStdin: false, params: { command: 'plugin_cli' as const, id: action,
+    const fromStdin = action === 'flutter-dart' && ['session-status', 'runtime-errors'].includes(args[0]) && args.includes('--stdin');
+    return { projectRoot, fromStdin, params: { command: 'plugin_cli' as const, id: action,
       args: args.filter(arg => arg !== '--json'), value: undefined as string | undefined } };
   }
   if (action === 'sentry-observability') {
@@ -41,13 +49,14 @@ export function parsePluginArgs(argv: string[]) {
   }
   const command = aliases.get(action === 'config' || action === 'cache' ? action + ' ' + args.shift() : action ?? '');
   const invalid = () => new PluginError('INVALID_PLUGIN_REQUEST',
-    'Usage: loom plugin sentry_list_issues|sentry_get_crash_packet|sentry_release_regressions [filters] --json, or loom plugin list|schema|doctor|enable|disable|config get|config set|cache clear|status|logs|restart|recover [id] [--project dir] --json');
+    'Usage: loom plugin sentry_list_issues|sentry_get_crash_packet|sentry_release_regressions [filters] --json, or loom plugin list|schema|doctor|enable|disable|inherit|config get|config set|cache clear|status|logs|restart|recover [id] [--project dir | --global] [--disable-missing (doctor only)] --json');
   if (!command) throw invalid();
   const id = command === 'plugin_sentry' ? 'sentry-observability' : command === 'plugin_list' || command === 'plugin_status' ? undefined : args.shift();
   if (id?.startsWith('-') || (id === undefined && command !== 'plugin_list' && command !== 'plugin_status')) throw invalid();
 
   const flags = new Map<string, string>();
   const allowed = new Set(['--project', '--json']);
+  if (command !== 'plugin_inherit') allowed.add('--global');
   if (command === 'plugin_config_set') {
     allowed.add('--key');
     allowed.add('--value');
@@ -61,27 +70,29 @@ export function parsePluginArgs(argv: string[]) {
     allowed.add('--pattern');
   }
   if (command === 'plugin_enable') allowed.add('--switch');
+  if (command === 'plugin_doctor') allowed.add('--disable-missing');
   if (command === 'plugin_logs') allowed.add('--tail');
   while (args.length) {
     const flag = args.shift()!;
     if (!allowed.has(flag) || flags.has(flag)) throw invalid();
-    const value = ['--json', '--stdin', '--switch'].includes(flag) ? '' : args.shift();
-    if (value === undefined || (flag !== '--value' && flag !== '--json' && flag !== '--stdin' && flag !== '--switch' && (!value || value.startsWith('--')))) throw invalid();
+    const standalone = ['--json', '--stdin', '--switch', '--global', '--disable-missing'].includes(flag);
+    const value = standalone ? '' : args.shift();
+    if (value === undefined || (!standalone && flag !== '--value' && (!value || value.startsWith('--')))) throw invalid();
     flags.set(flag, value);
   }
+  if (flags.has('--project') && flags.has('--global')) throw invalid();
   const key = flags.get('--key');
   const value = flags.get('--value');
   const fromStdin = flags.has('--stdin');
   const secret = (id === 'dbhub' && key === 'dsn') || (id === 'sentry-observability' && key === 'authToken');
-  if (command === 'plugin_config_set' && (!key ||
-    (secret ? !fromStdin || value !== undefined : fromStdin || value === undefined))) throw invalid();
+  if (command === 'plugin_config_set' && (!key || fromStdin === (value !== undefined) || (secret && !fromStdin))) throw invalid();
   const tail = flags.get('--tail');
   if (tail !== undefined && !/^\d+$/.test(tail)) throw invalid();
   return {
-    projectRoot: flags.get('--project') ?? process.cwd(),
+    projectRoot: flags.has('--global') ? globalServiceRoot() : flags.get('--project') ?? process.cwd(),
     fromStdin,
-    params: { command, id, ...(flags.has('--switch') && { switchConflicts: true }), ...(command === 'plugin_sentry' && { action, input: Object.fromEntries(
-      sentryFlags.filter(flag => flags.has('--' + flag)).map(flag => [flag === 'issue-id' ? 'issueId' : flag, flags.get('--' + flag)])) }), key, value, textValue: value !== undefined, tail: tail === undefined ? undefined : Number(tail),
+    params: { command, id, ...(flags.has('--disable-missing') && { disableMissing: true }), ...(flags.has('--switch') && { switchConflicts: true }), ...(command === 'plugin_sentry' && { action, input: Object.fromEntries(
+      sentryFlags.filter(flag => flags.has('--' + flag)).map(flag => [flag === 'issue-id' ? 'issueId' : flag, flags.get('--' + flag)])) }), key, value, textValue: fromStdin || value !== undefined, tail: tail === undefined ? undefined : Number(tail),
       objectType: flags.get('--object-type'), pattern: flags.get('--pattern') },
   };
 }

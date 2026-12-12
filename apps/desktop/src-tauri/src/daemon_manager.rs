@@ -1,5 +1,6 @@
 use shadow_core::ipc::{send_ndjson_request, send_ndjson_request_with_timeout};
-use shadow_core::json::{escape_json_string, parse_json};
+pub(crate) use shadow_core::workspace::global_service_root;
+use shadow_core::json::escape_json_string;
 use shadow_core::workspace::resolve_workspace_endpoint;
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone)]
 pub struct ManagedDaemons {
@@ -106,39 +107,61 @@ fn next_id(prefix: &str) -> String {
     format!("qs-{}-{}", prefix, nanos)
 }
 
-fn probe_daemon_health(socket_path: &str) -> Option<String> {
+fn probe_daemon_health(socket_path: &str) -> Result<String, String> {
     let req = format!(
         r#"{{"id":{},"method":"health"}}"#,
         escape_json_string(&next_id("probe"))
     );
-    send_ndjson_request(socket_path, &req).ok()
+    send_ndjson_request(socket_path, &req)
 }
 
-fn daemon_health_compatible(raw: &str) -> bool {
-    let Ok(parsed) = parse_json(raw) else {
-        return false;
-    };
-    let Some(methods) = parsed
-        .get("result")
-        .and_then(|r| r.get("ipcMethods"))
-        .and_then(|m| m.as_array())
-    else {
-        return false;
-    };
-    let has = |name: &str| methods.iter().any(|item| item.as_str() == Some(name));
-    let supports_queue_retry = parsed
-        .get("result")
-        .and_then(|r| r.get("lanhuCatalogActions"))
-        .and_then(|actions| actions.as_array())
-        .is_some_and(|actions| {
-            let has_action = |name: &str| actions.iter().any(|a| a.as_str() == Some(name));
-            has_action("enqueue-refresh") && has_action("retry-failed")
-        });
-    has("read_lanhu_snapshot") && has("document_login") && has("lanhu_catalog") && supports_queue_retry
+#[derive(Debug, PartialEq)]
+enum DaemonHealth {
+    Ready,
+    Incompatible(u32),
 }
 
-fn is_daemon_alive(socket_path: &str) -> bool {
-    probe_daemon_health(socket_path).is_some()
+// A responsive v0.3.9 daemon supports the Lanhu queue but not the plugin market.
+// Only a successful health reply for this project authorizes an upgrade.
+fn inspect_health(raw: &str, project_hash: &str) -> Result<DaemonHealth, String> {
+    let reply: serde_json::Value = serde_json::from_str(raw).map_err(|_| "守护进程健康响应无效")?;
+    let health = &reply["result"];
+    if reply["ok"] != true || health["projectHash"] != project_hash {
+        return Err("守护进程健康检查失败或工作区不匹配，请检查项目路径".into());
+    }
+    let pid = health["pid"].as_u64().and_then(|n| u32::try_from(n).ok())
+        .filter(|pid| *pid > 0).ok_or("守护进程未返回有效的进程号")?;
+    let supports = |field: &str, required: &[&str]| {
+        health[field].as_array().is_some_and(|items| {
+            required.iter().all(|name| items.iter().any(|item| item.as_str() == Some(*name)))
+        })
+    };
+    let global = health["scope"] == "global"
+        && supports("ipcMethods", &["global_sources", "plugin_command", "list_todos", "list_all_todos"]);
+    let project = health["scope"] == "project"
+        && supports("ipcMethods", &["plugin_command", "read_lanhu_snapshot", "document_login", "lanhu_catalog"])
+        && supports("lanhuCatalogActions", &["enqueue-refresh", "retry-failed"]);
+    if global || project {
+        Ok(DaemonHealth::Ready)
+    } else {
+        Ok(DaemonHealth::Incompatible(pid))
+    }
+}
+
+fn require_compatible_health(raw: &str, project_hash: &str) -> Result<(), String> {
+    match inspect_health(raw, project_hash)? {
+        DaemonHealth::Ready => Ok(()),
+        DaemonHealth::Incompatible(pid) => Err(format!(
+            "守护进程（PID {pid}）与当前工作台不兼容，请检查运行时版本后重新连接"
+        )),
+    }
+}
+
+pub(crate) fn query_compatible_health(project_root: &str) -> Result<String, String> {
+    let ep = resolve_workspace_endpoint(existing_project(project_root)?, None);
+    let raw = probe_daemon_health(&ep.socket_path)?;
+    require_compatible_health(&raw, &ep.project_hash)?;
+    Ok(raw)
 }
 
 const BUNDLED_DAEMON_CLI: &str = "resources/toolchain/dist/cli/daemon-cli.js";
@@ -244,18 +267,17 @@ fn locate_daemon_entry() -> Result<(String, Vec<String>), String> {
 }
 
 pub(crate) fn existing_project(project_root: &str) -> Result<&str, String> {
-    let trimmed = project_root.trim();
-    if trimmed.is_empty() {
+    if project_root.is_empty() {
         return Err("请先选择一个真实存在的本地项目目录".to_string());
     }
-    let root_path = Path::new(trimmed);
+    let root_path = Path::new(project_root);
     if !root_path.exists() {
-        return Err(format!("项目目录不存在，请检查路径或重新选择目录：{}", trimmed));
+        return Err(format!("项目目录不存在，请检查路径或重新选择目录：{}", project_root));
     }
     if !root_path.is_dir() {
-        return Err(format!("输入路径不是有效目录，请检查路径或重新选择目录：{}", trimmed));
+        return Err(format!("输入路径不是有效目录，请检查路径或重新选择目录：{}", project_root));
     }
-    Ok(trimmed)
+    Ok(project_root)
 }
 
 pub fn ensure_daemon_started(
@@ -263,35 +285,51 @@ pub fn ensure_daemon_started(
     project_root: &str,
     explicit_connect: bool,
 ) -> Result<String, String> {
-    let trimmed = existing_project(project_root)?;
-    let ep = resolve_workspace_endpoint(trimmed, None);
+    let project_root = existing_project(project_root)?;
+    let ep = resolve_workspace_endpoint(project_root, None);
     let mut stopped = state.explicitly_stopped.lock().map_err(|_| "守护进程状态不可用")?;
     if explicit_connect { stopped.remove(&ep.socket_path); }
-    if let Some(raw) = probe_daemon_health(&ep.socket_path) {
-        if daemon_health_compatible(&raw) {
-            return Ok(format!(
-                r#"{{"started":false,"alreadyRunning":true,"projectHash":{},"socketPath":{}}}"#,
-                escape_json_string(&ep.project_hash),
-                escape_json_string(&ep.socket_path)
-            ));
-        }
+    if stopped.contains(&ep.socket_path) {
+        return Err("守护进程已停止，请点击连接后重试".into());
+    }
+    let running = || format!(
+        r#"{{"started":false,"alreadyRunning":true,"projectHash":{},"socketPath":{}}}"#,
+        escape_json_string(&ep.project_hash),
+        escape_json_string(&ep.socket_path)
+    );
+    let current = probe_daemon_health(&ep.socket_path).ok()
+        .map(|raw| inspect_health(&raw, &ep.project_hash)).transpose()?;
+    if current == Some(DaemonHealth::Ready) {
+        return Ok(running());
+    }
+    // Resolve a replacement before asking an older daemon to release the endpoint.
+    let (cmd, mut args) = locate_daemon_entry()?;
+    if let Some(DaemonHealth::Incompatible(pid)) = current {
         let req = format!(
             r#"{{"id":{},"method":"shutdown"}}"#,
             escape_json_string(&next_id("upgrade-stop"))
         );
-        let _ = send_ndjson_request_with_timeout(&ep.socket_path, &req, 5_000);
-        for _ in 0..25 {
-            if !is_daemon_alive(&ep.socket_path) {
-                break;
+        send_ndjson_request_with_timeout(&ep.socket_path, &req, 5_000)
+            .map_err(|e| format!("旧版守护进程未确认停止，请重新连接：{e}"))?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while let Ok(raw) = probe_daemon_health(&ep.socket_path) {
+            match inspect_health(&raw, &ep.project_hash)? {
+                DaemonHealth::Ready => return Ok(running()),
+                DaemonHealth::Incompatible(other) if other != pid || Instant::now() >= deadline => {
+                    return Err(format!("旧版守护进程（PID {other}）仍占用当前项目，请稍后重新连接"));
+                }
+                _ => thread::sleep(Duration::from_millis(100)),
             }
-            thread::sleep(Duration::from_millis(100));
+        }
+        // The endpoint can close before our old child exits. It is not a pending start.
+        let mut children = state.children.lock().map_err(|_| "守护进程状态不可用")?;
+        if children.get(&ep.socket_path).is_some_and(|child| child.id() == pid) {
+            if let Some(mut child) = children.remove(&ep.socket_path) {
+                thread::spawn(move || child.wait());
+            }
         }
     }
 
-    if stopped.contains(&ep.socket_path) {
-        return Err("守护进程已停止，请点击连接后重试".into());
-    }
-    let (cmd, mut args) = locate_daemon_entry()?;
     args.push("start".to_string());
     args.push("--project".to_string());
     args.push(ep.project_root.clone());
@@ -313,9 +351,11 @@ pub fn ensure_daemon_started(
 
     drop(stopped);
 
-    // 轮询等待 IPC 端点就绪（最多 2.5s）
-    for _ in 0..25 {
-        if is_daemon_alive(&ep.socket_path) {
+    // daemon-cli retries the workspace lock for up to 12 seconds after a restart.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
+        if let Ok(raw) = probe_daemon_health(&ep.socket_path) {
+            require_compatible_health(&raw, &ep.project_hash)?;
             return Ok(format!(
                 r#"{{"started":true,"alreadyRunning":false,"projectHash":{},"socketPath":{}}}"#,
                 escape_json_string(&ep.project_hash),
@@ -336,7 +376,7 @@ pub fn stop_managed_daemon(state: &ManagedDaemons, project_root: &str) -> Result
         r#"{{"id":{},"method":"shutdown"}}"#,
         escape_json_string(&next_id("stop"))
     );
-    if is_daemon_alive(&ep.socket_path) {
+    if probe_daemon_health(&ep.socket_path).is_ok() {
         shadow_core::ipc::send_ndjson_request_with_timeout(&ep.socket_path, &req, 10_000)?;
     }
     if let Ok(mut map) = state.children.lock() {
@@ -477,25 +517,47 @@ mod tests {
     }
 
     #[test]
-    fn health_compatibility_requires_lanhu_and_document_login_methods() {
-        assert!(!daemon_health_compatible(r#"{"ok":true,"result":{"pid":1}}"#));
-        assert!(!daemon_health_compatible(
-            r#"{"ok":true,"result":{"ipcMethods":["health","document_login"]}}"#
-        ));
-        assert!(!daemon_health_compatible(
-            r#"{"ok":true,"result":{"ipcMethods":["health","read_lanhu_snapshot"]}}"#
-        ));
-        assert!(!daemon_health_compatible(
-            r#"{"ok":true,"result":{"ipcMethods":["health","document_login","read_lanhu_snapshot"]}}"#
-        ));
-        assert!(!daemon_health_compatible(
-            r#"{"ok":true,"result":{"ipcMethods":["health","document_login","read_lanhu_snapshot","lanhu_catalog"]}}"#
-        ));
-        assert!(!daemon_health_compatible(
-            r#"{"ok":true,"result":{"ipcMethods":["health","document_login","read_lanhu_snapshot","lanhu_catalog"],"lanhuCatalogActions":["enqueue-refresh"]}}"#
-        ));
-        assert!(daemon_health_compatible(
-            r#"{"ok":true,"result":{"ipcMethods":["health","document_login","read_lanhu_snapshot","lanhu_catalog"],"lanhuCatalogActions":["enqueue-refresh","retry-failed"]}}"#
-        ));
+    fn plugin_market_requires_more_than_the_legacy_lanhu_health_check() {
+        let mut health = serde_json::json!({"ok": true, "result": {
+            "pid": 42, "projectHash": "project",
+            "ipcMethods": ["health", "document_login", "read_lanhu_snapshot", "lanhu_catalog"],
+            "lanhuCatalogActions": ["enqueue-refresh", "retry-failed"]
+        }});
+        let legacy = health.to_string();
+        assert_eq!(inspect_health(&legacy, "project"), Ok(DaemonHealth::Incompatible(42)));
+        assert!(require_compatible_health(&legacy, "project").is_err());
+
+        health["result"]["ipcMethods"].as_array_mut().unwrap().push("plugin_command".into());
+        assert!(require_compatible_health(&health.to_string(), "project").is_err());
+        health["result"]["scope"] = "project".into();
+        assert_eq!(require_compatible_health(&health.to_string(), "project"), Ok(()));
+        for field in ["ipcMethods", "lanhuCatalogActions"] {
+            let required = health["result"][field].as_array().unwrap();
+            for item in required.iter().filter(|item| *item != "health") {
+                let mut missing = health.clone();
+                missing["result"][field].as_array_mut().unwrap().retain(|value| value != item);
+                assert!(require_compatible_health(&missing.to_string(), "project").is_err(), "{item}");
+            }
+        }
+    }
+
+    #[test]
+    fn shared_service_does_not_need_project_engines() {
+        let response = serde_json::json!({"ok":true, "result":{"pid":7, "projectHash":"shared",
+            "scope":"global","ipcMethods":["global_sources","plugin_command","list_todos","list_all_todos"]}});
+        assert_eq!(inspect_health(&response.to_string(), "shared"), Ok(DaemonHealth::Ready));
+        assert!(inspect_health(&response.to_string(), "another").is_err());
+    }
+
+    #[test]
+    fn failed_or_foreign_health_cannot_authorize_a_restart() {
+        for raw in [
+            "not json",
+            r#"{"ok":false,"result":{"pid":42,"projectHash":"project"}}"#,
+            r#"{"ok":true,"result":{"pid":42,"projectHash":"other"}}"#,
+            r#"{"ok":true,"result":{"projectHash":"project"}}"#,
+        ] {
+            assert!(inspect_health(raw, "project").is_err());
+        }
     }
 }

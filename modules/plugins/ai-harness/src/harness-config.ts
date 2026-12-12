@@ -23,6 +23,18 @@ function set(text: string, path: (string | number)[], value: unknown): string {
     formattingOptions: { insertSpaces: true, tabSize: 2, eol: text.includes('\r\n') ? '\r\n' : '\n' },
   }));
 }
+function loomServer(value: unknown): boolean {
+  if (!object(value) || typeof value.command !== 'string') return false;
+  return /(?:^|[\\/])shadow-mcp(?:\.cmd|\.exe)?$/i.test(value.command) ||
+    (Array.isArray(value.args) && typeof value.args[0] === 'string' &&
+      /(?:^|[\\/])mcp[\\/](?:server|managed|plugin-bridge)\.js$/i.test(value.args[0]));
+}
+
+function loomHook(hook: unknown): boolean {
+  return object(hook) && typeof hook.command === 'string' &&
+    /^(?:["']?(?:.*[\\/])?shadow-check(?:\.exe)?["']?)\s+(?:bootstrap|guard|--fresh|source-prompt)(?:\s|$)/i.test(hook.command.trim());
+}
+
 export function editConfig(format: Format, input: string, owned: Fields, desired: Fields, name = 'shadow-toolchain'): Edit {
   const suffix = name === 'shadow-toolchain' ? '' : ' [' + name + ']';
   const start = '# >>> Quiteer Loom managed MCP' + suffix;
@@ -34,7 +46,7 @@ export function editConfig(format: Format, input: string, owned: Fields, desired
     const servers = json(text).mcpServers ?? {};
     if (!object(servers)) throw new Error('mcpServers 格式无效。');
     const current = servers[name];
-    if (current !== undefined && (!owned.mcp || !same(current, owned.mcp))) conflicts.push(name);
+    if (current !== undefined && !same(current, owned.mcp) && !(desired.mcp && loomServer(current))) conflicts.push(name);
     else if (!same(current, desired.mcp)) text = set(text, ['mcpServers', name], desired.mcp);
     if (!conflicts.length) { if (desired.mcp) claims.mcp = desired.mcp; else delete claims.mcp; }
   } else if (format === 'hooks') {
@@ -43,34 +55,57 @@ export function editConfig(format: Format, input: string, owned: Fields, desired
       if (!object(hooks)) throw new Error('hooks 格式无效。');
       const list = hooks[event] ?? [];
       if (!Array.isArray(list)) throw new Error(event + ' 格式无效。');
-      const index = owned[event] ? list.findIndex(row => same(row, owned[event])) : -1;
-      if (index < 0 && list.some(row => Array.isArray(row?.hooks) && row.hooks.some((h: Fields) =>
-        typeof h?.command === 'string' && /\bshadow-check(?:\.exe)?\b/i.test(h.command)))) {
-        conflicts.push(event); continue;
-      }
       const want = desired[event];
-      if (index >= 0 && !same(list[index], want)) text = set(text, ['hooks', event, index], want);
-      if (index < 0 && want) text = set(text, ['hooks', event, -1], want);
+      let found = false;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const row = list[i];
+        const managed = same(row, owned[event]);
+        if (!managed && (!Array.isArray(row?.hooks) || !row.hooks.some(loomHook))) continue;
+        if (!want && !managed) { conflicts.push(event); continue; }
+        const others = managed ? [] : row.hooks.filter((hook: unknown) => !loomHook(hook));
+        const replacement = others.length ? { ...row, hooks: others } : found ? undefined : want;
+        if (!others.length) found = true;
+        if (!same(row, replacement)) text = set(text, ['hooks', event, i], replacement);
+      }
+      if (!found && want) text = set(text, ['hooks', event, -1], want);
       if (want) claims[event] = want; else delete claims[event];
     }
   } else if (format === 'toml') {
     const servers = parseToml(text).mcp_servers;
     const block = owned.block;
+    const mcp = desired.mcp as { command: string; args: string[] } | undefined;
+    const header = '[mcp_servers.' + name + ']';
+    const next = mcp ? [start, header, 'command = ' + JSON.stringify(mcp.command),
+      'args = ' + JSON.stringify(mcp.args), end, ''].join('\n') : '';
     const current = object(servers) ? servers[name] : undefined;
-    if (typeof block === 'string' && text.includes(block) && same(current && JSON.parse(JSON.stringify(current)), owned.mcp)) {
+    const launch = object(current) ? { command: current.command, args: current.args } : undefined;
+    if (typeof block === 'string' && text.includes(block) && same(launch, owned.mcp)) {
       if (same(desired.mcp, owned.mcp)) return { text, claims, conflicts };
-      text = text.replace(block, '');
-      delete claims.block; delete claims.mcp;
+      text = text.replace(block, () => next);
+      parseToml(text);
+      return { text, claims: mcp ? { block: next, mcp } : {}, conflicts };
+    } else if (desired.mcp && loomServer(current) && object(current)) {
+      // Keep nested tool permissions outside the managed launcher block.
+      const lines = text.split(/(?<=\n)/);
+      const first = lines.findIndex(line => line.trim() === header);
+      if (first < 0) return { text, claims, conflicts: [name] };
+      let last = first + 1;
+      while (last < lines.length && !/^\s*\[/.test(lines[last]) && lines[last].trim() !== end) last++;
+      const prefix = first > 0 && lines[first - 1].trim() === start ? first - 1 : first;
+      const stop = lines[last]?.trim() === end ? last + 1 : last;
+      const remaining = lines.slice(first + 1, last).filter(line => !/^\s*(command|args)\s*=/.test(line));
+      lines.splice(prefix, stop - prefix, next, ...remaining);
+      text = lines.join('');
+      const parsed = parseToml(text).mcp_servers;
+      if (!object(parsed) || !same(parsed[name], { ...current, ...mcp })) throw new Error('无法单独更新 Loom MCP 启动项。');
+      return { text, claims: { block: next, mcp }, conflicts };
     } else if (current !== undefined || text.split(/\r?\n/).some(line => line === start || line === end)) {
       return { text, claims, conflicts: [name] };
     } else { delete claims.mcp; delete claims.block; }
-    if (desired.mcp) {
-      const mcp = desired.mcp as { command: string; args: string[] };
-      const block = [start, '[mcp_servers.' + name + ']', 'command = ' + JSON.stringify(mcp.command),
-        'args = ' + JSON.stringify(mcp.args), end, ''].join('\n');
-      text += (text && !text.endsWith('\n') ? '\n' : '') + block;
+    if (mcp) {
+      text += (text && !text.endsWith('\n') ? '\n' : '') + next;
       parseToml(text);
-      claims.block = block; claims.mcp = mcp;
+      claims.block = next; claims.mcp = mcp;
     }
   } else {
     let doc = parseDocument(text);
@@ -82,6 +117,16 @@ export function editConfig(format: Format, input: string, owned: Fields, desired
     const serverName = name === 'shadow-toolchain' ? 'loom' : name;
     const collision = entries.some((row, n) => n !== index && object(row) && Array.isArray(row.insert)
       && row.insert.some((p: Fields) => p?.id === providerId || (object(p?.config) && p.config.serverName === serverName)));
+    if (collision && desired.mcp && index < 0) {
+      for (const [i, row] of entries.entries()) {
+        if (!object(row) || !Array.isArray(row.insert)) continue;
+        const j = row.insert.findIndex(p => p?.id === providerId && loomServer(p.config));
+        if (j < 0) continue;
+        if (row.insert.length === 1) doc.delete(i);
+        else doc.deleteIn([i, 'insert', j]);
+        return editConfig(format, String(doc), {}, desired, name);
+      }
+    }
     if (collision) return { text, claims, conflicts: [serverName] };
     if (index >= 0 && same(owned.mcp, desired.mcp)) return { text, claims, conflicts };
     if (index >= 0) doc.delete(index);

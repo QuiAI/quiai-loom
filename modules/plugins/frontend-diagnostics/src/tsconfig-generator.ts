@@ -74,6 +74,15 @@ export function createVueFallbackConfig(config: string, cache: string): string {
     ...typescript.sys, readDirectory: () => [],
   }, base, undefined, config);
   const wrapper: RawTsConfig = { extends: config };
+  // TypeScript prepends the host path when extending from another volume.
+  // A resulting absolute glob like D:/repo/./**/*.vue matches no files.
+  // Normalize the effective input patterns, retaining globs for watch mode.
+  for (const field of ['include', 'exclude', 'files'] as const) {
+    const entries: unknown = parsed.raw[field];
+    if (Array.isArray(entries) && entries.every(entry => typeof entry === 'string')) {
+      wrapper[field] = entries.map(entry => configPathValue(entry, base, base).split(path.sep).join('/'));
+    }
+  }
   if (!parsed.raw.files && !parsed.raw.include) wrapper.include = [path.join(base, '**/*').split(path.sep).join('/')];
   if (!parsed.options.typeRoots) {
     const typeRoots: string[] = [];
@@ -83,6 +92,15 @@ export function createVueFallbackConfig(config: string, cache: string): string {
       if (dir === path.dirname(dir)) break;
     }
     wrapper.compilerOptions = { typeRoots };
+  }
+  // Explicit types such as vite/client live outside @types. Resolve with the
+  // host's settings before moving the containing config into the shadow cache.
+  if (parsed.options.types?.length) {
+    const containingFile = path.join(base, '__inferred type names__.ts');
+    const types = parsed.options.types.map(name => typescript.resolveTypeReferenceDirective(
+      name, containingFile, parsed.options, typescript.sys,
+    ).resolvedTypeReferenceDirective?.resolvedFileName ?? name);
+    wrapper.compilerOptions = { ...wrapper.compilerOptions, types };
   }
   const file = path.join(cache, 'tsconfig.vue-fallback.json');
   fs.writeFileSync(file, JSON.stringify(wrapper, null, 2) + '\n', 'utf8');
@@ -194,14 +212,14 @@ function mergeTsconfigs(parent: RawTsConfig, child: RawTsConfig): RawTsConfig {
     ...parent,
     ...child,
     compilerOptions: {
-      ...(parent.compilerOptions ?? {}),
-      ...(child.compilerOptions ?? {}),
+      ...parent.compilerOptions,
+      ...child.compilerOptions,
     },
     vueCompilerOptions:
       parent.vueCompilerOptions || child.vueCompilerOptions
         ? {
-            ...(parent.vueCompilerOptions ?? {}),
-            ...(child.vueCompilerOptions ?? {}),
+            ...parent.vueCompilerOptions,
+            ...child.vueCompilerOptions,
           }
         : undefined,
   };
@@ -245,7 +263,7 @@ export function generateShadowTsconfig(
     ? loadFlattenedLocalTsconfig(sourceConfigPath, options.snapshots)
     : {};
 
-  const rawCompilerOptions: Record<string, unknown> = { ...(merged.compilerOptions ?? {}) };
+  const rawCompilerOptions: Record<string, unknown> = { ...merged.compilerOptions };
   const strippedOptions: string[] = [];
 
   // 如果存在 baseUrl，先记录其绝对路径，供 paths 重写使用，然后剥离 baseUrl

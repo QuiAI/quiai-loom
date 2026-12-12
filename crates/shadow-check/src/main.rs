@@ -90,19 +90,24 @@ Usage:
   shadow-check todo [done <T-01> | add <title> | rm <T-01>] [--agent <name>] [--project <dir>]
   shadow-check locks [unlock [file]] [--project <dir>]
   shadow-check overlaps [--project <dir>]
-  shadow-check setup [all|claude-code|antigravity|codex|cursor|deepseek] [--disable=...] [--project <dir>]
+  shadow-check setup [all|claude-code|antigravity|codex|cursor|deepseek|workbuddy] [--disable=...] [--project <dir>]
   shadow-check rules [show|sync]
   shadow-check daemon [start|stop|status] [--project <dir>]
   shadow-check ui [--module <id>] [--project <dir>]
   shadow-check doctor [--project <dir>] [--json]
   shadow-check ports [list|kill <pid>] [--json]
-  shadow-check skills [list|install <id-or-source>] [--project <dir>]
+  shadow-check skills [list|installed [global]|install <id-or-source> [global|project]|enable|disable|detach|uninstall <installation-id>] [--global|--project <dir>]
   shadow-check worktrees [--project <dir>]
   shadow-check workspaces [list|add <path> [name]|rename <id> <name>|remove <id> --yes]
   shadow-check history [list|export|export-file [path]|preview <id>|restore <id> [--token <token>] --yes|remove <id> --yes] [--project <dir>] [--search <text>]
   shadow-check feishu [install|uninstall --yes|login|status|logout|list|create|update|delete|pull] [options]
   shadow-check feishu-tasks [list|show|claim|report|settings] [options] --json
-  shadow-check plugin [list|doctor|enable|disable|config|cache|status|logs|restart|recover] [options] --json
+  shadow-check plugin [list|doctor|enable|disable|inherit|config|cache|status|logs|restart|recover] [--global|--project <dir>] [options] --json
+  shadow-check global-sources [list|save|inspect|remove] [options]
+  shadow-check all-todos --json
+  shadow-check [ports|todo|daemon|status] [options] --global
+  shadow-check plugin resources status|check --json
+  shadow-check plugin resources install|rollback|cancel <plugin-id> --json
   shadow-check plugins [--project <dir>]
   shadow-check telemetry [--project <dir>] [--json]
 
@@ -132,7 +137,7 @@ Subcommands (designed for AI Coding Agents — ultra-compact plain-text output):
   setup     Configure the selected coding client
   rules     Show or synchronize collaboration rules
   ui        Open the desktop workbench
-  skills    List or install skills
+  skills    List, install, enable or disable skills. Detach a local copy or uninstall a managed copy to backup
   worktrees List Git worktrees
   workspaces Manage registered workspaces
   history   Inspect, export or restore recorded operations
@@ -879,9 +884,13 @@ fn run_source_prompt(opts: &CliOptions) -> ExitCode {
     let cache = opts.cache_dir.as_deref();
     let base = shadow_core::workspace::resolve_cache_base_dir(cache);
     let Ok(start) = std::fs::canonicalize(cwd) else { return ExitCode::SUCCESS };
+    let shared = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .is_some_and(|p| std::path::PathBuf::from(p).join(".config/quiteer-loom/global-sources.json").is_file());
     for dir in start.ancestors() {
         let ep = resolve_workspace_endpoint(&dir.to_string_lossy(), cache);
-        if base.join(&ep.project_hash).join("sources.json").is_file() {
+        let state = base.join(&ep.project_hash);
+        if state.join("sources.json").is_file() ||
+            (shared && (dir.join(".git").exists() || state.join("metadata.json").is_file())) {
             let session = hook.get("session_id").and_then(JsonValue::as_str).unwrap_or("");
             let req = format!(r#"{{"id":{},"method":"source_prompt_context","params":{{"caller":{},"prompt":{},"sessionId":{}}}}}"#,
                 escape_json_string(&make_request_id("source-prompt")), escape_json_string(&opts.caller),
@@ -906,6 +915,12 @@ fn run_source_prompt(opts: &CliOptions) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    if let Some(command @ ("global-sources" | "all-todos")) = env::args().nth(1).as_deref() {
+        return match admin_ops::run_toolchain_command(command, &env::args().skip(2).collect::<Vec<_>>()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => { eprintln!("{error}"); ExitCode::FAILURE }
+        };
+    }
     let mut plugin_args = env::args().skip(2);
     let native_plugin = match (plugin_args.next().as_deref(), plugin_args.next().as_deref()) {
         (Some("git-safety"), Some("snapshot" | "locks" | "overlaps" | "guard")) => true,
@@ -947,7 +962,47 @@ fn main() -> ExitCode {
         eprintln!("shadow-check {} has been removed.", command);
         return ExitCode::from(1);
     }
-    let opts = parse_cli_args();
+    let mut opts = parse_cli_args();
+    if opts.subcommand == Subcommand::Skills {
+        // Global skills use the actual client directories, with no repository or daemon.
+        let raw: Vec<_> = env::args().skip(2).collect();
+        let scope = match opts.files.first().map(String::as_str) {
+            Some("installed") => opts.files.get(1),
+            Some("install") => opts.files.get(2),
+            _ => None,
+        }.map(String::as_str);
+        let global = raw.iter().any(|arg| arg == "--global") || scope == Some("global");
+        let projects: Vec<_> = raw.iter().enumerate().filter_map(|(i, arg)| {
+            if arg == "--project" { Some(raw.get(i + 1).map_or("", String::as_str)) }
+            else { arg.strip_prefix("--project=") }
+        }).collect();
+        if (global && (!projects.is_empty() || scope == Some("project")))
+            || projects.len() > 1 || projects.iter().any(|p| p.is_empty() || p.starts_with("--"))
+            || raw.iter().any(|arg| arg.starts_with("--global=")) {
+            println!("{}", serde_json::json!({"ok":false,"code":"INVALID_SCOPE","incomplete":true,
+                "message":"技能范围冲突或项目参数无效，请使用 --global 或 --project <dir>。"}));
+            return ExitCode::FAILURE;
+        }
+        if global { opts.project_root.clear(); }
+    } else if env::args().any(|arg| arg == "--global") {
+        if !matches!(opts.subcommand, Subcommand::Todo | Subcommand::Daemon | Subcommand::Ports | Subcommand::Status)
+            || env::args().any(|arg| arg == "--project" || arg.starts_with("--project=")) {
+            println!("{}", serde_json::json!({"ok":false,"code":"INVALID_SCOPE","incomplete":true,
+                "message":"此命令不支持全局范围，或同时指定了项目。"}));
+            return ExitCode::FAILURE;
+        }
+        opts.project_root = match shadow_core::workspace::global_service_root() {
+            Ok(root) => root,
+            Err(message) => {
+                println!("{}", serde_json::json!({"ok":false,"code":"GLOBAL_SERVICE_UNAVAILABLE","incomplete":true,"message":message}));
+                return ExitCode::FAILURE;
+            }
+        };
+        if opts.subcommand == Subcommand::Todo && !admin_ops::ensure_daemon_with_cache(&opts.project_root, opts.cache_dir.as_deref()) {
+            println!("{}", serde_json::json!({"ok":false,"code":"GLOBAL_SERVICE_UNAVAILABLE","incomplete":true,"message":"全局服务未能启动。"}));
+            return ExitCode::FAILURE;
+        }
+    }
     if opts.subcommand == Subcommand::Version {
         println!("shadow-check {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
@@ -1215,15 +1270,14 @@ fn main() -> ExitCode {
     if opts.subcommand == Subcommand::Skills {
         let action = opts.files.first().map(String::as_str).unwrap_or("");
         let run = || admin_ops::run_skills(&opts.project_root, &opts.files);
-        let result = if action == "install" {
-            shadow_core::history::tracked("cli", "安装 Skill", &opts.project_root, "", run)
-        } else { run() };
+        let result = match action {
+            "install" => shadow_core::history::tracked("cli", "安装 Skill", &opts.project_root, "", run),
+            "uninstall" => shadow_core::history::tracked("cli", "卸载 Skill", &opts.project_root, "", run),
+            _ => run(),
+        };
         return match result {
             Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("[shadow-check skills] {}", e);
-                ExitCode::from(1)
-            }
+            Err(e) => native_failure(&e, opts.json_output),
         };
     }
     if opts.subcommand == Subcommand::Worktrees {
@@ -1388,7 +1442,7 @@ fn main() -> ExitCode {
         }
         if first == Some("catalog") {
             let [_, alias, action, rest @ ..] = opts.files.as_slice() else {
-                eprintln!("Usage: shadow-check sources catalog <alias> <get|sync|select|pull|refresh|enqueue|enqueue-refresh|retry-failed|cancel|page> [urls...]");
+                eprintln!("Usage: shadow-check sources catalog <alias> <get|sync|select|pull|refresh|enqueue|enqueue-refresh|retry-failed|confirm-blank|cancel|page> [urls...]");
                 return ExitCode::from(1);
             };
             let urls_json = format!(

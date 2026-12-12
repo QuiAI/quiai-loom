@@ -32,7 +32,7 @@ test('managed file edits preserve user settings and stop at collisions', () => {
   assert.throws(() => editConfig('toml', '[[', {}, { mcp }));
 });
 
-test('startup installs five clients, off survives another startup, and an open MCP session detaches and reattaches', async t => {
+test('startup installs six clients, off survives another startup, and an open MCP session detaches and reattaches', async t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-attach-'));
   const client = new Client({ name:'hotplug-test', version:'1' });
   const stale = new Client({ name: 'other-workspace', version: '1' });
@@ -44,7 +44,7 @@ test('startup installs five clients, off survives another startup, and an open M
       fs.rmSync(home, { recursive: true, force: true });
     }
   });
-  for (const dir of ['.codex','.claude','.cursor','.gemini','.dsh','project','other']) fs.mkdirSync(path.join(home,dir));
+  for (const dir of ['.codex','.claude','.cursor','.gemini','.dsh','.workbuddy','project','other']) fs.mkdirSync(path.join(home,dir));
   const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home,'.codex'),
     DSH_HOME: path.join(home,'.dsh'), CLAUDE_CONFIG_DIR: path.join(home,'.claude'), SHADOW_TOOLCHAIN_CACHE_DIR: path.join(home,'cache') } as Record<string,string>;
   const script = fileURLToPath(new URL('../dist/cli/daemon-cli.js', import.meta.url));
@@ -55,7 +55,14 @@ test('startup installs five clients, off survives another startup, and an open M
   stopDaemon = () => exec(process.execPath, [script, 'stop', '--project', root], { env }).catch(() => {});
   const run = async (action: string, project = 'project', ...extra: string[]) => JSON.parse((await promisify(execFile)(process.execPath,
     [script, 'harness', action, '--project', path.join(home,project), '--sidecar', process.execPath, ...extra], { env })).stdout);
-  assert.equal((await run('sync')).agents.length, 5);
+  const buddy = path.join(home, '.workbuddy', 'mcp.json');
+  const original = { mcpServers: { personal: { command: 'other' } }, theme: 'dark' };
+  fs.writeFileSync(buddy, JSON.stringify(original));
+  assert.equal((await run('sync')).agents.length, 6);
+  const installed = JSON.parse(fs.readFileSync(buddy, 'utf8'));
+  assert.equal(installed.mcpServers['shadow-toolchain'].args.at(-1), 'workbuddy');
+  assert.deepEqual(installed.mcpServers.personal, original.mcpServers.personal);
+  assert.deepEqual(fs.readdirSync(path.dirname(buddy)).filter(file => file.endsWith('hooks.json')), []);
   const cursor = path.join(home,'.cursor','mcp.json');
   const state = path.join(home, '.config/quiteer-loom/harness/state.json');
   const before = [state, cursor].map(file => fs.readFileSync(file));
@@ -76,7 +83,7 @@ test('startup installs five clients, off survives another startup, and an open M
   assert.equal(harness.enabled, true);
   const checks = (await plugin('doctor', 'ai-harness')).result.checks;
   assert.deepEqual(checks.map((check: { key: string; status: string }) => [check.key, check.status]),
-    ['codex', 'claude-code', 'cursor', 'antigravity', 'deepseek'].map(id => [id, 'pass']));
+    ['codex', 'claude-code', 'cursor', 'antigravity', 'deepseek', 'workbuddy'].map(id => [id, 'pass']));
   const toolsBefore = await client.listTools();
   assert.equal((await plugin('disable', 'ai-harness')).result.status, 'disabled');
   assert.equal((await plugin('status')).result.plugins.find((item: { id: string }) => item.id === 'ai-harness').status, 'disabled');
@@ -101,6 +108,7 @@ test('startup installs five clients, off survives another startup, and an open M
   assert.ok((await client.listTools()).tools.some(x => x.name === 'list_todos'));
   await run('off');
   assert.equal((await run('sync')).enabled, false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(buddy, 'utf8')), original);
   assert.deepEqual(JSON.parse(fs.readFileSync(cursor,'utf8')).mcpServers, { personal: { command: 'other' } });
   assert.deepEqual((await client.listTools()).tools, []);
   await assert.rejects(client.callTool({ name:'list_sources',arguments:{} }), /关闭|断开/);
@@ -114,20 +122,22 @@ test('startup installs five clients, off survives another startup, and an open M
   assert.deepEqual(fs.readdirSync(path.join(home,'other')), []);
 });
 
-test('enabled contributions reconcile across five hosts and a live skill session', async t => {
+test('enabled contributions reconcile across six hosts and a live skill session', async t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-contributions-'));
   const project = path.join(home, 'project');
-  for (const dir of ['project', '.codex', '.claude', '.gemini', '.cursor', '.dsh']) fs.mkdirSync(path.join(home, dir));
+  for (const dir of ['project', '.codex', '.claude', '.gemini', '.cursor', '.dsh', '.workbuddy']) fs.mkdirSync(path.join(home, dir));
   const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'),
     CLAUDE_CONFIG_DIR: path.join(home, '.claude'), DSH_HOME: path.join(home, '.dsh') } as Record<string, string>;
   const script = fileURLToPath(new URL('../dist/cli/daemon-cli.js', import.meta.url));
   const exec = promisify(execFile);
   const run = (...args: string[]) => exec(process.execPath, [script, ...args, '--project', project, '--json'], { env });
   const client = new Client({ name: 'governance-test', version: '1' });
+  const proxy = new Client({ name: 'proxy-test', version: '1' });
   t.after(async () => {
-    await client.close();
+    // Both clients hold the project as their working directory on Windows.
+    await Promise.all([proxy.close(), client.close()]);
     await run('stop').catch(() => {});
-    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   });
   for (const id of ['alpha', 'beta']) {
     const dir = path.join(home, '.config/quiteer-loom/plugins', id);
@@ -154,7 +164,7 @@ test('enabled contributions reconcile across five hosts and a live skill session
   await run('harness', 'sync', '--sidecar', process.execPath);
   await run('plugin', 'enable', 'beta');
   await run('plugin', 'enable', 'alpha');
-  const files = ['.claude/.claude.json', '.gemini/config/mcp_config.json', '.cursor/mcp.json', '.codex/config.toml', '.dsh/cordis.patch.yml'];
+  const files = ['.claude/.claude.json', '.gemini/config/mcp_config.json', '.cursor/mcp.json', '.codex/config.toml', '.dsh/cordis.patch.yml', '.workbuddy/mcp.json'];
   const read = (file: string) => fs.readFileSync(path.join(home, file), 'utf8');
   const before = files.map(read);
   assert.ok(before.every(text => text.includes('loom-alpha') && text.includes('loom-beta')));
@@ -163,9 +173,7 @@ test('enabled contributions reconcile across five hosts and a live skill session
   const launcher = JSON.parse(read('.cursor/mcp.json')).mcpServers['shadow-toolchain'];
   await client.connect(new StdioClientTransport({ ...launcher, env, cwd: project }));
   assert.ok((await client.listPrompts()).prompts.some(entry => entry.name === 'alpha_read'));
-  const proxy = new Client({ name: 'proxy-test', version: '1' });
   await proxy.connect(new StdioClientTransport({ ...JSON.parse(read('.cursor/mcp.json')).mcpServers['loom-alpha'], env, cwd: project }));
-  t.after(() => proxy.close());
   assert.deepEqual((await proxy.listTools()).tools.map(tool => tool.name), ['alpha_echo']);
   assert.equal((await proxy.callTool({ name: 'alpha_echo', arguments: {} })).content[0].text, 'ok');
   const disabled = JSON.parse((await run('plugin', 'disable', 'alpha')).stdout);
@@ -188,4 +196,52 @@ test('enabled contributions reconcile across five hosts and a live skill session
   const list = JSON.parse((await run('plugin', 'list')).stdout);
   assert.equal(list.result.find((item: any) => item.manifest.id === 'beta').enabled, false);
   assert.deepEqual(JSON.parse(read('.cursor/mcp.json')).mcpServers['loom-beta'], cursor.mcpServers['loom-beta']);
+});
+
+test('WorkBuddy manual setup merges user MCP entries and stays outside the project', async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-workbuddy-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const project = path.join(home, 'app');
+  const file = path.join(home, '.workbuddy', 'mcp.json');
+  fs.mkdirSync(project);
+  fs.mkdirSync(path.dirname(file));
+  const personal = { command: 'custom' };
+  fs.writeFileSync(file, JSON.stringify({ mcpServers: { personal }, theme: 'light' }));
+  const env = { ...process.env, HOME: home, USERPROFILE: home, SHADOW_TOOLCHAIN_CACHE_DIR: path.join(home, 'cache') };
+  const script = fileURLToPath(new URL('../dist/cli/daemon-cli.js', import.meta.url));
+  const setup = () => promisify(execFile)(process.execPath, [script, 'setup', 'workbuddy', '--project', project], { env });
+  await setup();
+  const profile = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(profile.theme, 'light');
+  assert.deepEqual(profile.mcpServers.personal, personal);
+  assert.deepEqual(profile.mcpServers['shadow-toolchain'].args.slice(-4), ['--project', fs.realpathSync(project), '--agent', 'workbuddy']);
+  assert.deepEqual(fs.readdirSync(project), []);
+  fs.writeFileSync(file, '{"mcpServers":false}');
+  await assert.rejects(setup(), /mcpServers/);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"mcpServers":false}');
+});
+
+test('sync replaces Loom launchers and hooks once while preserving unrelated settings', () => {
+  const mcp = { command: 'node', args: ['/new/mcp/managed.js', 'codex'] };
+  const old = { command: 'node', args: ['/old/mcp/server.js', '--project', 'old'] };
+  const toml = '[mcp_servers.shadow-toolchain]\ncommand = "node"\nargs = ["/old/mcp/server.js"]\n' +
+    '[mcp_servers.shadow-toolchain.tools.foo]\napproval_mode = "prompt"\n';
+  const personal = { command: 'echo keep' };
+  const hook = { hooks: [{ command: 'shadow-check --fresh --agent codex --loom-managed' }] };
+  const cases = [
+    ['toml', toml, { mcp }],
+    ['json', JSON.stringify({ mcpServers: { 'shadow-toolchain': old, personal } }), { mcp }],
+    ['hooks', JSON.stringify({ hooks: { PostToolUse: [{ hooks: [personal, { command: 'shadow-check --fresh' }] }] } }), { PostToolUse: hook }],
+    ['dsh', JSON.stringify([{ insert: [{ id: 'quiteer-loom', config: { serverName: 'loom', ...old } }] }]),
+      { mcp: { insert: [{ id: 'quiteer-loom', config: { serverName: 'loom', ...mcp } }] } }],
+  ] as const;
+  for (const [format, original, desired] of cases) {
+    const first = editConfig(format, original, {}, desired);
+    assert.deepEqual(first.conflicts, []);
+    assert.doesNotMatch(first.text, /old\/mcp/);
+    assert.equal(first.text.match(/managed\.js|shadow-check/g)?.length, 1);
+    if (format === 'toml') assert.match(first.text, /approval_mode = "prompt"/);
+    if (format === 'hooks' || format === 'json') assert.match(first.text, /echo keep/);
+    assert.equal(editConfig(format, first.text, first.claims, desired).text, first.text);
+  }
 });

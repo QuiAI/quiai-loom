@@ -34,7 +34,7 @@ export default defineConfig({
       ] },
       { text: '插件目录', link: '/plugins/', items: [
         { text: '协作与资料源', items: [
-          { text: '飞书表格', link: '/guide/harness-workflow' },
+          { text: '飞书 CLI', link: '/guide/harness-workflow' },
           { text: '蓝湖原型', link: '/plugins/lanhu' },
         ] },
         { text: 'AI 接入与知识', items: [

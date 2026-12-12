@@ -1,13 +1,13 @@
 # 按岗位使用
 
-7 类岗位用法共用 5 组预设。可以先按工作内容选一组，再按项目增减插件。首次引导展示下表前 4 组，第 5 组「跨端客户端」在插件中心（顶栏「插件」）的岗位快捷预设中选择。
+7 类岗位用法共用 5 组预设。可以先按工作内容选一组，再按项目增减插件。首次引导展示下表前 4 组，第 5 组「跨端客户端」可在「插件市场」的「管理范围」中选择工作区后，从岗位预设中选择。
 
 ## 5 组预设
 
 | 桌面显示名称 | 预设 ID | 预设包含的插件 |
 | --- | --- | --- |
-| 通用办公 / 产品 | `general-product` | 飞书表格、蓝湖原型 |
-| 测试验收 | `qa-verify` | 飞书表格、蓝湖原型、Web / Electron 验证、端口雷达 |
+| 通用办公 / 产品 | `general-product` | 飞书 CLI、蓝湖原型 |
+| 测试验收 | `qa-verify` | 飞书 CLI、蓝湖原型、Web / Electron 验证、端口雷达 |
 | 前端开发 | `frontend` | 前端项目诊断、端口雷达、Git 安全、AI 接入、Context7、蓝湖原型、Sentry |
 | 后端 / 全栈 | `backend-fullstack` | 前端项目诊断、DBHub、端口雷达、Git 安全、AI 接入、Context7、Graphify、Sentry |
 | 跨端客户端 | `client-cross` | Flutter / Dart、Web / Electron 验证、端口雷达、Git 安全、AI 接入 |
@@ -23,7 +23,7 @@
 | 前端 | 前端开发 | 保存一个已纳入 TS 项目的文件，执行 `shadow-check src/app.ts --fresh --strict --json`。确认本轮覆盖，再对照「代码诊断」里的文件、行号和错误数。[诊断状态](./state-machines) |
 | 后端 | 后端 / 全栈 | 为测试库配置只读凭据，用 `shadow-check plugin dbhub schema --json` 读回已知表名，检查是否截断。[DBHub](../plugins/dbhub) |
 | 全栈 | 后端 / 全栈 | 在联调环境执行 `shadow-check ports list`，将前端和 API 的监听端口、PID 与「端口雷达」逐项对照。[端口雷达](../plugins/port-radar) |
-| 产品 | 通用办公 / 产品 | 选定已授权需求表，执行 `shadow-check pull requirements --strict`，对照原表的一条需求编号和最近修改的字段。[飞书表格](./harness-workflow) |
+| 产品 | 通用办公 / 产品 | 选定已授权需求表，执行 `shadow-check pull requirements --strict`，对照原表的一条需求编号和最近修改的字段。[飞书 CLI](./harness-workflow) |
 | 运营 | 通用办公 / 产品 | 在「概览」添加「复核活动上线时间」，执行 `shadow-check todo --project . --strict`，把读回的编号和标题发给交接人。[待办验收](./getting-started#verify) |
 | 设计 | 通用办公 / 产品 | 同步原型目录并选页，执行 `shadow-check sources catalog proto get --json`，核对选中页面和失败列表。[蓝湖原型](../plugins/lanhu) |
 | 测试 | 测试验收 | 打开唯一一个待测调试页面，运行 `shadow-check plugin web-electron-verify attach-check --json`，用 `page` 确认附着对象，用 `backend` 确认验证工具。[Web / Electron 验证](../plugins/web-electron-verify) |

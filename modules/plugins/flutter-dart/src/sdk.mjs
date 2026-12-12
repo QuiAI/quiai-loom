@@ -26,6 +26,7 @@ export function executable(name, projectRoot, preferredDir) {
   }
   const dirs = isPath ? [''] : [preferredDir, ...process.env.PATH?.split(path.delimiter) ?? []];
   const extensions = windows && !path.extname(name) ? ['.exe', '.bat', '.cmd', ''] : [''];
+  let inaccessible = false;
   for (const dir of dirs) {
     if (!isPath && (!dir || !path.isAbsolute(dir))) continue;
     for (const ext of extensions) {
@@ -33,7 +34,8 @@ export function executable(name, projectRoot, preferredDir) {
       try {
         fs.accessSync(candidate, fs.constants.X_OK);
         if (!fs.statSync(candidate).isFile()) continue;
-      } catch {
+      } catch (error) {
+        if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') inaccessible = true;
         continue;
       }
       const relative = path.relative(projectRoot, fs.realpathSync(candidate));
@@ -43,6 +45,7 @@ export function executable(name, projectRoot, preferredDir) {
       return candidate;
     }
   }
+  if (inaccessible) throw new FlutterError('SDK_INACCESSIBLE', 'Could not access the SDK executable. Check permissions.');
   throw new FlutterError('SDK_NOT_FOUND', 'SDK executable not found. Check PATH or flutterBin.');
 }
 

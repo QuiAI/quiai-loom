@@ -13,7 +13,7 @@ import { LocalPluginStorage } from '../src/plugins/storage.js';
 import { PluginMarket, FEISHU_PLUGIN_ID } from '../src/plugins/market.js';
 import { pluginCli, parsePluginArgs } from '../src/cli/plugin-cli.js';
 import { ShadowToolchainDaemon } from '../src/daemon/daemon.js';
-import { ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
+import { globalServiceRoot, ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
 
 const manifest = {
   manifestVersion: 1, id: 'fixture', name: 'Fixture', version: '1.0.0', category: 'dev-diagnostics',
@@ -55,6 +55,183 @@ test('plugin_list exposes all twelve bundled plugins with three dev-ops entries'
 });
 
 const goodDoctor = async () => [{ key: 'tool', label: 'Fixture', status: 'pass' }];
+
+function globalFixture(t: TestContext) {
+  const f = fixture(t);
+  t.mock.method(os, 'homedir', () => f.root);
+  const service = new ShadowWorkspace(globalServiceRoot(), f.cacheBase);
+  const global = new PluginMarket(service, f.config);
+  const local = new PluginMarket(f.workspace, f.config);
+  return { ...f, global, local, service };
+}
+
+test('global plugin defaults apply live, legacy workspace switches win and inherit preserves local secrets', async t => {
+  const { global, local, config, workspace } = globalFixture(t);
+  const id = 'context7';
+  const key = 'CONTEXT7_API_KEY';
+  const scope = () => local.runtime.list(new Set()).find(plugin => plugin.manifest.id === id)?.toggleScope;
+  const dir = path.join(config, 'plugin-settings', workspace.paths.projectHash);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, id + '.json'), JSON.stringify({ enabled: false, values: { [key]: 'private-workspace' } }));
+  global.runtime.configSet(id, key, 'private-global');
+  assert.deepEqual((await global.command({ command: 'plugin_enable', id })).toggle,
+    { workspaceUpdated: true, enabled: true, harnessSync: 'not_required' });
+  assert.equal(scope(), 'override');
+  assert.equal(local.runtime.enabled(id), false);
+  assert.ok((await local.command({ command: 'plugin_inherit', id })).ok);
+  assert.equal(scope(), 'inherited');
+  assert.equal(local.runtime.enabled(id), true);
+  assert.equal(await local.runtime.execute(id, 'test', 'test', async ctx => ctx.config[key]), 'private-workspace');
+  assert.equal(await global.runtime.execute(id, 'test', 'test', async ctx => ctx.config[key]), 'private-global');
+  global.runtime.enable(id, false);
+  assert.equal(local.runtime.enabled(id), false);
+  local.runtime.enable(id, true);
+  assert.equal(scope(), 'override');
+  assert.equal(global.runtime.enabled(id), false);
+  assert.equal(local.runtime.enabled(id), true);
+  assert.ok(!(await global.command({ command: 'plugin_inherit', id })).ok);
+  assert.ok(!(await local.command({ command: 'plugin_inherit', id: 'git-safety' })).ok);
+});
+
+test('global plugin settings never share credentials, caches, native counters or a circuit with a workspace', async t => {
+  const { global, local, config, workspace, service } = globalFixture(t);
+  const id = 'port-radar';
+  const dir = path.join(config, 'plugin-settings', workspace.paths.projectHash);
+  global.runtime.configSet('dbhub', 'dsn', 'postgresql://test:private@localhost/test');
+  global.runtime.enable('dbhub', true);
+  assert.equal(local.runtime.enabled('dbhub'), true);
+  assert.equal(local.runtime.configGet('dbhub').values.dsn, undefined);
+  assert.ok(fs.existsSync(path.join(config, 'secrets', 'global', 'dbhub.json')));
+  global.runtime.configSet('context7', 'CONTEXT7_API_KEY', 'private-global');
+  assert.equal(local.runtime.configGet('context7').values.CONTEXT7_API_KEY, undefined);
+  assert.notEqual(local.runtime.state(id).cachePath, global.runtime.state(id).cachePath);
+  for (let i = 0; i < 3; i++) {
+    await assert.rejects(local.runtime.execute(id, 'test', 'test', async () => { throw new Error('fault'); }));
+  }
+  assert.equal(local.runtime.state(id).status, 'circuit_open');
+  assert.equal(global.runtime.state(id).status, 'idle');
+  assert.equal(fs.existsSync(path.join(dir, id + '.json')), false);
+  assert.equal(fs.readFileSync(path.join(dir, id + '.failures'), 'utf8').trim(), '3');
+  assert.equal(fs.existsSync(path.join(config, 'plugin-settings', service.paths.projectHash, id + '.failures')), false);
+  global.runtime.enable(id, false);
+  assert.equal(local.runtime.enabled(id), false);
+  local.runtime.enable(id, true);
+  assert.equal(local.runtime.state(id).status, 'circuit_open');
+  local.runtime.enable(id, 'inherit');
+  assert.equal(fs.existsSync(path.join(dir, id + '.json')), false);
+  assert.equal(local.runtime.enabled(id), false);
+});
+
+test('global plugin CLI and market isolate repository-only operations and never default to cwd', async t => {
+  const { global, service } = globalFixture(t);
+  const list = await global.command({ command: 'plugin_list' });
+  assert.ok(list.ok && Array.isArray(list.result));
+  assert.ok(list.result.every(item => !item.recommended && item.toggleScope === 'global'));
+  for (const id of ['git-safety', 'ai-harness', 'frontend-diagnostics', 'graphify']) {
+    assert.equal(global.runtime.enabled(id), false);
+    for (const command of ['plugin_enable', 'plugin_config_set', 'plugin_doctor', 'plugin_cache_clear']) {
+      const blocked = await global.command({ command, id });
+      assert.ok(!blocked.ok && blocked.code === 'PLUGIN_DISABLED' && blocked.incomplete);
+    }
+  }
+  for (const id of ['lanhu-design', FEISHU_PLUGIN_ID, 'context7', 'port-radar', 'flutter-dart', 'web-electron-verify', 'dbhub', 'sentry-observability']) {
+    const reply = await global.command({ command: 'plugin_enable', id });
+    assert.ok(reply.ok && reply.toggle?.harnessSync === 'not_required', id);
+    assert.equal(global.runtime.state(id).status, 'idle');
+  }
+  const scan = await global.command({ command: 'plugin_cli', id: 'context7', args: ['scan'] });
+  assert.ok(!scan.ok && scan.code === 'INVALID_PLUGIN_REQUEST');
+  for (const [id, name] of [['context7', 'context7_scan_dependencies'], ['flutter-dart', 'flutter-dart_apply_fixes']]) {
+    const call = await global.command({ command: 'plugin_mcp', id, request: { method: 'tools/call', params: { name } } });
+    assert.ok(!call.ok && call.code === 'INVALID_PLUGIN_REQUEST');
+    assert.equal(global.runtime.state(id).consecutiveFailures, 0);
+  }
+  for (const args of [['list'], ['enable', 'dbhub'], ['dbhub', 'schema'], ['sentry-observability', 'list_issues'],
+    ['web-electron-verify', 'attach-check'], ['flutter-dart', 'devices']]) {
+    assert.equal(parsePluginArgs([...args, '--global', '--json']).projectRoot, service.paths.projectRoot);
+  }
+  assert.equal(parsePluginArgs(['inherit', 'dbhub', '--project', '.']).params.command, 'plugin_inherit');
+  assert.ok(parsePluginArgs(['config', 'set', 'context7', '--key', 'CONTEXT7_API_KEY', '--stdin', '--global']).fromStdin);
+  for (const action of ['session-status', 'runtime-errors']) {
+    assert.ok(parsePluginArgs(['flutter-dart', action, '--stdin', '--json']).fromStdin);
+  }
+  for (const args of [['list', '--project', '.'], ['context7', 'scan'], ['graphify', 'query'], ['inherit', 'dbhub']]) {
+    assert.throws(() => parsePluginArgs([...args, '--global']), { code: 'INVALID_PLUGIN_REQUEST' });
+  }
+});
+
+test('only explicit checks disable missing prerequisites in the selected scope and preserve configuration', async t => {
+  const { global, local, config, workspace } = globalFixture(t);
+  const id = 'sentry-observability';
+  global.runtime.enable(id, true);
+  local.runtime.configSet(id, 'orgSlug', 'workspace-org');
+  const before = local.runtime.configGet(id);
+  const check = (globalScope = false) => parsePluginArgs(['doctor', id, '--disable-missing',
+    ...(globalScope ? ['--global'] : ['--project', workspace.paths.projectRoot]), '--json']).params;
+  const plain = await local.command(parsePluginArgs(['doctor', id]).params);
+  assert.ok(!plain.ok && plain.doctor?.checks.some(item => item.missingRequired === 'configuration'));
+  assert.equal(plain.toggle, undefined);
+  assert.equal(local.runtime.enabled(id), true);
+  const disabled = await local.command(check());
+  assert.ok(!disabled.ok && disabled.code === 'PLUGIN_DOCTOR_FAILED' && disabled.incomplete);
+  assert.equal(disabled.toggle?.workspaceUpdated, true);
+  assert.equal(disabled.toggle?.enabled, false);
+  assert.equal(local.runtime.enabled(id), false);
+  assert.equal(global.runtime.enabled(id), true);
+  assert.deepEqual(new PluginMarket(workspace, config).runtime.configGet(id), before);
+  assert.equal((await local.command(check())).toggle, undefined);
+  local.runtime.enable(id, true);
+  const changed = await global.command(check(true));
+  assert.equal(changed.toggle?.harnessSync, 'not_required');
+  assert.equal(global.runtime.enabled(id), false);
+  assert.equal(local.runtime.enabled(id), true);
+  assert.equal(local.runtime.state(id).consecutiveFailures, 0);
+  assert.throws(() => parsePluginArgs(['enable', id, '--disable-missing']), { code: 'INVALID_PLUGIN_REQUEST' });
+});
+
+test('a missing executable is definitive for Git and port radar, without touching the host', async t => {
+  const { local, project } = globalFixture(t);
+  const previous = process.env.PATH;
+  try {
+    process.env.PATH = project;
+    for (const id of ['git-safety', 'port-radar']) {
+      const checked = await local.command({ command: 'plugin_doctor', id, disableMissing: true });
+      assert.ok(!checked.ok && checked.doctor?.checks[0].missingRequired === 'component', id);
+      assert.equal(checked.toggle?.enabled, false);
+      assert.equal(local.runtime.enabled(id), false);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.PATH;
+    else process.env.PATH = previous;
+  }
+  assert.deepEqual(fs.readdirSync(project), []);
+});
+
+test('automatic disable requires explicit evidence and preserves partial Harness results', async t => {
+  const { local } = globalFixture(t);
+  const id = manifest.id;
+  let missing = false;
+  local.runtime.register(manifest, { doctor: async () => [{
+    key: 'backend', label: 'Probe', status: 'fail', detail: 'unavailable',
+    ...(missing && { missingRequired: 'component' }),
+  }] }, true);
+  const check = () => local.command({ command: 'plugin_doctor', id, disableMissing: true });
+  const unavailable = await check();
+  assert.ok(!unavailable.ok && unavailable.doctor?.status === 'fail');
+  assert.equal(local.runtime.enabled(id), true);
+  assert.equal(unavailable.toggle, undefined);
+  missing = true;
+  t.mock.method(local as unknown as { syncHarness(): Promise<string> }, 'syncHarness', async () => {
+    throw new PluginError('PLUGIN_CONFIG_INVALID', 'sync failed');
+  });
+  const partial = await check();
+  assert.ok(!partial.ok && partial.code === 'PLUGIN_CONFIG_INVALID' && partial.doctor?.checks[0].missingRequired === 'component');
+  assert.deepEqual(partial.toggle, { workspaceUpdated: true, enabled: false, harnessSync: 'failed' });
+  assert.equal(local.runtime.enabled(id), false);
+  for (const entry of [{ status: 'warn', missingRequired: 'component' }, { status: 'fail', missingRequired: true }]) {
+    assert.throws(() => parsePluginDoctorChecks([{ key: 'tool', label: 'Test', ...entry }]), { code: 'PLUGIN_DOCTOR_FAILED' });
+  }
+});
 
 test('manifest validates the three surfaces and doctor output', () => {
   assert.deepEqual(parseLoomPluginManifest(manifest), manifest);
@@ -141,6 +318,47 @@ test('three failures open one circuit, recover resets it and restart runs the ad
   assert.equal(runtime.logs('fixture', 2).length, 2);
   assert.deepEqual(runtime.logs('fixture', 0), []);
   assert.equal(JSON.stringify(runtime.logs('fixture')).includes('private plugin error'), false);
+});
+
+test('a multi-step pull keeps its idle limit and absolute deadline even while making progress', async t => {
+  const { storage } = fixture(t);
+  const runtime = new PluginRuntimeManager(storage);
+  runtime.register(manifest, { doctor: goodDoctor }, true);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pull = (steps: number[], progressBudgetMs?: number) => runtime.execute('fixture', 'pull_source', 'test',
+    async ({ signal, reportProgress }) => {
+      for (const step of steps) {
+        t.mock.timers.tick(step);
+        signal.throwIfAborted();
+        reportProgress?.();
+      }
+      return 'archived';
+    }, { progressBudgetMs });
+  assert.equal(await pull([20_000, 20_000, 20_000], 300_000), 'archived');
+  await assert.rejects(pull([20_000, 20_000]), { code: 'PLUGIN_TIMEOUT' });
+  await assert.rejects(pull([20_000, 30_001], 300_000), { code: 'PLUGIN_TIMEOUT' });
+  await assert.rejects(pull(Array(16).fill(20_000), 900_000), { code: 'PLUGIN_TIMEOUT' });
+  assert.equal(runtime.state('fixture').status, 'circuit_open');
+});
+
+test('negative doctor reports stay actionable without opening a circuit or masking adapter crashes', async t => {
+  const { storage } = fixture(t);
+  const runtime = new PluginRuntimeManager(storage);
+  runtime.register(manifest, {
+    doctor: async () => [{ key: 'config', label: 'Configuration', status: 'fail', detail: 'Missing prerequisite' }],
+  }, true);
+  const fault = () => runtime.execute('fixture', 'check', 'test', async () => { throw new Error('unexpected'); });
+  await assert.rejects(fault(), { code: 'PLUGIN_CALL_FAILED' });
+  for (let i = 0; i < 4; i++) {
+    await assert.rejects(runtime.doctor('fixture'), { code: 'PLUGIN_DOCTOR_FAILED', incomplete: true });
+  }
+  assert.equal(runtime.list(new Set())[0].doctor?.status, 'fail');
+  assert.equal(runtime.state('fixture').consecutiveFailures, 1);
+  assert.equal(await runtime.execute('fixture', 'check', 'test', async () => 'available'), 'available');
+  assert.equal(runtime.state('fixture').consecutiveFailures, 0);
+  runtime.register({ ...manifest, id: 'broken', capabilities: [] }, { doctor: async () => { throw new Error('crash'); } }, true);
+  for (let i = 0; i < 3; i++) await assert.rejects(runtime.doctor('broken'), { code: 'PLUGIN_CALL_FAILED' });
+  assert.equal(runtime.state('broken').status, 'circuit_open');
 });
 
 test('real child exits and timeouts count as failures while another plugin runs', async t => {

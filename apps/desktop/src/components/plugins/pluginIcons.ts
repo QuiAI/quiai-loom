@@ -46,6 +46,7 @@ SOFTWARE.
 
 // Keep the in-app controls and built-in catalog icons available without a network connection.
 const icons: Record<string, string> = {
+  'lucide:chevron-right': '<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m9 18 6-6-6-6"/>',
   'lucide:bell': '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/>',
   'lucide:git-branch': '<g fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10M18 7c0 5-5 6-12 6"/></g>',
   'lucide:moon': '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20.9 13.34A9 9 0 1 1 10.66 3.1a7 7 0 0 0 10.24 10.24Z"/>',

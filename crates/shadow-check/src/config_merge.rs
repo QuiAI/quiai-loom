@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 #[path = "../../shared/harness_json.rs"]
 mod harness_json;
-pub use harness_json::{claude_profile, merge_hooks};
+pub use harness_json::{merge_mcp_profile, merge_hooks};
 use toml_edit::{DocumentMut, Item, Table};
 
 pub fn codex_toml(old: &str, generated: &str) -> Result<String, String> {

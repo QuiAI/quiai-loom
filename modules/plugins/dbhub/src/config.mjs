@@ -41,9 +41,9 @@ export function parseDsn(dsn) {
 }
 
 export function dsnStatus(config) {
-  if (!config.dsn || !config.dbType) return 'missing';
+  if (!config.dsn) return 'missing';
   const parsed = parseDsn(config.dsn);
-  if (!parsed || parsed.type !== config.dbType) return 'invalid';
+  if (!parsed || (config.dbType && parsed.type !== config.dbType)) return 'invalid';
   if (parsed.type === 'sqlite' && parsed.file !== ':memory:') {
     try {
       if (!fs.statSync(parsed.file, { throwIfNoEntry: false })?.isFile()) return 'sqlite-missing';

@@ -4,14 +4,14 @@
   "id": "sentry-observability",
   "name": "Sentry Observability",
   "version": "1.0.0",
-  "description": "查询自建 Sentry 异常、复制 AI 排障现场包并检查发版回归。",
+  "description": "通过内置 Sentry CLI 查询自建 Sentry 异常、复制 AI 排障现场包并检查发版回归。",
   "category": "dev-ops",
   "tags": [
     "sentry",
     "readonly"
   ],
   "recommendedForStacks": [],
-  "runtimeMode": "in-process",
+  "runtimeMode": "external-cli",
   "uiSurface": "drawer",
   "configSchema": [
     {
@@ -50,24 +50,12 @@
       "name": "sentry-observability list_issues"
     },
     {
-      "kind": "mcp",
-      "name": "sentry-observability_list_issues"
-    },
-    {
       "kind": "cli",
       "name": "sentry-observability get_crash_packet"
     },
     {
-      "kind": "mcp",
-      "name": "sentry-observability_get_crash_packet"
-    },
-    {
       "kind": "cli",
       "name": "sentry-observability release_regressions"
-    },
-    {
-      "kind": "mcp",
-      "name": "sentry-observability_release_regressions"
     }
   ]
 }

@@ -1,7 +1,6 @@
 use shadow_core::json::escape_json_string;
-use shadow_core::skills::{install_external, skill_workspace};
+use shadow_core::skills;
 use std::fs;
-use std::path::Path;
 use std::process::Command;
 
 /// 2. 多端 AI 全局规则同步中心（严格零侵入，仅写入用户全局目录，绝不碰宿主仓库）
@@ -136,148 +135,28 @@ pub fn list_git_worktrees(project_root: &str) -> Result<String, String> {
     Ok(format!("[{}]", trees.join(",")))
 }
 
-/// 4. 精选官方白名单 Skills 安装与探测（严格白名单校验，防止任意命令执行）
-const NODE_SKILLS_SOURCE: &str = "jasnell/node-skills";
-const ALLOWED_SKILL_SOURCES: [&str; 8] = [
-    "builtin:quiteer-shadow",
-    "vuejs-ai/skills",
-    "antfu/skills",
-    NODE_SKILLS_SOURCE,
-    "GoogleChrome/modern-web-guidance",
-    "ChromeDevTools/chrome-devtools-mcp",
-    "microsoft/playwright-cli",
-    "vercel-labs/agent-skills",
-];
-
+/// 4. 客户端与 CLI 共用目录清单、安装白名单和单项归属校验。
 pub fn install_curated_skill(
-    project_root: &str,
-    source: &str,
-    skill_flag: Option<String>,
-    global_scope: bool,
+    project_root: &str, source: &str, skill_flag: Option<String>, global_scope: bool,
 ) -> Result<String, String> {
-    if !ALLOWED_SKILL_SOURCES.contains(&source) {
-        return Err(format!("安全拦截：{} 不在 Quiteer Loom 官方白名单中", source));
+    if source == skills::BUILTIN {
+        return skills::install_curated(project_root, None, source, skill_flag.as_deref(), global_scope);
     }
-
-    if source == "builtin:quiteer-shadow" {
-        let written: Vec<_> = shadow_core::skills::install_builtin()?.iter()
-            .map(|dest| escape_json_string(&dest.to_string_lossy())).collect();
-        return Ok(format!(r#"{{"installed":true,"paths":[{}]}}"#, written.join(",")));
-    }
-
-    let node_skill = source == NODE_SKILLS_SOURCE;
-    if node_skill {
-        match skill_flag.as_deref() {
-            Some("node-experimental-check" | "node-test-runner") => {}
-            _ => return Err("请选择一个已收录的 Node.js Skill".to_string()),
-        }
-        if !global_scope && !Path::new(project_root).is_dir() {
-            return Err("请先选择有效的项目目录".to_string());
-        }
-    }
-
     let daemon = crate::daemon_manager::find_daemon_cli_script()
         .ok_or("未找到工具链，请重新安装完整的 Quiteer Loom。")?;
     let node = shadow_core::bundled_node(&daemon)
         .or_else(|| crate::setup_tools::resolve_executable("node"))
         .ok_or("未找到 Node 运行时，请重新安装完整的 Quiteer Loom。")?;
-    install_external(&daemon, &node, project_root, source,
-        skill_flag.as_deref().filter(|s| !s.is_empty()), node_skill.then_some("claude-code"),
-        !node_skill || global_scope)?;
-    Ok(format!(r#"{{"installed":true,"source":{}}}"#, escape_json_string(source)))
+    skills::install_curated(project_root, Some((&daemon, &node)), source, skill_flag.as_deref(), global_scope)
 }
 
-fn estimate_skill_tokens(skill_md: &str) -> (usize, usize) {
-    let total_chars = skill_md.chars().count();
-    let trigger_tokens = (total_chars / 4).max(1);
-    let always_on_chars = if let Some(rest) = skill_md.strip_prefix("---") {
-        rest.find("
----").map(|idx| idx + 3).unwrap_or(160)
-    } else {
-        total_chars.min(180)
-    };
-    let always_on_tokens = (always_on_chars / 4).max(1);
-    (always_on_tokens, trigger_tokens)
+pub fn list_installed_skills(project_root: &str) -> Result<String, String> {
+    skills::list_installed(project_root)
 }
 
-pub fn list_installed_skills(project_root: &str) -> String {
-    let mut seen = Vec::new();
-    let mut json_items = Vec::new();
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .unwrap_or_else(|_| ".".to_string());
-
-    let shadow = skill_workspace(project_root);
-    let dirs = [
-        shadow.join(".agents/skills"),
-        shadow.join(".claude/skills"),
-        Path::new(project_root).join(".agents/skills"),
-        Path::new(project_root).join(".claude/skills"),
-        Path::new(&home).join(".agents/skills"),
-        Path::new(&home).join(".codex/skills"),
-        Path::new(&home).join(".gemini/config/skills"),
-        Path::new(&home).join(".claude/skills"),
-    ];
-
-    for dir in dirs {
-        if let Ok(entries) = fs::read_dir(&dir) {
-            for entry in entries.flatten() {
-                let skill_file = entry.path().join("SKILL.md");
-                if entry.path().is_dir() && skill_file.exists() {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if !seen.contains(&name) {
-                        seen.push(name.clone());
-                        let content = fs::read_to_string(&skill_file).unwrap_or_default();
-                        let (always_on, trigger) = estimate_skill_tokens(&content);
-                        json_items.push(format!(
-                            r#"{{"name":{},"alwaysOnTokens":{},"triggerTokens":{}}}"#,
-                            escape_json_string(&name),
-                            always_on,
-                            trigger
-                        ));
-                    }
-                }
-            }
-        }
-    }
-
-    format!("[{}]", json_items.join(","))
+pub fn uninstall_installed_skill(project_root: &str, id: &str) -> Result<String, String> {
+    skills::uninstall(project_root, id)
 }
-
-pub fn uninstall_installed_skill(project_root: &str, skill_name: &str) -> Result<String, String> {
-    let trimmed = skill_name.trim();
-    if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
-        return Err("无效的 Skill 名称".to_string());
-    }
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .unwrap_or_else(|_| ".".to_string());
-
-    let shadow = skill_workspace(project_root);
-    let mut dirs = vec![
-        shadow.join(".agents/skills"),
-        shadow.join(".claude/skills"),
-        Path::new(&home).join(".agents/skills"),
-        Path::new(&home).join(".codex/skills"),
-        Path::new(&home).join(".gemini/config/skills"),
-        Path::new(&home).join(".claude/skills"),
-    ];
-    if !project_root.trim().is_empty() {
-        dirs.push(Path::new(project_root).join(".agents/skills"));
-        dirs.push(Path::new(project_root).join(".claude/skills"));
-    }
-
-    let mut removed = 0usize;
-    for dir in dirs {
-        let target = dir.join(trimmed);
-        if target.is_dir() {
-            fs::remove_dir_all(&target).map_err(|e| format!("卸载 {} 失败: {}", target.display(), e))?;
-            removed += 1;
-        }
-    }
-    Ok(format!(r#"{{"removed":{}}}"#, removed))
-}
-
 
 /// 5. 发现用户全局外部插件（~/.config/quiteer-loom/plugins/*/plugin.json），零预置第三方业务厂商
 pub fn discover_external_plugins() -> String {

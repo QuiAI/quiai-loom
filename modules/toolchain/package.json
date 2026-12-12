@@ -1,6 +1,6 @@
 {
   "name": "@shadow/module-toolchain",
-  "version": "0.3.9",
+  "version": "0.4.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -18,7 +18,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
     "@oxlint/migrate": "^1.0.0",
-    "@shadow/protocol": "0.3.9",
+    "@shadow/protocol": "0.4.0",
     "@vue/compiler-sfc": "^3.5.46",
     "chokidar": "^4.0.3",
     "jsonc-parser": "3.3.1",
@@ -26,6 +26,7 @@
     "oxlint": "^1.0.0",
     "playwright-core": "^1.65.2",
     "proper-lockfile": "^4.1.2",
+    "sentry": "4.8.0",
     "skills": "1.5.18",
     "smol-toml": "1.6.0",
     "typescript": "^5.8.0",

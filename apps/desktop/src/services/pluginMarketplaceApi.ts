@@ -1,9 +1,9 @@
 import { conflictNotice } from '../modules/pluginMarketplace';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import {
-  isPluginConfigValue, LOOM_PLUGIN_RUNTIME_MODES, parseLoomPluginManifest, parsePluginDoctorChecks, PLUGIN_SECRET_MASK,
+  globalPluginMode, isPluginConfigValue, LOOM_PLUGIN_RUNTIME_MODES, parseLoomPluginManifest, parsePluginDoctorChecks, PLUGIN_SECRET_MASK,
   type LoomPluginCategory, type PluginConfigResult, type PluginCommandName, type PluginCommandResult, type PluginCommands,
-  type PluginDoctorResult, type PluginListItem, type PluginRuntimeState, type PluginStatusResult,
+  type PluginDoctorResult, type PluginListItem, type PluginRuntimeState, type PluginStatusResult, type PluginToggleScope,
 } from '@shadow/protocol';
 import { createMarketplaceMock } from './pluginMarketplaceMock';
 
@@ -11,7 +11,7 @@ export type PluginCategory = LoomPluginCategory;
 export type UiSurface = 'toggle' | 'drawer' | 'workspace-page';
 export type RuntimeMode = 'in-process' | 'external-cli' | 'mcp-bridge' | 'daemon-sidecar';
 export type RuntimeStatus = PluginRuntimeState['status'];
-export type WorkspacePage = 'sources-feishu' | 'sources-lanhu';
+export type WorkspacePage = 'feishu-cli' | 'sources-lanhu';
 
 export interface DoctorCheck {
   id: string;
@@ -20,6 +20,7 @@ export interface DoctorCheck {
   version?: string;
   message?: string;
   installCommand?: string;
+  missingRequired?: 'component' | 'configuration';
 }
 
 export type PluginConfig = Record<string, string | number | boolean>;
@@ -38,6 +39,7 @@ export interface MarketplacePlugin {
   category: PluginCategory;
   icon: string;
   enabled: boolean;
+  toggleScope?: PluginToggleScope;
   recommended: boolean;
   recommendation?: string;
   mode: RuntimeMode;
@@ -48,6 +50,7 @@ export interface MarketplacePlugin {
   conflictNotice?: string;
   lastError?: PluginRuntimeState['lastError'];
   statusDetail?: string;
+  lastTimeout?: { tool: string; durationMs: number };
   latestMs: number | null;
   p50Ms: number | null;
   cacheBytes: number;
@@ -89,6 +92,7 @@ export interface PluginLog {
 }
 
 export interface MarketplaceSnapshot {
+  global?: boolean;
   plugins: PluginEntry[];
   calls: PluginCall[];
   stack: string[];
@@ -98,7 +102,8 @@ export interface MarketplaceSnapshot {
 
 type PluginMutation =
   | { action: 'set-enabled'; pluginId: string; enabled: boolean; switchConflicts?: boolean }
-  | { action: 'doctor'; pluginId?: string }
+  | { action: 'inherit'; pluginId: string }
+  | { action: 'doctor'; pluginId?: string; enabledOnly?: boolean; disableMissing?: boolean }
   | { action: 'save-config'; pluginId: string; config: PluginConfig }
   | { action: 'clear-cache' | 'sync-ai-tools' | 'restart' | 'recover'; pluginId: string };
 
@@ -114,7 +119,7 @@ export type MarketplaceReply =
   | { ok: true; version: 1; snapshot: MarketplaceSnapshot; details?: PluginDetails; logs?: PluginLog[] }
   | { ok: false; code: string; message: string; incomplete: true };
 export type MarketplaceMockTransport = (request: MarketplaceRequest) => Promise<MarketplaceReply>;
-export type MarketplaceResult = Extract<MarketplaceReply, { ok: true }> & { source: 'ipc' | 'mock'; warning?: string };
+export type MarketplaceResult = Extract<MarketplaceReply, { ok: true }> & { source: 'ipc' | 'mock'; warning?: string; disabledMissing?: string[] };
 
 // Schema inspection is a daemon command and has no Tauri handler.
 type DesktopPluginCommand = Exclude<PluginCommandName, 'plugin_schema' | 'plugin_mcp' | 'plugin_cli'>;
@@ -128,6 +133,7 @@ const tauriCommands = {
   plugin_doctor: (args) => invoke('plugin_doctor', args),
   plugin_enable: (args) => invoke('plugin_enable', args),
   plugin_disable: (args) => invoke('plugin_disable', args),
+  plugin_inherit: (args) => invoke('plugin_inherit', args),
   plugin_config_get: (args) => invoke('plugin_config_get', args),
   plugin_config_set: (args) => invoke('plugin_config_set', args),
   plugin_cache_clear: (args) => invoke('plugin_cache_clear', args),
@@ -165,12 +171,16 @@ function readList(items: readonly PluginListItem[]) {
     }
     const manifest = parseLoomPluginManifest(item.manifest);
     if (item.category !== undefined && item.category !== manifest.category) invalid('plugin_list');
+    // 已启动的旧守护进程会保留启动时的 manifest，插件 ID 和配置归属不变。
+    if (manifest.id === 'quiteer-plugin-feishu-tables' && manifest.name === '飞书表格汇聚') {
+      return { ...item, category: manifest.category, manifest: { ...manifest, name: '飞书 CLI' } };
+    }
     return { ...item, category: manifest.category, manifest };
   });
 }
 
 const routePages: Readonly<Partial<Record<string, WorkspacePage>>> = {
-  'quiteer-plugin-feishu-tables': 'sources-feishu', 'lanhu-design': 'sources-lanhu',
+  'quiteer-plugin-feishu-tables': 'feishu-cli', 'lanhu-design': 'sources-lanhu',
 };
 const categoryIcons: Record<LoomPluginCategory, string> = {
   collaboration: 'lucide:table-2',
@@ -192,6 +202,7 @@ function checksOf(doctor: PluginDoctorResult): DoctorCheck[] {
   return parsePluginDoctorChecks(doctor.checks).map(check => ({
     id: check.key, label: check.label, status: check.status === 'warn' ? 'warning' : check.status === 'fail' ? 'missing' : 'pass',
     version: check.version, message: check.detail, installCommand: check.installCmd,
+    ...(check.missingRequired && { missingRequired: check.missingRequired }),
   }));
 }
 
@@ -199,8 +210,8 @@ export function createPluginMarketplaceApi(transport?: PluginTransport | null, p
   const native = tauriRuntime();
   const send = transport ?? (native ? tauriTransport : undefined);
   const mock = !send && (transport === null || browserPreview()) ? previewMock ?? createMarketplaceMock() : undefined;
-  let doctorProject: string | undefined;
-  let recentChecks = new Map<string, DoctorCheck[]>();
+  // The workbench and the market can read different scopes at the same time.
+  const checksByRoot = new Map<string, Map<string, DoctorCheck[]>>();
 
   async function command<K extends DesktopPluginCommand>(
     projectRoot: string, name: K, args: PluginCommands[K]['args'],
@@ -228,39 +239,63 @@ export function createPluginMarketplaceApi(transport?: PluginTransport | null, p
   }
 
   async function request(projectRoot: string, operation: MarketplaceOperation): Promise<MarketplaceResult> {
+    if (projectRoot && !projectRoot.trim()) throw new Error('工作区路径无效。');
+    const { action } = operation;
+    const id = 'pluginId' in operation ? operation.pluginId : undefined;
+    if (!projectRoot && id) {
+      const mode = globalPluginMode(id);
+      if (mode === 'project' || action === 'sync-ai-tools' || action === 'inherit') {
+        throw new Error('请先选择工作区，再执行此操作。');
+      }
+    }
     if (mock) {
       const reply = await mock({ ...operation, projectRoot, version: 1 });
       if (!reply.ok) throw new Error(reply.message);
       return { ...reply, source: 'mock' };
     }
-    if (send && !projectRoot.trim()) throw new Error('请先选择工作区，再管理插件。');
-    if (doctorProject !== projectRoot) {
-      doctorProject = projectRoot;
-      recentChecks = new Map();
-    }
-    const checks = recentChecks;
-    const { action } = operation;
-    const id = 'pluginId' in operation ? operation.pluginId : undefined;
+    const checks = checksByRoot.get(projectRoot) ?? new Map<string, DoctorCheck[]>();
+    checksByRoot.set(projectRoot, checks);
     let warning: string | undefined;
+    const disabledMissing: string[] = [];
     let config: PluginConfigResult | undefined;
     let logs: PluginLog[] | undefined;
 
     if (action === 'doctor') {
-      const ids = id ? [id] : readList(await call(projectRoot, 'plugin_list', {})).map(item => item.manifest.id);
+      const catalog = !id || operation.disableMissing ? readList(await call(projectRoot, 'plugin_list', {})) : [];
+      const ids = id ? [id] : catalog.filter(item => !operation.enabledOnly || item.enabled)
+        .map(item => item.manifest.id).filter(pluginId => projectRoot || globalPluginMode(pluginId) === 'tool');
       const failures: string[] = [];
       for (const pluginId of ids) {
         const reply = await command(projectRoot, 'plugin_doctor', { id: pluginId });
         const doctor = reply.ok ? reply.result : reply.doctor;
         if (doctor) {
           if (doctor.id !== pluginId || !['pass', 'warn', 'fail'].includes(doctor.status)) invalid('plugin_doctor');
-          checks.set(pluginId, checksOf(doctor));
+          const current = checksOf(doctor);
+          checks.set(pluginId, current);
+          const item = catalog.find(entry => entry.manifest.id === pluginId);
+          // Only a manual check can change the switch. Use this reply, never a cached diagnosis.
+          if (operation.disableMissing && item?.enabled && !reply.ok && reply.code === 'PLUGIN_DOCTOR_FAILED'
+            && doctor.status === 'fail' && current.some(check => check.missingRequired)) {
+            const change = await command(projectRoot, 'plugin_disable', { id: pluginId });
+            if (change.ok) {
+              const state = readRuntime(change.result, 'plugin_disable');
+              if (state.id !== pluginId || state.status !== 'disabled') invalid('plugin_disable');
+            } else {
+              failures.push(item.manifest.name + ' · ' + change.code + '：' + change.message);
+              if (!change.toggle?.workspaceUpdated || change.toggle.enabled !== false) continue;
+            }
+            disabledMissing.push(pluginId);
+            continue;
+          }
         }
         if (!reply.ok) failures.push(`${pluginId} · ${reply.code}：${reply.message}`);
       }
       warning = failures.length ? failures.join('\n') : undefined;
-    } else if (action === 'set-enabled') {
-      const name = operation.enabled ? 'plugin_enable' : 'plugin_disable';
-      const reply = await command(projectRoot, name, { id: operation.pluginId, ...(operation.switchConflicts && { switchConflicts: true }) });
+    } else if (action === 'set-enabled' || action === 'inherit') {
+      const name = action === 'inherit' ? 'plugin_inherit' : operation.enabled ? 'plugin_enable' : 'plugin_disable';
+      const reply = await command(projectRoot, name, {
+        id: operation.pluginId, ...(action === 'set-enabled' && operation.switchConflicts && { switchConflicts: true }),
+      });
       if (!reply.ok && reply.toggle?.workspaceUpdated) warning = reply.code + '：' + reply.message;
       else readRuntime(unwrap<typeof name>(reply), name);
     } else if (action === 'details') {
@@ -308,6 +343,7 @@ export function createPluginMarketplaceApi(transport?: PluginTransport | null, p
       const plugin: MarketplacePlugin = {
         id: manifest.id, name: manifest.name, description: manifest.description, version: manifest.version,
         category: item.category, icon: categoryIcons[manifest.category], enabled: item.enabled,
+        toggleScope: projectRoot ? item.toggleScope : 'global',
         recommended: item.recommended, recommendation: item.matchedStacks.join(' · '), mode: state.runtimeMode,
         status: state.status, lastError: state.lastError,
         statusDetail: state.lastError?.message, navSlot: manifest.navSlot ?? (manifest.workspaceRoute &&
@@ -341,18 +377,32 @@ export function createPluginMarketplaceApi(transport?: PluginTransport | null, p
       };
     }
     for (const plugin of plugins) plugin.conflictNotice = conflictNotice(plugin, plugins);
+    const seen = new Set<string>();
     const calls: PluginCall[] = [...status.recentInvocations].reverse().map((entry, index) => {
       if (!entry || typeof entry.timestamp !== 'string' || typeof entry.caller !== 'string'
         || typeof entry.toolName !== 'string' || typeof entry.pluginId !== 'string'
         || typeof entry.summary !== 'string' || !Number.isFinite(entry.durationMs) || !['success', 'failed', 'blocked'].includes(entry.status)) invalid('plugin_status');
+      if (entry.status !== 'blocked' && !seen.has(entry.pluginId)) {
+        seen.add(entry.pluginId);
+        const plugin = plugins.find(p => p.id === entry.pluginId);
+        if (plugin?.lastError?.code === 'PLUGIN_TIMEOUT' && entry.status === 'failed'
+          && entry.summary === 'Plugin invocation timed out.' && entry.durationMs > 0) {
+          plugin.lastTimeout = { tool: entry.toolName, durationMs: entry.durationMs };
+        }
+      }
       return {
         id: String(index), timestamp: entry.timestamp, caller: entry.caller, pluginName: names.get(entry.pluginId) ?? entry.pluginId,
         tool: entry.toolName, durationMs: entry.durationMs, status: entry.status === 'failed' ? 'failure' : entry.status, summary: entry.summary,
       };
     });
+    const confirmed = disabledMissing.filter(pluginId => plugins.some(plugin => plugin.id === pluginId && !plugin.enabled));
+    if (confirmed.length !== disabledMissing.length) {
+      warning = [warning, '部分插件的开关已发生变化，请核对当前状态。'].filter(Boolean).join('\n');
+    }
     return {
       ok: true, version: 1, source: 'ipc', details, logs, warning,
-      snapshot: { plugins, calls, stack: [...new Set(list.flatMap(item => item.matchedStacks))], kpis: status.kpis },
+      ...(confirmed.length && { disabledMissing: confirmed }),
+      snapshot: { global: !projectRoot, plugins, calls, stack: [...new Set(list.flatMap(item => item.matchedStacks))], kpis: status.kpis },
     };
   }
 

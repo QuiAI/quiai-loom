@@ -614,8 +614,20 @@ test('Lanhu reader confirms Axure blanks only with intact published page data', 
     const page = await newPage();
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
+      if (url.href === 'https://alistatic.lanhuapp.com/axureMapping.js?v=test') {
+        return route.fulfill({ contentType: 'text/javascript', body: 'window.mappingReady = true;' });
+      }
       assert.equal(url.origin, 'https://axure-file.lanhuapp.com');
       switch (url.pathname) {
+        case '/mapped.html':
+        case '/unloaded.html':
+        case '/image.html': {
+          const loader = url.pathname === '/unloaded.html' ? '' : '<script src="https://alistatic.lanhuapp.com/axureMapping.js?v=test"></script>';
+          const widget = url.pathname === '/image.html' ? '<div class="ax_default"></div>' : '';
+          return route.fulfill({ contentType: 'text/html', body: '<head><title>Blank</title>' +
+            '<script data-src="data/document.js"></script><script data-src="files/Blank/data.js"></script>' +
+            loader + '</head><body><div id="base">' + widget + '</div></body>' });
+        }
         case '/blank/data.js': return route.fulfill({ status: 200, contentType: 'text/javascript', body: '/* published page data */' });
         case '/broken/data.js': return route.fulfill({ status: 503, body: 'unavailable' });
         case '/blank.html':
@@ -634,11 +646,12 @@ test('Lanhu reader confirms Axure blanks only with intact published page data', 
     return page;
   });
   const source = new URL('https://axure-file.lanhuapp.com/blank.html');
-  const pages = await readLanhuPagesBatch(context, source, ['blank', 'broken', 'deferred', 'content'].map(title => ({
+  const pages = await readLanhuPagesBatch(context, source, ['blank', 'broken', 'deferred', 'content', 'mapped', 'unloaded', 'image'].map(title => ({
     title, url: new URL('/' + title + '.html', source).href,
   })), { delayRangeMs: [0, 0] });
   assert.deepEqual(pages.map(page => [page.title, page.body, page.blank]), [
     ['blank', '', true], ['broken', '', undefined], ['deferred', '', undefined], ['content', '有效原型正文', undefined],
+    ['mapped', '', true], ['unloaded', '', undefined], ['image', '', undefined],
   ]);
   assert.match(await readLanhu(context, source, '读取原型'), /已确认空白页（0 字）/);
   await assert.rejects(readLanhu(context, new URL('/broken.html', source), '读取原型'), /页面数据加载失败/);

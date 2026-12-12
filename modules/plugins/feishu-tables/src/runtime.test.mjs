@@ -1,22 +1,53 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
+import { isLarkCliMissing } from './install-lark-cli.mjs';
 import { doctor, workspaceCredentials } from './runtime.mjs';
 
 const fixtures = {
   installation: async () => null,
+  cliMissing: () => true,
   savedSecrets: () => ({}),
   fetchImpl: async () => new Response(null, { status: 204 }),
 };
 const context = config => ({ config, signal: new AbortController().signal });
 const check = (checks, key) => checks.find(item => item.key === key);
 
+test('absence requires an exhaustive CLI lookup without permission errors or existing launchers', t => {
+  const stat = t.mock.method(fs, 'lstatSync', () => { throw Object.assign(new Error('absent'), { code: 'ENOENT' }); });
+  assert.equal(isLarkCliMissing(), true);
+  stat.mock.mockImplementation(() => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); });
+  assert.equal(isLarkCliMissing(), false);
+  stat.mock.mockImplementation(() => ({}));
+  assert.equal(isLarkCliMissing(), false);
+});
+
 test('doctor provides copyable commands and checks connectivity without credentials', async () => {
   const checks = await doctor(context({}), fixtures);
   assert.equal(check(checks, 'lark-cli').status, 'fail');
+  assert.equal(check(checks, 'lark-cli').missingRequired, 'component');
   assert.equal(check(checks, 'lark-cli').installCmd, 'shadow-check feishu install');
   assert.equal(check(checks, 'credentials').status, 'fail');
+  assert.equal(check(checks, 'credentials').missingRequired, undefined);
   assert.equal(check(checks, 'credentials').installCmd, 'shadow-check feishu login');
   assert.equal(check(checks, 'connectivity').status, 'pass');
+});
+
+test('doctor distinguishes absent required credentials from unavailable probes or expired sessions', async () => {
+  const incomplete = await doctor(context({ AUTH_MODE: 'self-built', FEISHU_APP_ID: 'only-id' }), fixtures);
+  assert.equal(check(incomplete, 'credentials').missingRequired, 'configuration');
+  assert.equal(check(incomplete, 'lark-cli').missingRequired, undefined);
+  for (const options of [
+    { installation: async () => { throw new Error('access denied'); } },
+    { cliMissing: () => false },
+    { installation: async () => ({ source: 'managed' }), cliExecutable: async () => null },
+    { savedSecrets: () => null },
+    { savedSecrets: () => ({ accessToken: 'expired', expiresAt: 1 }) },
+  ]) {
+    const checks = await doctor(context({}), { ...fixtures, ...options });
+    assert.ok(checks.some(item => item.status === 'fail'));
+    assert.ok(checks.every(item => !item.missingRequired));
+  }
 });
 
 test('doctor checks scoped self-built credentials without saving or returning secrets', async () => {
@@ -47,6 +78,7 @@ test('doctor probes an explicit User Token with a read-only request and suppress
     },
   });
   assert.equal(check(checks, 'connectivity').status, 'fail');
+  assert.ok(checks.every(item => !item.missingRequired));
   assert.match(check(checks, 'connectivity').installCmd, /FEISHU_USER_TOKEN/);
   assert.doesNotMatch(JSON.stringify(checks), /private-token/);
   assert.deepEqual(workspaceCredentials({ AUTH_MODE: 'lark-cli', FEISHU_USER_TOKEN: 'private-token' }), { mode: 'lark-cli' });

@@ -4,11 +4,11 @@ use shadow_core::ipc::send_ndjson_request_with_timeout;
 use shadow_core::workspace::resolve_workspace_endpoint;
 use tauri::State;
 
-fn unavailable() -> Value {
+fn unavailable(message: &str) -> Value {
     json!({
         "ok": false,
         "code": "PLUGIN_RUNTIME_UNAVAILABLE",
-        "message": "Plugin runtime is unavailable.",
+        "message": message,
         "incomplete": true
     })
 }
@@ -16,7 +16,7 @@ fn unavailable() -> Value {
 fn decode_reply(raw: &str) -> Value {
     let reply: Value = match serde_json::from_str(raw) {
         Ok(reply) => reply,
-        Err(_) => return unavailable(),
+        Err(_) => return unavailable("插件运行时返回了无效响应，请重新连接项目"),
     };
     if reply["ok"] == true {
         if let Some(result) = reply.get("result") {
@@ -25,7 +25,10 @@ fn decode_reply(raw: &str) -> Value {
             }
         }
     }
-    unavailable()
+    if reply["error"]["code"] == "METHOD_NOT_FOUND" {
+        return unavailable("当前守护进程不支持 plugin_command，请重新连接项目以切换运行时");
+    }
+    unavailable("插件运行时响应异常，请检查守护进程状态")
 }
 
 async fn call(
@@ -42,22 +45,30 @@ async fn call(
         "params": args,
     });
     tauri::async_runtime::spawn_blocking(move || {
+        let project_root = if project_root.is_empty() {
+            match crate::daemon_manager::global_service_root() {
+                Ok(root) => root,
+                Err(message) => return unavailable(&message),
+            }
+        } else {
+            project_root
+        };
         if existing_project(&project_root).is_err() {
             return json!({
                 "ok": false, "code": "INVALID_PLUGIN_REQUEST",
                 "message": "Project directory does not exist.", "incomplete": true
             });
         }
-        if ensure_daemon_started(&state, &project_root, false).is_err() {
-            return unavailable();
+        if let Err(message) = ensure_daemon_started(&state, &project_root, false) {
+            return unavailable(&message);
         }
         let endpoint = resolve_workspace_endpoint(&project_root, None);
         send_ndjson_request_with_timeout(&endpoint.socket_path, &request.to_string(), 310_000)
             .map(|raw| decode_reply(&raw))
-            .unwrap_or_else(|_| unavailable())
+            .unwrap_or_else(|_| unavailable("插件请求未收到响应，请检查守护进程并核对操作结果"))
     })
     .await
-    .unwrap_or_else(|_| unavailable())
+    .unwrap_or_else(|_| unavailable("插件请求执行失败，请检查守护进程状态"))
 }
 
 #[tauri::command]
@@ -96,6 +107,15 @@ pub async fn plugin_disable(
     id: String,
 ) -> Result<Value, Value> {
     Ok(call(state, project_root, "plugin_disable", json!({ "id": id })).await)
+}
+
+#[tauri::command]
+pub async fn plugin_inherit(
+    state: State<'_, ManagedDaemons>,
+    project_root: String,
+    id: String,
+) -> Result<Value, Value> {
+    Ok(call(state, project_root, "plugin_inherit", json!({ "id": id })).await)
 }
 
 #[tauri::command]
@@ -181,7 +201,19 @@ mod tests {
             let raw = json!({ "id": "1", "ok": true, "result": result }).to_string();
             assert_eq!(decode_reply(&raw), result);
         }
-        assert_eq!(decode_reply("{}"), unavailable());
-        assert_eq!(decode_reply("not-json"), unavailable());
+        for raw in ["{}", "not-json"] {
+            let failure = decode_reply(raw);
+            assert_eq!(failure["code"], "PLUGIN_RUNTIME_UNAVAILABLE");
+            assert_eq!(failure["ok"], false);
+            assert_eq!(failure["incomplete"], true);
+        }
+    }
+
+    #[test]
+    fn identifies_an_unsupported_plugin_method_after_a_daemon_switch() {
+        let failure = decode_reply(r#"{"ok":false,"error":{"code":"METHOD_NOT_FOUND"}}"#);
+        assert_eq!(failure["code"], "PLUGIN_RUNTIME_UNAVAILABLE");
+        assert_eq!(failure["incomplete"], true);
+        assert!(failure["message"].as_str().unwrap().contains("plugin_command"));
     }
 }

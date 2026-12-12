@@ -8,9 +8,11 @@ export async function doctor(projectRoot, signal) {
   let version;
   try {
     version = (await exec('git', ['--version'], options)).stdout.trim();
-  } catch {
+  } catch (error) {
     signal.throwIfAborted();
-    return [{ key: 'git', label: 'Git', status: 'fail', detail: 'Git 无法运行' }];
+    return [{ key: 'git', label: 'Git', status: 'fail',
+      ...(error.code === 'ENOENT' && { missingRequired: 'component' }),
+      detail: error.code === 'ENOENT' ? '本机未找到 Git' : 'Git 无法运行' }];
   }
   const checks = [{ key: 'git', label: 'Git', status: 'pass', detail: version }];
   const inside = await exec('git', ['-C', projectRoot, 'rev-parse', '--is-inside-work-tree'], options)

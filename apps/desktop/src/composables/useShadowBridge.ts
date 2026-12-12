@@ -122,10 +122,10 @@ export async function hideMainToTray(): Promise<void> {
   await getTauriInvoke()?.('hide_main_to_tray');
 }
 
-export async function startManagedDaemon(projectRoot: string): Promise<void> {
+export async function startManagedDaemon(projectRoot: string, background = false): Promise<void> {
   const invoke = getTauriInvoke();
   if (!invoke) return;
-  await invoke<string>('start_daemon', { projectRoot });
+  await invoke<string>('start_daemon', { projectRoot, background });
 }
 
 export async function stopManagedDaemon(projectRoot: string): Promise<void> {
@@ -288,7 +288,7 @@ export async function triggerIncrementalLint(projectRoot: string): Promise<void>
 export async function detectInstalledAgents(): Promise<Record<AgentAdapterId, boolean>> {
   const invoke = getTauriInvoke();
   if (!invoke) {
-    return { 'claude-code': false, antigravity: true, codex: true, cursor: false, deepseek: false };
+    return { 'claude-code': false, antigravity: true, codex: true, cursor: false, deepseek: false, workbuddy: false };
   }
   const raw = await invoke<string>('detect_installed_agents');
   return JSON.parse(raw) as Record<AgentAdapterId, boolean>;
@@ -407,50 +407,6 @@ export async function listSafetySnapshots(projectRoot: string): Promise<SafetySn
   if (!invoke) return [];
   const raw = await invoke<string>('list_safety_snapshots', { projectRoot });
   return JSON.parse(raw) as SafetySnapshotEntry[];
-}
-
-
-export async function installCuratedSkill(
-  projectRoot: string,
-  source: string,
-  skillFlag: string | undefined,
-  globalScope: boolean,
-): Promise<void> {
-  const invoke = getTauriInvoke();
-  if (!invoke) return;
-  await invoke<string>('install_curated_skill', {
-    projectRoot,
-    source,
-    skillFlag: skillFlag ?? null,
-    globalScope,
-  });
-}
-
-export async function uninstallSkill(projectRoot: string, skillName: string): Promise<void> {
-  const invoke = getTauriInvoke();
-  if (!invoke) return;
-  await invoke<string>('uninstall_skill', {
-    projectRoot,
-    skillName,
-  });
-}
-
-export interface InstalledSkillInfo {
-  name: string;
-  alwaysOnTokens: number;
-  triggerTokens: number;
-}
-
-export async function listInstalledSkills(projectRoot: string): Promise<InstalledSkillInfo[]> {
-  const invoke = getTauriInvoke();
-  if (!invoke) {
-    return [
-      { name: 'quiteer-shadow', alwaysOnTokens: 48, triggerTokens: 310 },
-      { name: 'modern-web-guidance', alwaysOnTokens: 54, triggerTokens: 640 },
-    ];
-  }
-  const raw = await invoke<string>('list_installed_skills', { projectRoot });
-  return JSON.parse(raw) as InstalledSkillInfo[];
 }
 
 
@@ -660,6 +616,37 @@ export interface WorkspaceTodoItem {
   completedAt?: string;
 }
 
+export interface TodoGroup {
+  projectRoot: string;
+  workspace: string;
+  todos: WorkspaceTodoItem[];
+  error?: string;
+}
+
+export async function queryAllTodos(): Promise<{ groups: TodoGroup[]; error?: string }> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return { groups: [] };
+  const reply = JSON.parse(await invoke<string>('query_all_todos'));
+  if (!reply.ok || !Array.isArray(reply.result?.groups)) {
+    throw new Error(reply.error?.message || '无法读取待办列表');
+  }
+  return {
+    groups: reply.result.groups.map((group: TodoGroup) => ({
+      ...group, todos: group.todos.map(withPreview),
+    })),
+    error: reply.result.error,
+  };
+}
+
+function withPreview(todo: WorkspaceTodoItem): WorkspaceTodoItem {
+  return {
+    ...todo,
+    attachments: todo.attachments?.map(att => ({
+      ...att, previewUrl: att.previewPath ? convertFileSrc(att.previewPath) : undefined,
+    })),
+  };
+}
+
 export async function queryWorkspaceTodos(projectRoot: string): Promise<WorkspaceTodoItem[]> {
   const invoke = getTauriInvoke();
   if (!invoke) return [];
@@ -667,12 +654,7 @@ export async function queryWorkspaceTodos(projectRoot: string): Promise<Workspac
   if (!reply.ok || !Array.isArray(reply.result?.todos)) {
     throw new Error(reply.error?.message || '无法读取待办列表');
   }
-  return reply.result.todos.map((todo: WorkspaceTodoItem) => ({
-    ...todo,
-    attachments: todo.attachments?.map(att => ({
-      ...att, previewUrl: att.previewPath ? convertFileSrc(att.previewPath) : undefined,
-    })),
-  }));
+  return reply.result.todos.map(withPreview);
 }
 
 async function writeTodo(command: string, args: Record<string, unknown>) {
@@ -841,6 +823,7 @@ export interface LanhuCatalogPage {
   syncedAt?: number;
   charCount?: number;
   blank?: true;
+  blankConfirmedBy?: 'user';
 }
 
 export interface LanhuCatalogState {
@@ -856,6 +839,7 @@ export interface LanhuCachedPage {
   url: string;
   body: string;
   blank?: true;
+  blankConfirmedBy?: 'user';
   at: number;
   screenshotPath?: string;
 }
@@ -875,11 +859,12 @@ export interface LanhuQueueState {
 export async function manageLanhuCatalog(
   projectRoot: string,
   alias: string,
-  action: 'get' | 'sync' | 'select' | 'pull' | 'refresh' | 'enqueue' | 'enqueue-refresh' | 'retry-failed' | 'cancel' | 'page',
+  action: 'get' | 'sync' | 'select' | 'pull' | 'refresh' | 'enqueue' | 'enqueue-refresh' | 'retry-failed' | 'confirm-blank' | 'cancel' | 'page',
   opts?: { selectedUrls?: string[]; pageUrl?: string },
 ): Promise<{
   catalog?: LanhuCatalogState | null;
   queue?: LanhuQueueState | null;
+  syncBlocked?: 'disabled' | 'circuit_open' | 'unavailable';
   page?: LanhuCachedPage | null;
   pulledCount?: number;
   nextPullAt?: number;
@@ -1192,8 +1177,22 @@ async function feishuTableCall(action: string, url: string, payload: object, con
   return tauriInvoke<string>('feishu_table', { action, url, payload: JSON.stringify(payload), confirmed, projectRoot: projectRoot || null });
 }
 
+// Reopening a table while it loads should join the read. The daemon accepts
+// only one Feishu operation per project. Never replay or coalesce writes.
+const activeTableReads = new Map<string, { url: string; result: Promise<string> }>();
 export async function listFeishuRows(url: string, projectRoot?: string): Promise<FeishuTable> {
-  return JSON.parse(await feishuTableCall('list', url, {}, false, projectRoot));
+  const project = projectRoot ?? '';
+  for (;;) {
+    const pending = activeTableReads.get(project);
+    if (!pending) break;
+    if (pending.url === url) return JSON.parse(await pending.result);
+    // A different source has its own permissions and outcome.
+    await pending.result.catch(() => undefined);
+  }
+  const result = feishuTableCall('list', url, {}, false, projectRoot);
+  activeTableReads.set(project, { url, result });
+  try { return JSON.parse(await result); }
+  finally { activeTableReads.delete(project); }
 }
 
 export async function writeFeishuRow(action: 'create' | 'update' | 'delete', url: string, payload: {
@@ -1314,15 +1313,12 @@ export interface BranchOverlapEntry {
 }
 
 export async function queryFileLocks(projectRoot: string): Promise<FileLockEntry[]> {
-  if (isTauriRuntime()) {
-    try {
-      const parsed = JSON.parse(await tauriInvoke<string>('query_file_locks', { projectRoot }));
-      return parsed?.result?.locks ?? [];
-    } catch {
-      return [];
-    }
+  if (!isTauriRuntime()) return [];
+  const parsed = JSON.parse(await tauriInvoke<string>('query_file_locks', { projectRoot }));
+  if (parsed?.ok !== true || !Array.isArray(parsed.result?.locks)) {
+    throw new Error(parsed?.error?.message ?? '未收到文件锁查询结果');
   }
-  return [];
+  return parsed.result.locks;
 }
 
 export async function unlockFileLock(projectRoot: string, file?: string, all = false): Promise<void> {

@@ -21,7 +21,9 @@ export function resolvePluginCache(projectRoot, cacheBaseDir) {
 function linkPoolAsset(poolPath, versionDir, filename, hashPrefix) {
   const assetsDir = path.join(versionDir, 'assets');
   fs.mkdirSync(assetsDir, { recursive: true });
-  const basename = path.basename(filename).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/g, '') || 'attachment';
+  const basename = Array.from(path.basename(filename), char =>
+    char < ' ' || /[<>:"/\\|?*]/.test(char) ? '_' : char,
+  ).join('').replace(/[. ]+$/g, '') || 'attachment';
   let dest = path.join(assetsDir, basename);
   if (fs.existsSync(dest)) dest = path.join(assetsDir, hashPrefix + '-' + basename);
   for (let suffix = 2; fs.existsSync(dest); suffix++) {
@@ -84,8 +86,9 @@ function cachedAsset(poolDir, fileToken) {
  */
 export async function collectAttachmentsWithCache(
   pendingAttachments,
-  { projectRoot, cacheBaseDir, downloader, concurrency = 6 },
+  { projectRoot, cacheBaseDir, downloader, concurrency = 6, signal },
 ) {
+  signal?.throwIfAborted();
   if (!pendingAttachments.length) return [];
   const poolDir = path.join(resolvePluginCache(projectRoot, cacheBaseDir), 'assets-pool');
   const legacyPool = path.join(resolveShadowProjectDir(projectRoot, cacheBaseDir), 'assets-pool');
@@ -108,6 +111,7 @@ export async function collectAttachmentsWithCache(
 
   async function worker() {
     while (cursor < queue.length) {
+      if (signal?.aborted) return;
       const idx = cursor++;
       const { primary, copies } = queue[idx];
       let poolPath = primary.fileToken && cachedAsset(poolDir, primary.fileToken);
@@ -116,6 +120,7 @@ export async function collectAttachmentsWithCache(
         try {
           const legacy = primary.fileToken && cachedAsset(legacyPool, primary.fileToken);
           buffer = legacy ? fs.readFileSync(legacy) : await downloader(primary);
+          if (signal?.aborted) return;
           poolPath = storePoolBuffer(poolDir, primary.filename, buffer);
           if (primary.fileToken) saveTokenEntry(poolDir, primary.fileToken, path.basename(poolPath));
         } catch (error) {
@@ -130,6 +135,8 @@ export async function collectAttachmentsWithCache(
   if (workerCount > 0) {
     await Promise.all(Array.from({ length: workerCount }, () => worker()));
   }
+  // Keep ownership of the cache until every in-flight download has settled.
+  signal?.throwIfAborted();
   if (failures.length) throw new Error(`飞书附件拉取不完整（${failures.filter(Boolean).length} 个失败）。`,
     { cause: failures.find(Boolean) });
   return results;

@@ -4,7 +4,7 @@ import type { EngineState, PluginDoctorCheck, TriggerLintResult, TypecheckFreshn
 import type { DiagnosticSink, DiagnosticsWorkspace } from './host.js';
 import { ensureShadowOxlintConfig, hostOxlintRevision } from './oxlint-migrator.js';
 import { DEFAULT_FRESH_WAIT_TIMEOUT_MS } from './fresh-cycle-gate.js';
-import { OxlintEngine, isLintableFile } from './oxlint-engine.js';
+import { OxlintEngine, isLintableFile, type LintAttempt } from './oxlint-engine.js';
 import { TypecheckProjects } from './typecheck-projects.js';
 
 export { isLintableFile };
@@ -73,9 +73,10 @@ export class FrontendDiagnostics {
     }));
   }
 
-  lintFiles(files?: string[]): Promise<TriggerLintResult> {
+  lintFiles(files?: string[]): Promise<LintAttempt> {
     if (this.options.enableLint && !this.lintConfigError) return this.lint.lintFiles(files);
-    return Promise.resolve({ scannedFiles: [], durationMs: 0, lintFailure: this.lintConfigError ?? 'Oxlint is disabled' });
+    return Promise.resolve({ scannedFiles: [], durationMs: 0, lintFailure: this.lintConfigError ?? 'Oxlint is disabled',
+      unavailable: this.lintConfigError ? 'configuration' : 'disabled' });
   }
 
   async waitForInitialLint(timeout = DEFAULT_FRESH_WAIT_TIMEOUT_MS): Promise<number> {
@@ -177,7 +178,7 @@ export class FrontendDiagnostics {
       this.lintConfigError = result.warning && result.sourceConfig ? result.warning : undefined;
       if (!this.stopped && !this.lintConfigError) {
         this.lint.start(result.configPath);
-        const scan = this.lint.lintFiles();
+        const scan = this.lint.lintFiles(undefined, true);
         this.initialLint = scan;
         void scan.then(() => {
           if (this.initialLint === scan) this.initialLint = undefined;

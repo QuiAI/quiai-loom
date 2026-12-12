@@ -36,6 +36,7 @@ shadow-check harness status
 | Claude Code | `~/.claude.json`、`~/.claude/settings.json`，设置 `CLAUDE_CONFIG_DIR` 后两份文件都在指定目录 | MCP 与 Hooks 分开写入。支持提交提问以及 `Edit`、`Write`、`MultiEdit` 等事件 |
 | Cursor | `~/.cursor/mcp.json` | 自动同步只登记 MCP。显式执行 `shadow-check setup cursor` 还会写 `~/.cursor/hooks.json` |
 | Antigravity | `~/.gemini/config/mcp_config.json`、`~/.gemini/config/hooks.json` | 含启动和编辑前后 Hooks，覆盖 `replace_file_content`、`write_to_file` 等名称。查询登记链接时显式调用 `pull_source` |
+| WorkBuddy | `~/.workbuddy/mcp.json` | 自动合并用户级 MCP 服务，不写编辑 Hooks。固定项目可用 `shadow-check setup workbuddy --project .` |
 | DeepSeek Harness | `~/.dsh/cordis.patch.yml`，可用 `DSH_HOME` 改目录 | 通过 Cordis 提供 `loom` MCP，无上述编辑 Hooks。固定项目可用 [DSH 项目配置](/guide/deepseek) |
 
 Hooks 是否真正运行还取决于客户端的事件支持与信任设置。`SessionStart`、`PreToolUse`、`PostToolUse` 对应的动作见[事件对照](/guide/ai-agents#hooks-在哪一步工作)。
@@ -44,7 +45,7 @@ Hooks 是否真正运行还取决于客户端的事件支持与信任设置。`S
 
 其他插件声明需要提供的 MCP 或 Skill，由 `ai-harness` 统一写入客户端。核心服务通常叫 `shadow-toolchain`，DeepSeek 中叫 `loom`。声明独立 MCP 的插件使用 `loom-<插件 ID>`，例如 `loom-context7`。Skill 贡献通过 MCP 的 prompts 列表提供，是否显示取决于客户端。
 
-- **自动接入**会保留个人条目。已有同名配置、手工改过的托管段或指向符号链接的目标会报告冲突或跳过写入。先核实文件和归属，再选择保留个人配置或恢复托管。不要通过删除整个配置文件来消除冲突。
+- **自动接入**会直接更新识别出的 Loom MCP 启动项和 shadow-check Hooks。其他服务和个人 Hook 保留。同名但无法确认来自 Loom 的服务仍会报告冲突。
 - **手动接入**适用于明确指定项目和客户端。`shadow-check setup <客户端> --project . --no-rules` 仍会写入 MCP 与相应 Hooks。已有文件发生变化时会生成同目录备份。手动生成 Cursor、Antigravity 配置前尤其要核对内容，这两个目标可能整份替换。去掉 `--no-rules` 还可能写入用户级规则。
 - **停用与回收**按归属处理。停用贡献插件时回收它的托管入口和 Skill，保留其他插件与个人配置。关闭自动接入不会代替手动卸载，已手动配置的核心服务、独立项目启动文件和第三方工具需分别检查。
 

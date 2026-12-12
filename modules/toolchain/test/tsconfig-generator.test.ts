@@ -6,11 +6,41 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  createVueFallbackConfig,
   generateShadowTsconfig,
   projectInputs,
 } from '../../plugins/frontend-diagnostics/src/tsconfig-generator.js';
 import { parseJsonc } from '../runtime/host-tsconfig.mjs';
 import { ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
+
+test('Vue fallback keeps host glob coverage and explicit package types outside the cache', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-vue-fallback-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const host = path.join(root, 'host');
+  const cache = path.join(root, 'cache');
+  const config = path.join(host, 'tsconfig.json');
+  const types = path.join(host, 'node_modules', 'tool', 'client.d.ts');
+  fs.mkdirSync(cache);
+  fs.mkdirSync(path.dirname(types), { recursive: true });
+  fs.mkdirSync(path.join(host, 'ignored'));
+  fs.writeFileSync(types, 'declare const client: boolean;');
+  fs.writeFileSync(path.join(host, 'ignored', 'hidden.ts'), '');
+  fs.writeFileSync(path.join(host, 'app.vue'), '<template/>');
+  fs.writeFileSync(path.join(host, 'entry.ts'), '');
+  fs.writeFileSync(path.join(host, 'base.json'), JSON.stringify({
+    include: ['./**/*.ts', './**/*.vue'], exclude: ['./ignored', 'node_modules'],
+    compilerOptions: { types: ['tool/client', 'missing-type'] },
+  }));
+  fs.writeFileSync(config, JSON.stringify({ extends: './base.json' }));
+  const shadow = createVueFallbackConfig(config, cache);
+  const data = JSON.parse(fs.readFileSync(shadow, 'utf8'));
+  const normalized = host.split(path.sep).join('/');
+  assert.deepEqual(data.include, [normalized + '/**/*.ts', normalized + '/**/*.vue']);
+  assert.deepEqual(data.compilerOptions.types, [types.split(path.sep).join('/'), 'missing-type']);
+  assert.deepEqual(projectInputs(shadow).sort(), [normalized + '/app.vue', normalized + '/entry.ts']);
+  fs.writeFileSync(path.join(host, 'new.ts'), '');
+  assert.deepEqual(projectInputs(shadow).sort(), projectInputs(config).sort());
+});
 
 test('parseJsonc strips comments and trailing commas while preserving URLs in strings', () => {
   const raw = `{

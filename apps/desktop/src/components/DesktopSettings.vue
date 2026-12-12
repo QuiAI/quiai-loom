@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
-import { SButton, SCard, SSwitch, useTheme } from '@vean/ui';
+import { onMounted, shallowRef } from 'vue';
+import { SAlert, SButton, SCard, SIcon, SSwitch, useTheme } from '@vean/ui';
 import { dbGetStats, type DbStats } from '../composables/useShadowBridge';
 import { formatBytes } from '../modules/pluginMarketplace';
+import { pluginIcon } from './plugins/pluginIcons';
 
 defineProps<{
   projectRoot: string;
@@ -13,7 +14,8 @@ defineProps<{
   cacheBytes?: number;
 }>();
 const emit = defineEmits<{
-  presets: []; onboard: [];
+  presets: [];
+  onboard: [];
   notifications: [];
   shortcuts: [enabled: boolean];
   workspaces: [];
@@ -23,92 +25,108 @@ const emit = defineEmits<{
 
 const { mode, setMode } = useTheme('DesktopSettings');
 const themes = [
-  { id: 'dark', label: 'Geist Dark 纯黑' },
-  { id: 'light', label: 'Geist Light 极简白' },
-  { id: 'auto', label: '跟随系统' },
+  { id: 'light', label: 'Geist Light', icon: 'lucide:sun' },
+  { id: 'dark', label: 'Geist Dark', icon: 'lucide:moon' },
+  { id: 'auto', label: '跟随系统', icon: 'lucide:panels-top-left' },
 ] as const;
-const sections = [
-  { id: 'appearance', label: '通用与外观' },
-  { id: 'workspace-paths', label: '工作区与路径' },
-  { id: 'notifications', label: '通知与快捷键' },
-  { id: 'storage', label: '缓存与隔离' },
-  { id: 'software-update', label: '软件更新' },
-];
-const section = ref(sections[0].id);
-const stats = ref<DbStats | null>(null);
-const statsError = ref('');
+const shortcut = /Macintosh/i.test(navigator.userAgent) ? '⌘ K' : 'Ctrl+K';
+const stats = shallowRef<DbStats | null>(null);
+const statsError = shallowRef('');
+
 onMounted(async () => {
   try { stats.value = await dbGetStats(); }
   catch (error) { statsError.value = String(error); }
 });
-
-function goTo(id: string) {
-  section.value = id;
-  const destination = document.getElementById(id);
-  destination?.scrollIntoView({ block: 'start' });
-  destination?.focus({ preventScroll: true });
-}
 </script>
 
 <template>
   <div class="loom-settings">
-    <nav aria-label="设置分类">
-      <SButton v-for="item in sections" :key="item.id" variant="ghost" size="sm"
-        :aria-current="section === item.id ? 'location' : undefined" @click="goTo(item.id)">{{ item.label }}</SButton>
-    </nav>
-    <div class="loom-settings-panels">
-      <section id="appearance" tabindex="-1">
-        <SCard split :scrollable="false" title="外观主题" title-as="h2" description="自定义 Quiteer Loom 的显示方式">
-          <div class="loom-theme-options" role="group" aria-label="外观主题">
-            <SButton v-for="item in themes" :key="item.id" variant="outline" :aria-pressed="mode === item.id" @click="setMode(item.id)">
-              <span class="loom-theme-sample" :data-mode="item.id" aria-hidden="true"><i /><i /><i /></span>
-              <span>{{ item.label }}</span>
-            </SButton>
+    <header class="loom-settings-heading">
+      <h1>通用设置</h1>
+      <div class="loom-settings-actions">
+        <small>Quiteer Loom {{ version }}</small>
+        <SButton variant="outline" size="sm" :disabled="!native" @click="emit('update')">
+          <SIcon :icon="pluginIcon('lucide:refresh-cw')" aria-hidden="true" />
+          检查更新
+        </SButton>
+        <small v-if="!native">请在桌面应用中检查更新</small>
+      </div>
+    </header>
+
+    <SCard :scrollable="false" class="loom-settings-group">
+      <div class="loom-settings-item loom-settings-appearance">
+        <strong>外观主题</strong>
+        <div class="loom-settings-themes" role="group" aria-label="外观主题">
+          <SButton v-for="item in themes" :key="item.id" variant="ghost" size="sm"
+            :aria-pressed="mode === item.id" @click="setMode(item.id)">
+            <SIcon :icon="pluginIcon(item.icon)" aria-hidden="true" />
+            {{ item.label }}
+          </SButton>
+        </div>
+      </div>
+      <div class="loom-settings-item">
+        <div class="loom-settings-label">
+          <strong>系统通知</strong>
+          <small>诊断或工作区操作完成时发送桌面通知</small>
+        </div>
+        <SSwitch :model-value="notificationsEnabled" :control-props="{ 'aria-label': '系统通知' }"
+          @update:model-value="emit('notifications')" />
+      </div>
+      <div class="loom-settings-item">
+        <div class="loom-settings-label">
+          <strong>命令面板快捷键 <kbd>{{ shortcut }}</kbd></strong>
+          <small>在工作台任意页面打开命令面板</small>
+        </div>
+        <SSwitch :model-value="shortcutsEnabled" :control-props="{ 'aria-label': '全局命令快捷键' }"
+          @update:model-value="emit('shortcuts', $event)" />
+      </div>
+    </SCard>
+
+    <section>
+      <h2>工作区与插件</h2>
+      <SCard :scrollable="false" class="loom-settings-group">
+        <div class="loom-settings-item loom-settings-project">
+          <div class="loom-settings-label">
+            <strong>当前范围</strong>
+            <code v-if="projectRoot">{{ projectRoot }}</code>
+            <small v-else>全局</small>
           </div>
-          <div class="inline-group"><SButton variant="outline" size="sm" @click="emit('presets')">切换岗位预设</SButton>
-            <SButton variant="ghost" size="sm" @click="emit('onboard')">重新引导</SButton></div>
-        </SCard>
-      </section>
-      <section id="workspace-paths" tabindex="-1">
-        <SCard split :scrollable="false" title="工作区与路径" title-as="h2">
-          <div class="loom-settings-row">
-            <div><strong>当前仓库</strong><code v-if="projectRoot">{{ projectRoot }}</code><small v-else>尚未选择工作区</small></div>
-            <SButton size="sm" variant="outline" @click="emit('workspaces')">管理工作区</SButton>
+          <SButton size="sm" variant="outline" @click="emit('workspaces')">管理工作区</SButton>
+        </div>
+        <div v-if="projectRoot" class="loom-settings-item loom-settings-presets">
+          <div class="loom-settings-label">
+            <strong>岗位预设</strong>
+            <small>在插件市场按岗位选择插件组合</small>
           </div>
-        </SCard>
-      </section>
-      <section id="notifications" tabindex="-1">
-        <SCard split :scrollable="false" title="通知与快捷键" title-as="h2">
-          <div class="loom-settings-row">
-            <div><strong>系统通知</strong><small>在诊断与工作区操作完成时接收桌面通知</small></div>
-            <SSwitch :model-value="notificationsEnabled" :control-props="{ 'aria-label': '系统通知' }" @update:model-value="emit('notifications')" />
+          <div class="loom-settings-actions">
+            <SButton variant="ghost" size="sm" @click="emit('onboard')">重新引导</SButton>
+            <SButton variant="outline" size="sm" @click="emit('presets')">切换岗位预设</SButton>
           </div>
-          <div class="loom-settings-row">
-            <div><strong>全局命令面板 <kbd>Ctrl+K</kbd></strong><small>在工作台任意页面呼出命令面板</small></div>
-            <SSwitch :model-value="shortcutsEnabled" :control-props="{ 'aria-label': '全局命令快捷键' }" @update:model-value="emit('shortcuts', $event)" />
-          </div>
-        </SCard>
-      </section>
-      <section id="storage" tabindex="-1">
-        <SCard split :scrollable="false" title="零侵入影子存储" title-as="h2">
-          <div class="loom-settings-row"><div><strong>工具链缓存路径</strong><code>~/.cache/shadow-toolchain</code></div></div>
-          <div class="loom-settings-row"><div><strong>应用配置路径</strong><code>~/.config/quiteer-loom</code></div></div>
-          <div v-if="stats" class="loom-settings-row">
-            <div><strong>本机状态数据库 · {{ formatBytes(stats.sizeBytes) }}</strong><code>{{ stats.path }}</code></div>
-            <SButton variant="outline" size="sm" @click="emit('copy', stats.path, '数据库路径')">复制路径</SButton>
-          </div>
-          <div v-if="cacheBytes !== undefined" class="loom-settings-row"><span>插件影子缓存</span><span>{{ formatBytes(cacheBytes) }}</span></div>
-          <p v-if="statsError" role="alert">{{ statsError }}</p>
-        </SCard>
-      </section>
-      <section id="software-update" tabindex="-1">
-        <SCard split :scrollable="false" title="软件更新" title-as="h2">
-          <div class="loom-settings-row">
-            <div><strong>工作台版本 {{ version }}</strong><small v-if="!native">请在桌面应用中检查更新</small></div>
-            <SButton class="loom-primary-action" size="sm" :disabled="!native" @click="emit('update')">检查更新</SButton>
-          </div>
-        </SCard>
-      </section>
-    </div>
+        </div>
+      </SCard>
+    </section>
+
+    <section>
+      <div class="loom-settings-heading">
+        <h2>本机存储</h2>
+        <small v-if="cacheBytes !== undefined">插件缓存 {{ formatBytes(cacheBytes) }}</small>
+      </div>
+      <SCard :scrollable="false" class="loom-settings-group">
+        <dl class="loom-settings-paths">
+          <dt>默认缓存目录</dt>
+          <dd><code>~/.cache/shadow-toolchain</code></dd>
+          <dt>默认配置目录</dt>
+          <dd><code>~/.config/quiteer-loom</code></dd>
+          <template v-if="stats">
+            <dt>状态数据库 <small>{{ formatBytes(stats.sizeBytes) }}</small></dt>
+            <dd>
+              <code>{{ stats.path }}</code>
+              <SButton variant="outline" size="sm" @click="emit('copy', stats.path, '数据库路径')">复制路径</SButton>
+            </dd>
+          </template>
+        </dl>
+        <SAlert v-if="statsError" title="无法读取数据库信息" :description="statsError" color="warning" role="alert" />
+      </SCard>
+    </section>
   </div>
 </template>

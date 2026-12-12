@@ -1,9 +1,9 @@
 {
   "id": "quiteer-plugin-feishu-tables",
-  "name": "飞书表格汇聚",
+  "name": "飞书 CLI",
   "version": "0.4.0",
   "kind": "custom",
-  "description": "绑定个人飞书账号，拉取多维表格与电子表格，管理记录、历史版本和摘要。首次使用时自动检测并安装官方飞书 CLI。",
+  "description": "绑定飞书账号、管理本机 CLI 并同步飞书任务。在资料库查看表格、文档与历史版本。",
   "entry": "./src/cli.mjs",
   "defaultAuthMode": "lark-cli",
   "supportedAuthModes": [
@@ -36,7 +36,7 @@
     "uiSurface": "workspace-page",
     "workspaceRoute": {
       "routeId": "quiteer-plugin-feishu-tables",
-      "label": "飞书",
+      "label": "飞书 CLI",
       "icon": "table"
     },
     "runtimeMode": "in-process",

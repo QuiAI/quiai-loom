@@ -82,7 +82,7 @@ async function createReadContext(browser: Browser, url: URL, state?: State, plug
 async function readInBrowser(url: URL, query: string, state?: State, prototype = false, started?: () => void, plugin?: PluginRuntimeContext): Promise<string> {
   return withDocumentBrowser(async browser => {
     const context = await createReadContext(browser, url, state, plugin);
-    if (prototype) return await readLanhu(context, url, query, started);
+    if (prototype) return await readLanhu(context, url, query, started, plugin?.reportProgress);
     // Direct downloads (including private YAML) may never produce a browser page.
     if (state?.cookies.length) {
       try {
@@ -147,7 +147,7 @@ async function withLanhuBrowser<T>(
 }
 
 export function syncLanhuCatalogFromSource(workspace: ShadowWorkspace, address: string, plugin: PluginRuntimeContext): Promise<LanhuCatalogPage[]> {
-  return withLanhuBrowser(workspace, address, plugin, readLanhuCatalog);
+  return withLanhuBrowser(workspace, address, plugin, (context, url) => readLanhuCatalog(context, url, plugin.reportProgress));
 }
 
 export function fetchLanhuPagesFromSource(
@@ -155,7 +155,7 @@ export function fetchLanhuPagesFromSource(
   plugin: PluginRuntimeContext, started: () => void, onPage: (page: LanhuPage) => void, shouldAbort: () => boolean,
 ) {
   return withLanhuBrowser(workspace, address, plugin, (context, url) =>
-    readLanhuPagesBatch(context, url, targets, { started, onPage, shouldAbort, captureScreenshot: true }));
+    readLanhuPagesBatch(context, url, targets, { started, onPage, shouldAbort, reportProgress: plugin.reportProgress, captureScreenshot: true }));
 }
 
 export type LoginAction = 'start' | 'finish' | 'forget' | 'status';

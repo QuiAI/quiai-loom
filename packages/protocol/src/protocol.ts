@@ -7,6 +7,7 @@ import type { DiagnosticSeverity, DiagnosticSource, DiagnosticSummary, UnifiedDi
 
 export type AgentCaller =
   | 'deepseek'
+  | 'workbuddy'
   | 'codex'
   | 'antigravity'
   | 'claude-code'
@@ -33,6 +34,7 @@ export type IpcMethod =
   | 'get_task_packet'
   | 'manage_task_version'
   | 'list_sources'
+  | 'global_sources'
   | 'save_source'
   | 'delete_source'
   | 'read_live_source'
@@ -42,6 +44,7 @@ export type IpcMethod =
   | 'pull_source'
   | 'document_login'
   | 'report_back_source'
+  | 'list_all_todos'
   | 'list_todos'
   | 'add_todo'
   | 'add_todo_once'
@@ -145,6 +148,7 @@ export interface EngineHealthMap {
 }
 
 export interface DaemonHealthResult {
+  scope?: 'project' | 'global';
   ipcMethods?: IpcMethod[];
   lanhuCatalogActions?: string[];
   runtimePath?: string;

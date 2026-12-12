@@ -5,14 +5,9 @@ standalone adapter uses the pinned Graphify 0.9.129 CLI implementation in
 `--code-only` mode with tree-sitter and seeded Leiden clustering. Python
 3.11.5 through 3.14 is supported.
 
-Install the external dependency:
+The adapter reuses compatible Python installations on PATH or an existing Graphify tool environment. Set `QUITEER_GRAPHIFY_PYTHON` to prefer a specific interpreter.
 
-```sh
-uv tool install graphifyy==0.9.129 --with 'graspologic-native>=1.3.1,<2'
-```
-
-The adapter checks Python on PATH and the Graphify uv tool environment. To use a
-specific environment, set `QUITEER_GRAPHIFY_PYTHON` to its Python executable.
+The initial managed download supports Windows x64. If Graphify or Leiden is missing, choose **插件市场 → 下载组件** or run `shadow-check plugin resources install graphify --json`. The component includes Python, Graphify and Leiden. Use **插件详情 → 运行组件** to check for updates or roll back. Workspaces share the downloaded runtime. Each project retains its own graph cache and settings.
 
 Run from the Quiteer Loom checkout. Each command writes one compact JSON line.
 Pass `--project <directory>` to select the host. It defaults to the current

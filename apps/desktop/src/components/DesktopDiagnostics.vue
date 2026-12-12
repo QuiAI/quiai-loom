@@ -76,7 +76,7 @@ function exportResult() {
     <SCard :scrollable="false" class="loom-diagnostic-results">
       <template #header>
         <div class="panel-heading">
-          <div class="inline-group">
+          <div class="inline-group diagnostic-filters">
             <SSelect :model-value="engine" :items="engines" size="sm" :trigger-props="{ 'aria-label': '筛选诊断引擎' }"
               @update:model-value="engine = String($event ?? 'all')" />
             <SButton size="sm" :aria-pressed="errorsOnly" :variant="errorsOnly ? 'soft' : 'outline'" @click="errorsOnly = !errorsOnly">仅看错误</SButton>

@@ -32,7 +32,8 @@ const timer = setInterval(() => {
   });
   t.after(async () => {
     await daemon.stop();
-    fs.rmSync(root, { recursive: true, force: true });
+    // Let the checker process close its handles while Windows retries removal.
+    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 5 });
   });
   await daemon.start();
   const client = new IpcClient(daemon.workspace.paths.socketPath, { timeoutMs: 25_000 });

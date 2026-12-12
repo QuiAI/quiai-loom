@@ -18,7 +18,7 @@ Quiteer Loom v0.4.0 由工作区守护进程管理插件注册、启用、调用
 | 声明 | 示例 | 校验与用途 |
 | --- | --- | --- |
 | `capabilities` | `["lint","typecheck","fresh-diagnostics"]` | 可省略。字符串描述能力，具名贡献使用 `{ kind, name }` |
-| MCP 工具 | `sentry-observability_get_crash_packet` | 插件 ID 本身，或 ID 加下划线和工具名。外部 stdio 工具由代理添加前缀 |
+| MCP 工具 | `quiteer-plugin-feishu-tables_list_feishu_tasks` | 插件 ID 本身，或 ID 加下划线和工具名。外部 stdio 工具由代理添加前缀 |
 | CLI 子命令 | `loom plugin dbhub schema` | 清单写作 `dbhub schema`，以插件 ID 为首个词 |
 | Hook | `loom guard` | Git 安全声明的写入前检查入口 |
 | 导航 | `"navSlot": {"title":"索引","route":"example/index"}` | 示例插件 `example` 的路由。取 ID 本身或 ID 下的路径，工作区页面声明 `workspaceRoute` |
@@ -68,7 +68,11 @@ Quiteer Loom v0.4.0 由工作区守护进程管理插件注册、启用、调用
 
 ## 运行时与缓存
 
-插件任务、stdio 调用及体检和重启适配器单次执行上限为 30 秒。超时触发 `AbortSignal`，进程适配器终止子进程。清理完成前仍占用插件，避免并发写入同一份缓存。
+插件任务、stdio 调用、体检和重启默认每次最多执行 30 秒。内置飞书的 `pull_source` 要分页读取并下载附件，每完成一次成功的接口请求，重新计算 30 秒的等待时间。整次拉取最多 300 秒。超时触发 `AbortSignal`，进程适配器终止子进程。清理完成前仍占用插件，避免并发写入同一份缓存。
+
+蓝湖目录同步与主动拉取快照在页面导航成功后重新计算 30 秒等待时间，整次最多 120 秒。批量拉取在页面导航成功和每个目标页首次处理完成后重新计时，整批按页数设置时限，最长一小时。输入不完整、登录过期、服务限流和拉取超时会反馈给本次操作，不计入插件熔断。打开本地目录和预览缓存不触发拉取，熔断期间仍可查看已有内容。
+
+体检项只有在 `status` 为 `fail` 且确认缺少必需组件或必填配置时，才能返回 `missingRequired` 为 `component` 或 `configuration`。桌面手动体检和 `loom plugin doctor <id> --disable-missing` 依据本次检查结果停用当前管理范围内符合条件的插件。普通 CLI 体检、后台检查、临时连接失败和未带该标记的旧版结果都保留开关。
 
 同一插件连续三次计入失败的调用会触发 `circuit_open`。成功调用清零，失败计数随工作区设置保留。熔断期间任务和重启都被阻止。用 `loom plugin logs <id> --tail 100 --json` 检查原因，修复后执行 `loom plugin recover <id> --json` 清零并重新体检。若体检失败，结果会记为一次新的失败。
 
@@ -86,7 +90,7 @@ Quiteer Loom v0.4.0 由工作区守护进程管理插件注册、启用、调用
 | --- | --- | --- |
 | `port-radar` | `loom plugin port-radar ports list`、`loom plugin port-radar ports kill`，保留 `loom ports` | 列出监听端口按需读取系统状态。终止进程会影响本机服务，先核对 PID |
 | `git-safety` | `loom plugin git-safety snapshot`、`locks`、`overlaps`，保留 `loom snapshot`、`loom locks`、`loom overlaps` 和 `loom guard` | 快照使用 `refs/quiteer-snapshots/*`，不包含未跟踪文件。停用后暂停该工作区的锁保护 |
-| `sentry-observability` | `loom plugin sentry-observability` 下提供 `list_issues`、`get_crash_packet` 和 `release_regressions`，兼容 `loom plugin sentry_list_issues` 等旧命令 | 按配置只读查询自建 Sentry，MCP 使用 `sentry-observability_` 前缀 |
+| `sentry-observability` | `loom plugin sentry-observability` 下提供 `list_issues`、`get_crash_packet` 和 `release_regressions`，兼容 `loom plugin sentry_list_issues` 等旧命令 | 通过内置官方 CLI 只读查询自建 Sentry，无 MCP 工具 |
 
 端口雷达与 Git 安全的原生操作和工作区守护进程共享 `<id>.failures` 计数。Git 文件租约首次访问时从工作区缓存根迁移到 `plugins/git-safety/locks.json`。停用或清缓存不会主动删除租约。
 

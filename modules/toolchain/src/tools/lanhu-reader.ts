@@ -1,5 +1,5 @@
 import type { BrowserContext, Frame, Page, Request } from 'playwright-core';
-import { LanhuAuthError, LanhuRateLimit, retryAfter } from './lanhu-policy.js';
+import { LanhuAuthError, LanhuDeferredError, LanhuRateLimit, retryAfter } from './lanhu-policy.js';
 
 // A self-hosted installation stays on its registered origin. The hosted player
 // also loads its published Axure HTML from a separate Lanhu HTTPS origin.
@@ -122,7 +122,18 @@ async function inspect(frame: Frame, contentFrame: boolean): Promise<PrototypeFr
         try {
           const url = new URL(value, location.href);
           if (url.origin === location.origin && url.pathname.endsWith('/data.js')) {
-            blankScript = (window as AxureWindow).loomScriptLoaded?.(script) ? url.href : null;
+            const loaded = (window as AxureWindow).loomScriptLoaded;
+            blankScript = loaded?.(script) ? url.href : null;
+            // Hosted exports contain static widget markup. The mapping loader leaves
+            // the original Axure paths as data-src placeholders, not fetchable URLs.
+            if (!script.hasAttribute('src') && document.title.trim()
+              && script.dataset.src === 'files/' + document.title + '/data.js'
+              && document.head.querySelector('script[data-src="data/document.js"]')
+              && !document.querySelector('script[src$="/data.js"]')) {
+              const mapping = Array.from(document.scripts).find(node =>
+                node.src.split('?')[0] === 'https://alistatic.lanhuapp.com/axureMapping.js');
+              if (mapping && loaded?.(mapping)) blankScript = mapping.src;
+            }
             break;
           }
         } catch { /* Non-navigable placeholders are not page data. */ }
@@ -193,14 +204,19 @@ export function extractLanhuManifestPages(manifest: unknown, source: URL): Entry
 }
 
 async function navigate(page: Page, target: URL, source: URL) {
-  const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 15_000 });
+  const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch((error: unknown) => {
+    if (error instanceof Error && /^page\.goto: net::ERR_[A-Z_]+\b/.test(error.message)) {
+      throw new LanhuDeferredError('暂时无法访问蓝湖页面，请检查网络或链接后手动重试。');
+    }
+    throw error;
+  });
   const finalUrl = new URL(page.url());
   if (!lanhuOriginAllowed(source, finalUrl)) throw new Error('原型跳转到其他站点，请在工作区登录或登记最终原型链接。');
   if (response?.status() === 429) throw new LanhuRateLimit(retryAfter(response.headers()['retry-after']));
   if (isLanhuLoginUrl(finalUrl) || !response || [401, 403].includes(response.status())) {
     throw new LanhuAuthError('蓝湖需要登录，会话尚未建立或已过期，请在桌面端「资料源 → 蓝湖原型 → 试读 / 登录」中点击「登录此站点」完成后重试。');
   }
-  if (!response.ok()) throw new Error('原型访问失败，HTTP ' + response.status());
+  if (!response.ok()) throw new LanhuDeferredError('原型访问失败，HTTP ' + response.status());
 }
 
 async function inspectPlayer(
@@ -326,20 +342,25 @@ async function withLanhuSession<T>(
     if (backoff) throw backoff;
     return result;
   } catch (error) {
-    throw backoff ?? error;
+    if (backoff) throw backoff;
+    if (error instanceof Error && error.name === 'TimeoutError' && error instanceof (await import('playwright-core')).errors.TimeoutError) {
+      throw new LanhuDeferredError('蓝湖页面加载超时，已保留本地资料，可手动重试。');
+    }
+    throw error;
   }
 }
 
-export async function readLanhu(context: BrowserContext, source: URL, query: string, started?: () => void): Promise<string> {
+export async function readLanhu(context: BrowserContext, source: URL, query: string, started?: () => void, reportProgress?: () => void): Promise<string> {
   return withLanhuSession(context, source, async ({ failedDocuments, failedPageScripts, manifestPages, manifestTasks }) =>
-    readPages(context, source, query, failedDocuments, failedPageScripts, manifestPages, manifestTasks, started));
+    readPages(context, source, query, failedDocuments, failedPageScripts, manifestPages, manifestTasks, started, reportProgress));
 }
 
-export async function readLanhuCatalog(context: BrowserContext, source: URL): Promise<Entry[]> {
+export async function readLanhuCatalog(context: BrowserContext, source: URL, reportProgress?: () => void): Promise<Entry[]> {
   return withLanhuSession(context, source, async ({ failedDocuments, manifestPages, manifestTasks }) => {
     const page = await readerPage(context);
     page.setDefaultTimeout(15_000);
     await navigate(page, source, source);
+    reportProgress?.();
     const initial = await inspectPlayer(page, source, true, () => manifestPages.length > 0, 20_000, true);
     await Promise.allSettled(manifestTasks);
     const merged: Entry[] = [...initial.pages];
@@ -372,6 +393,7 @@ export interface LanhuPage {
 
 export interface LanhuBatchOptions {
   captureScreenshot?: boolean;
+  reportProgress?: () => void;
   started?: () => void;
   onPage?: (page: LanhuPage) => void;
   shouldAbort?: () => boolean;
@@ -397,6 +419,7 @@ export async function readLanhuPagesBatch(
       const target = safePage(entry.url, source.href, source);
       if (!target) continue;
       await navigate(page, target, source);
+      options.reportProgress?.();
       const { bodies, blankScript } = await inspectPlayer(page, source, false);
       if (bodies.some(b => failedDocuments.has(b.url.split('#')[0])) ||
           (!bodies.length && [...failedDocuments.values()].some(status => status === 401 || status === 403))) {
@@ -441,11 +464,13 @@ async function readPages(
   manifestPages: Entry[],
   manifestTasks: Promise<void>[],
   started?: () => void,
+  reportProgress?: () => void,
 ) {
   const page = await readerPage(context);
   page.setDefaultTimeout(15_000);
   started?.();
   await navigate(page, source, source);
+  reportProgress?.();
   const directoryOnly = /目录|页面列表|有哪些页|哪些页面|list pages|sitemap/i.test(query);
   const initial = await inspectPlayer(page, source, directoryOnly, () => manifestPages.length > 0);
   await Promise.allSettled(manifestTasks);
@@ -464,13 +489,14 @@ async function readPages(
   });
   const qualified = named.filter(p => p.title.includes(' / ') && query.includes(p.title));
   const matches = qualified.length ? qualified : named;
-  if (matches.length > 1) throw new Error('问题匹配多个原型页面，请指定目录路径：' + matches.map(p => p.title).join('、'));
+  if (matches.length > 1) throw new LanhuDeferredError('问题匹配多个原型页面，请指定目录路径：' + matches.map(p => p.title).join('、'));
   const selected = matches[0];
   let { bodies, blankScript } = initial;
   if (selected && !bodies.some(item => stripUrlQuery(item.url) === stripUrlQuery(selected.url))) {
     // A second page forces navigation even for same-document hash routes.
     const detail = await readerPage(context);
     await navigate(detail, new URL(selected.url), source);
+    reportProgress?.();
     ({ bodies, blankScript } = await inspectPlayer(detail, source, false));
   }
   if (selected && bodies.some(b => stripUrlQuery(b.url) === stripUrlQuery(selected.url))) {
@@ -490,7 +516,7 @@ async function readPages(
     if (currentUrl && isLanhuLoginUrl(currentUrl)) {
       throw new LanhuAuthError('蓝湖需要登录，会话尚未建立或已过期，请在桌面端「资料源 → 蓝湖原型 → 试读 / 登录」中点击「登录此站点」完成后重试。');
     }
-    if (catalog) throw new Error('已取得原型目录，请指定要读取的页面：\n' + catalog);
+    if (catalog) throw new LanhuDeferredError('已取得原型目录，请指定要读取的页面：\n' + catalog);
     const childFrames = page.frames().filter(frame => frame !== page.mainFrame()).length;
     throw new Error(`未取得可验证的原型正文（当前路径：${new URL(page.url()).pathname}，子框架：${childFrames}）。请确认分享权限、打开具体 Axure 原型页并登记链接；图片或播放器工具栏不能作为正文。`);
   }

@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { SAlert, SButton, SCard, SEmpty, SIcon, SInput, SPopover, STag } from '@vean/ui';
+import { SAlert, SButton, SCard, SCheckbox, SEmpty, SIcon, SPopover } from '@vean/ui';
 import type { DaemonHealthResult, GetDiagnosticsResult, TelemetrySnapshot } from '@shadow/protocol';
-import { pluginIssue } from '../modules/pluginMarketplace';
+import { lanhuLocalOnly, lanhuStorageError, marketState } from '../modules/pluginMarketplace';
 import { metaFor } from '../modules/pluginCatalogMeta';
 import type { PluginEntry } from '../services/pluginMarketplaceApi';
 import { isTauriRuntime, manageLanhuCatalog, type FeishuSessionState, type WorkspaceSourceItem } from '../composables/useShadowBridge';
-import type { SafetySnapshotEntry, StartupSelfCheckResult, WorkspaceTodoItem } from '../composables/useShadowBridge';
+import type { SafetySnapshotEntry, StartupSelfCheckResult } from '../composables/useShadowBridge';
 import { callerDisplayName, formatTime } from '../modules/telemetry-display';
-import DesktopMetrics from './DesktopMetrics.vue';
+import { scopedTodoKey } from './todoScope';
+import type { ScopedTodo } from './WorkspaceTodoList.vue';
+import { navigationIcon } from './navigationIcons';
 import { pluginIcon } from './plugins/pluginIcons';
 
 const props = defineProps<{
@@ -20,7 +22,8 @@ const props = defineProps<{
   diagnostics: GetDiagnosticsResult | null;
   telemetry: TelemetrySnapshot | null;
   checks: StartupSelfCheckResult | null;
-  todos: WorkspaceTodoItem[];
+  todos: ScopedTodo[];
+  todoReadError?: string;
   snapshots: SafetySnapshotEntry[];
   plugins: PluginEntry[];
   root: string;
@@ -40,7 +43,7 @@ const emit = defineEmits<{
   recheck: [];
   snapshot: [];
   scan: [];
-  toggleTodo: [todo: WorkspaceTodoItem];
+  toggleTodo: [todo: ScopedTodo];
   addTodo: [];
 }>();
 
@@ -55,16 +58,24 @@ const activity = computed(() => {
   }).slice(0, 4) ?? [];
 });
 const enabled = computed(() => props.plugins.filter(p => p.enabled));
-const cards = computed(() => enabled.value.flatMap(plugin => {
-  const meta = metaFor(plugin.id) ?? { label: plugin.name, page: undefined, primaryAction: undefined };
-  const issue = pluginIssue(plugin);
-  return meta.page || issue ? [{ plugin, meta, issue, id: plugin.id }] : [];
+const pluginStates = computed(() => enabled.value.map(plugin => {
+  const meta = metaFor(plugin.id);
+  const state = marketState(plugin);
+  const issue = 'kind' in state ? state.kind : undefined;
+  return {
+    id: plugin.id, label: meta?.label ?? plugin.name, state, issue,
+    page: (issue && !lanhuLocalOnly(plugin)) || lanhuStorageError(plugin) ? undefined : meta?.page,
+    action: meta?.primaryAction,
+  };
 }));
-const actions = computed(() => cards.value.filter(c => c.meta.primaryAction && !c.issue).slice(0,2));
+const tools = computed(() => pluginStates.value.flatMap(card => card.page ? [{ ...card, page: card.page }] : []));
+const issues = computed(() => pluginStates.value.filter(card => card.state.attention));
+const projectLabel = computed(() => props.workspace && props.workspace !== props.project
+  ? props.workspace + ' / ' + props.project : props.project);
 const feishuCount = computed(() => props.sources.filter(s => s.kind === 'feishu-table').length);
 const lanhuSources = computed(() => props.sources.filter(s => s.kind === 'lanhu'));
 const lanhu = ref<{ pages: number; failed: number }>();
-watch([() => props.root, lanhuSources, () => cards.value.some(c => c.id === 'lanhu-design' && !c.issue)], async ([root, sources, on], _, cleanup) => {
+watch([() => props.root, lanhuSources, () => tools.value.some(c => c.id === 'lanhu-design')], async ([root, sources, on], _, cleanup) => {
   let current = true;
   cleanup(() => { current = false; });
   lanhu.value = undefined;
@@ -73,22 +84,16 @@ watch([() => props.root, lanhuSources, () => cards.value.some(c => c.id === 'lan
     const catalogs = await Promise.all(sources.map(s => manageLanhuCatalog(root, s.alias, 'get')));
     if (current) lanhu.value = {
       pages: catalogs.reduce((n, c) => n + (c.catalog?.pages.filter(p => p.syncedAt).length ?? 0), 0),
-      failed: catalogs.reduce((n, c) => n + (c.queue?.failedPages ?? c.catalog?.failedPages ?? []).length, 0),
+      failed: catalogs.reduce((n, c) => n + (c.catalog?.failedPages ?? c.queue?.failedPages ?? []).length, 0),
     };
   } catch { /* The source workspace exposes the read error and retry controls. */ }
 }, { immediate: true });
-const pluginMetrics = computed<Record<string,{ label: string; value: string | number }>>(() => ({
-  'quiteer-plugin-feishu-tables': { label: '飞书资料源', value: feishuCount.value },
-  'lanhu-design': { label: '蓝湖已同步页', value: lanhu.value?.pages ?? '—' },
-  'frontend-diagnostics': { label: '诊断错误', value: props.diagnostics?.summary.errorCount ?? '—' },
-  'git-safety': { label: '安全快照', value: props.isGit ? props.snapshots.length : '—' },
-  'port-radar': { label: '监听端口', value: props.portCount ?? '—' },
-  'ai-harness': { label: '已同步 AI 工具', value: props.aiAgents.length },
-}));
+const diagnosticSummary = computed(() => props.health && !props.diagnosticNotice ? props.diagnostics?.summary : undefined);
+const diagnosticErrors = computed(() => tools.value.some(tool => tool.id === 'frontend-diagnostics')
+  ? diagnosticSummary.value?.errorCount : undefined);
 interface Widget {
   summary: string;
   timeline?: { key: string; label: string; detail?: string }[];
-  createSnapshot?: boolean;
 }
 const widgets = computed<Record<string, Widget>>(() => ({
   'quiteer-plugin-feishu-tables': {
@@ -96,11 +101,20 @@ const widgets = computed<Record<string, Widget>>(() => ({
       ? (props.feishuSession.userName || '已绑定') : '未绑定账号', feishuCount.value + ' 个资料源'].join(' · '),
   },
   'lanhu-design': {
-    summary: lanhuSources.value.length + ' 个资料源 · 已同步 ' + (lanhu.value?.pages ?? '—') + ' 页 · 待重试 ' + (lanhu.value?.failed ?? '—') + ' 页',
+    summary: lanhuSources.value.length
+      ? lanhuSources.value.length + ' 个资料源 · 已同步 ' + (lanhu.value?.pages ?? '—') + ' 页 · 待重试 ' + (lanhu.value?.failed ?? '—') + ' 页'
+      : '暂无资料源',
+  },
+  'frontend-diagnostics': {
+    summary: diagnosticSummary.value
+      ? diagnosticSummary.value.errorCount + ' 个错误 · ' + diagnosticSummary.value.warningCount + ' 个警告'
+      : props.diagnosticNotice || '尚无诊断结果',
+  },
+  'port-radar': {
+    summary: props.portCount === undefined ? '尚未读取监听端口' : props.portCount + ' 个监听端口',
   },
   'git-safety': {
-    summary: props.snapshots.length ? props.snapshots.length + ' 个安全快照' : '暂无安全快照',
-    createSnapshot: true,
+    summary: props.snapshots.length ? props.snapshots.length + ' 个安全快照' : props.isGit ? '暂无安全快照' : '未检测到工作树',
     timeline: props.snapshots.slice(0,5).map(snap => {
       const {label, date} = snapshotDate(snap.label);
       return { key:snap.refName, label, detail:[date, snap.sha].filter(Boolean).join(' · ') };
@@ -111,19 +125,12 @@ const widgets = computed<Record<string, Widget>>(() => ({
     timeline: activity.value.map(event => ({ key:event.id, label:callerDisplayName(event.caller), detail:formatTime(event.timestamp) })),
   },
 }));
-const metrics = computed(() => {
-  const pluginItems = cards.value.filter(c => !c.issue && pluginMetrics.value[c.id])
-    .slice(0, 3).map(c => pluginMetrics.value[c.id]);
-  return [
-    { label: '已启用插件', value: enabled.value.length + ' / ' + props.plugins.length },
-    ...(pluginItems.length ? pluginItems : [{ label: '待办事项', value: props.project ? pending.value.length : '—' }]),
-  ];
-});
 const environment = computed(() => [
   ...(props.checks?.items ?? []).filter(item => item.id !== 'runners' || enabled.value.some(p => p.mode === 'external-cli' || p.mode === 'mcp-bridge')),
   ...enabled.value.flatMap(p => p.doctor.map(check => ({ id: p.id + '/' + check.id, label: p.name + ' · ' + check.label,
     ok: check.status === 'pass', detail: check.message ?? check.version ?? check.label }))),
 ]);
+const needsAttention = computed(() => environment.value.filter(item => !item.ok).length);
 
 function snapshotDate(label: string) {
   const match = /^(\d{10})-(.+)$/.exec(label);
@@ -134,91 +141,220 @@ function snapshotDate(label: string) {
 
 <template>
   <section class="page-content overview-page">
-    <header class="loom-page-heading">
-      <div>
-        <h1>{{ workspace || project || '工作台' }}</h1>
-        <div class="inline-group">
-          <code v-if="project">{{ project }}</code>
-          <STag v-if="project && cards.some(c => c.id === 'frontend-diagnostics')" :color="diagnosticNotice ? 'secondary' : 'success'" variant="soft" size="sm">
-            {{ diagnosticNotice || ('诊断已就绪 · ' + diagnostics?.summary.errorCount + ' 错误') }}
-          </STag>
-          <p v-if="!project">选择本地工作区以连接影子工具链。</p>
-        </div>
+    <header class="workspace-heading">
+      <div class="project">
+        <h1 class="page-title">工作台</h1>
+        <p v-if="project" class="project-context">
+          <span class="project-name" :title="root">{{ projectLabel }}</span>
+          <span class="connection" :class="{ online: health && !connecting }">
+            {{ connecting ? '正在连接' : health ? '守护进程已连接' : '未连接守护进程' }}
+          </span>
+        </p>
+        <p v-else class="project-context">打开项目目录，查看待办和工具状态。</p>
       </div>
-      <div class="inline-group">
-        <SButton v-for="card in actions" :key="card.id" size="sm" variant="outline" @click="emit('navigate', card.meta.page!)">{{ card.meta.primaryAction }}</SButton>
-        <template v-if="!actions.length">
-          <SButton size="sm" @click="emit('navigate', 'plugins-hub')">管理插件</SButton>
-          <SButton size="sm" variant="outline" @click="emit('addTodo')">+ 新建待办</SButton>
+      <div class="header-actions">
+        <SButton v-if="!project" color="primary" size="sm" @click="emit('pick')">打开项目目录</SButton>
+        <template v-else>
+          <SButton v-if="!health" size="sm" variant="outline" color="secondary" :disabled="connecting" @click="emit('connect')">
+            <SIcon :icon="pluginIcon('lucide:plug')" aria-hidden="true" /> 连接守护进程
+          </SButton>
+          <SButton color="primary" size="sm" @click="emit('addTodo')">
+            <SIcon :icon="pluginIcon('lucide:plus')" aria-hidden="true" /> 新建待办
+          </SButton>
         </template>
       </div>
     </header>
 
-    <DesktopMetrics label="工作区指标" :items="metrics" />
-
-    <div class="overview-grid">
-      <div class="section-stack">
-        <SCard v-if="!enabled.length" :scrollable="false" title="选择岗位预设">
-          <SButton size="sm" variant="outline" @click="emit('preset')">选择岗位预设</SButton>
+    <div class="workbench">
+      <div class="priorities">
+        <SCard class="panel" :scrollable="false">
+          <template #header>
+            <h2 class="panel-title">待办队列
+              <span v-if="project && !todoReadError" class="meta">{{ pending.length }} 项未完成</span>
+            </h2>
+            <SButton size="sm" variant="ghost" color="secondary" @click="emit('navigate', 'todos')">管理待办</SButton>
+          </template>
+          <SAlert v-if="todoReadError" role="alert" color="warning" variant="soft" :description="todoReadError" />
+          <ul v-if="visibleTodos.length" class="rows">
+            <li v-for="todo in visibleTodos" :key="scopedTodoKey(todo)" class="row task">
+              <SCheckbox :model-value="todo.status === 'done'" shape="rounded" class="task-control"
+                :control-props="{ 'aria-label': todo.title + ' 已完成' }" @update:model-value="emit('toggleTodo', todo)">
+                <span class="task-title" :class="{ completed: todo.status === 'done' }" :title="todo.title">{{ todo.title }}</span>
+              </SCheckbox>
+              <span class="meta" :title="todo.projectRoot">{{ todo.workspace }}</span>
+              <span v-if="todo.status !== 'done' && todo.priority === 'high'" class="task-priority">高优先级</span>
+              <span v-if="todo.status === 'in-progress'" class="meta">进行中</span>
+            </li>
+          </ul>
+          <SEmpty v-else-if="!todoReadError" size="sm" class="empty" :icon="pluginIcon('lucide:circle-check')"
+            :description="project ? '暂无待办' : '打开项目后查看待办'" />
         </SCard>
-        <template v-for="card in cards" :key="card.id">
-          <div v-if="card.issue" class="panel-heading">
-            <span>{{ card.meta.label }} · {{ card.issue.label }} {{ card.plugin.conflictNotice }}</span><SButton size="sm" variant="ghost" @click="emit('detail', card.plugin.id)">{{ card.issue.kind === 'conflict' ? '查看详情' : '前往体检' }}</SButton>
-          </div>
-          <SCard v-else :scrollable="false" class="loom-overview-card">
-            <div class="panel-heading"><h2>{{ card.meta.label }}</h2><SButton size="sm" variant="ghost" @click="emit('navigate', card.meta.page!)">打开工作区</SButton></div>
-            <template v-if="widgets[card.id]">
-              <p>{{ widgets[card.id].summary }}</p>
-              <SButton v-if="widgets[card.id].createSnapshot" size="sm" :disabled="!isGit || !snapshotReady" @click="emit('snapshot')">创建快照</SButton>
-              <ol v-if="widgets[card.id].timeline?.length" class="loom-overview-list">
-                <li v-for="item in widgets[card.id].timeline" :key="item.key"><span>{{ item.label }}</span><small>{{ item.detail }}</small></li>
-              </ol>
-            </template>
-            <p v-else-if="pluginMetrics[card.id]">{{ pluginMetrics[card.id].label }} · {{ pluginMetrics[card.id].value }}</p>
-          </SCard>
-        </template>
+
+        <SCard v-if="issues.length || diagnosticErrors" class="panel" :scrollable="false">
+          <template #header>
+            <h2 class="panel-title"><SIcon class="attention" :icon="pluginIcon('lucide:circle-alert')" aria-hidden="true" /> 需要关注</h2>
+          </template>
+          <ul class="rows">
+            <li v-for="card in issues" :key="card.id" class="row">
+              <div class="row-label">
+                <h3 class="item-title">{{ card.label }} · {{ card.state.label }}</h3>
+                <p v-if="card.state.detail" class="detail">{{ card.state.detail }}</p>
+              </div>
+              <SButton size="sm" variant="outline" color="secondary" :aria-label="'查看' + card.label + '插件详情'" @click="emit('detail', card.id)">
+                {{ card.issue === 'doctor' || card.issue === 'isolated' ? '前往体检' : '查看详情' }}
+              </SButton>
+            </li>
+            <li v-if="diagnosticErrors" class="row">
+              <span class="row-label">代码诊断发现 {{ diagnosticErrors }} 个错误</span>
+              <SButton size="sm" variant="outline" color="secondary" @click="emit('navigate', 'toolchain')">查看错误</SButton>
+            </li>
+          </ul>
+        </SCard>
+
+        <SAlert v-if="checkError" color="warning" variant="soft" role="alert" title="运行环境自检失败" :description="checkError">
+          <SButton variant="outline" size="sm" @click="emit('recheck')">重新自检</SButton>
+        </SAlert>
+        <details v-if="environment.length || !checkError" class="environment">
+          <summary class="environment-heading">
+            运行环境
+            <span v-if="environment.length" class="meta">{{ environment.length - needsAttention }}/{{ environment.length }} 项通过</span>
+            <span v-else class="meta">尚无自检结果</span>
+            <span v-if="needsAttention" class="attention">{{ needsAttention }} 项需处理</span>
+          </summary>
+          <ul v-if="environment.length" class="rows">
+            <li v-for="item in environment" :key="item.id" class="row">
+              <span class="row-label">{{ item.label }}</span>
+              <SPopover placement="bottom-end">
+                <template #trigger>
+                  <SButton variant="ghost" size="sm" :aria-label="item.label + '自检详情'">{{ item.ok ? '通过' : '需处理' }}</SButton>
+                </template>
+                <span class="check-detail">{{ item.detail }}</span>
+              </SPopover>
+            </li>
+          </ul>
+          <SButton v-if="!checkError" size="sm" variant="outline" @click="emit('recheck')">重新自检</SButton>
+        </details>
       </div>
 
-      <SCard :scrollable="false" class="loom-overview-card">
+      <SCard class="panel tools" :scrollable="false">
         <template #header>
-          <div class="panel-heading">
-            <h2>工作区待办 <STag v-if="project" size="sm" variant="soft">{{ pending.length }}</STag></h2>
-            <SButton size="sm" variant="ghost" @click="emit('navigate', 'todos')">管理待办</SButton>
-          </div>
+          <h2 class="panel-title">项目工具
+            <span v-if="plugins.length" class="meta" aria-label="工作区指标">已启用 <span>{{ enabled.length }} / {{ plugins.length }}</span></span>
+          </h2>
+          <SButton size="sm" variant="ghost" color="secondary" @click="emit('navigate', 'plugins-hub')">管理插件</SButton>
         </template>
-        <ul v-if="visibleTodos.length" class="loom-overview-list loom-todos">
-          <li v-for="todo in visibleTodos" :key="todo.id">
-            <label :class="{ 'loom-todo-done': todo.status === 'done' }">
-              <input type="checkbox" :checked="todo.status === 'done'" @click.prevent="emit('toggleTodo', todo)" />
-              <span>{{ todo.title }}</span>
-            </label>
+        <ul v-if="tools.length" class="rows">
+          <li v-for="card in tools" :key="card.id" class="tool">
+            <div class="tool-main">
+              <SIcon class="tool-icon" :icon="navigationIcon(card.page)" aria-hidden="true" />
+              <div class="row-label">
+                <h3 class="item-title">{{ card.label }}</h3>
+                <p v-if="widgets[card.id]" class="detail">{{ widgets[card.id].summary }}</p>
+              </div>
+              <div class="tool-actions">
+                <SButton v-if="card.id === 'git-safety'" size="sm" variant="outline" color="secondary" :disabled="!isGit || !snapshotReady" @click="emit('snapshot')">创建快照</SButton>
+                <SButton v-if="card.id === 'frontend-diagnostics' && health" size="sm" variant="outline" color="secondary" :disabled="connecting" @click="emit('scan')">重新诊断</SButton>
+                <SButton size="sm" variant="ghost" color="secondary" :aria-label="card.action" :title="card.action" @click="emit('navigate', card.page)">
+                  <SIcon :icon="navigationIcon('next')" aria-hidden="true" />
+                </SButton>
+              </div>
+            </div>
+            <details v-if="widgets[card.id]?.timeline?.length" class="history">
+              <summary>{{ card.id === 'git-safety' ? '最近快照' : '最近调用' }}</summary>
+              <ol class="rows">
+                <li v-for="item in widgets[card.id].timeline" :key="item.key" class="event">
+                  <span>{{ item.label }}</span><span class="meta">{{ item.detail }}</span>
+                </li>
+              </ol>
+            </details>
           </li>
         </ul>
-        <SEmpty v-else size="sm" :description="project ? '当前工作区暂无待办' : '选择工作区后可查看待办'" />
-        <SButton v-if="project" size="sm" class="loom-add-todo" variant="outline" @click="emit('addTodo')">
-          <SIcon :icon="pluginIcon('lucide:plus')" /> 添加待办
-        </SButton>
+        <SEmpty v-else-if="!enabled.length" size="sm" class="empty"
+          :description="plugins.length ? '尚未启用插件' : project ? '尚未读取插件状态' : '可先选择常用工具'">
+          <SButton size="sm" variant="outline" color="secondary" @click="emit('preset')">选择岗位预设</SButton>
+        </SEmpty>
+        <SEmpty v-else size="sm" class="empty" description="在插件管理中查看已启用的插件" />
       </SCard>
     </div>
-
-    <details class="loom-environment">
-      <summary>运行环境 <span v-if="environment.length">{{ environment.filter(item => item.ok).length }} / {{ environment.length }} 项通过</span></summary>
-      <SAlert v-if="checkError" color="warning" :description="checkError" />
-      <ul v-if="environment.length" class="loom-overview-list">
-        <li v-for="item in environment" :key="item.id">
-          <span>{{ item.label }}</span>
-          <SPopover placement="bottom-end">
-            <template #trigger><SButton variant="outline" size="sm" :aria-label="item.label + '自检详情'">{{ item.ok ? '通过' : '需处理' }}</SButton></template>
-            <span>{{ item.detail }}</span>
-          </SPopover>
-        </li>
-      </ul>
-      <SButton variant="outline" size="sm" @click="emit('recheck')">重新自检</SButton>
-    </details>
   </section>
 </template>
 
 <style scoped>
-@media (min-width: 900px) { .overview-grid { grid-template-columns:minmax(0,7fr) minmax(0,5fr); align-items:start; } }
-:deep(.loom-metrics) { grid-template-columns:repeat(auto-fit,minmax(min(9rem,100%),1fr)); }
+.overview-page {
+  container: workspace / inline-size;
+  color: var(--loom-fg);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.workspace-heading, .header-actions, .project-context, .panel-title, .row, .tool-main, .tool-actions, .event {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.workspace-heading, .event { justify-content: space-between; }
+.workspace-heading, .header-actions, .panel-title, .event { flex-wrap: wrap; }
+.project { min-inline-size: 0; flex: 1 1 240px; }
+.page-title { margin: 0; font-size: 24px; line-height: 1.3; font-weight: 600; letter-spacing: -.02em; }
+.project-context { margin: 6px 0 0; color: var(--loom-muted); font-size: 13px; gap: 14px; }
+.project-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.connection { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.connection::before { content: ''; inline-size: 6px; block-size: 6px; border-radius: 50%; background: currentColor; }
+.online { color: var(--loom-success); }
+.workbench, .priorities { display: grid; align-items: start; gap: 16px; min-inline-size: 0; }
+.workbench { grid-template-columns: minmax(0, 1.35fr) minmax(350px, 1fr); gap: 20px; }
+.priorities { grid-template-columns: minmax(0, 1fr); }
+.overview-page .panel {
+  min-inline-size: 0;
+  color: var(--loom-fg);
+  background: var(--loom-surface);
+  border-color: var(--loom-border);
+  border-radius: 10px;
+  box-shadow: none;
+}
+.panel-title, .item-title { margin: 0; color: inherit; font-size: 15px; font-weight: 600; line-height: 1.5; }
+.item-title { font-size: 14px; font-weight: 500; }
+.meta, .detail, .attention, .task-priority { font-size: 12px; font-weight: 400; color: var(--loom-muted); }
+.detail { margin: 3px 0 0; line-height: 1.5; }
+.attention, .task-priority { color: var(--loom-warning); font-weight: 550; }
+.panel-title .attention { font-size: 17px; }
+.rows { list-style: none; margin: 0; padding: 0; }
+.row, .tool { min-block-size: 42px; padding-block: 8px; }
+.row + .row, .tool + .tool { border-block-start: 1px solid var(--loom-border); }
+.row-label, .task-control { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.task-control { gap: 10px; }
+.task-control :deep(label) { min-inline-size: 0; cursor: pointer; }
+.task-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.completed { color: var(--loom-muted); text-decoration: line-through; }
+.empty { border: 0; min-block-size: 108px; }
+.tool { padding-block: 12px; }
+.tool:first-child { padding-block-start: 2px; }
+.tool:last-child { padding-block-end: 4px; }
+.tool-icon { flex: none; font-size: 18px; color: var(--loom-muted); }
+.tool-actions { gap: 4px; }
+.history { margin: 5px 0 0 28px; font-size: 12px; color: var(--loom-muted); }
+.history summary, .environment-heading { cursor: pointer; }
+.event { padding-block-start: 6px; gap: 2px 10px; overflow-wrap: anywhere; }
+.event > :first-child { color: var(--loom-fg); }
+.environment { font-size: 13px; }
+.environment-heading { padding: 8px 0; font-size: 14px; font-weight: 500; }
+.environment-heading span { margin-inline-start: 8px; }
+.environment .rows { margin-block-end: 10px; }
+.check-detail { display: block; max-inline-size: min(340px, 70vw); overflow-wrap: anywhere; }
+
+@container workspace (max-width: 740px) {
+  .workbench { grid-template-columns: minmax(0, 1fr); }
+}
+@container workspace (max-width: 365px) {
+  .tool-main { flex-wrap: wrap; }
+  .tool-actions { margin-inline-start: auto; }
+  .row-label { flex-basis: 120px; }
+  .project-context { flex-wrap: wrap; gap: 4px 12px; }
+}
 </style>

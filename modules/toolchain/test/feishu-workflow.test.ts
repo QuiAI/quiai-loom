@@ -10,11 +10,27 @@ import { createShadowMcpServer } from '../src/mcp/server.js';
 import { getTaskPacket, listTaskPackets, manageTaskVersion } from '../src/tools/task-packet.js';
 import { ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
 import { getLarkCliStatus, larkRequest, loginWithLarkCli, logoutLarkCli, verificationLink } from '../../plugins/feishu-tables/src/lark-cli-adapter.mjs';
-import { tableOperation } from '../../plugins/feishu-tables/src/feishu-client.mjs';
+import { createTableRequest, tableOperation } from '../../plugins/feishu-tables/src/feishu-client.mjs';
 import { materializeTableArchive } from '../../plugins/feishu-tables/src/materializer.mjs';
 
 const baseUrl = 'https://team.feishu.cn/base/appA?table=tblA';
 const sheetUrl = 'https://team.feishu.cn/sheets/book?sheet=sheetA';
+
+test('Feishu reports only completed requests, never failed pages or cancelled downloads', async t => {
+  let hits = 0, progress = 0;
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ code: ++hits === 1 ? 0 : 999, data: {} }));
+  const controller = new AbortController();
+  const request = await createTableRequest({
+    config: { AUTH_MODE: 'oauth', FEISHU_USER_TOKEN: 'fixture' },
+    signal: controller.signal, reportProgress: () => progress++,
+  });
+  await request('GET', '/mock');
+  await assert.rejects(request('GET', '/mock'), /999/);
+  controller.abort();
+  await assert.rejects(request('GET', '/mock'), { name: 'AbortError' });
+  assert.equal(hits, 2);
+  assert.equal(progress, 1);
+});
 
 test('the official CLI uses the personal identity, reads JSON from stdin and unwraps API results', async () => {
   const body = { fields: { 名称: '空格 " 换行\n' } };

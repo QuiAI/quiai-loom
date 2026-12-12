@@ -19,6 +19,7 @@ import type { LanhuCatalogParams } from './lanhu-catalog.js';
 import type { PluginMarket } from '../plugins/market.js';
 import { LANHU_PLUGIN_ID, readLanhuSnapshot, requestsLanhuPull } from './lanhu-policy.js';
 import { documentUrl, relevance } from './document-reader.js';
+import { agentLibrarySources, manageGlobalSources, resolveLibraryInspection } from './global-sources.js';
 import {
   documentSession,
   fetchLanhuPagesFromSource,
@@ -47,6 +48,8 @@ export interface ConfiguredDataSource {
   /** 可选自定义任务包 ID，默认使用 alias 大写 */
   taskId?: string;
   purpose?: string;
+  /** Read-only, computed on lookup. Never written into a project registry. */
+  libraryId?: string;
 }
 
 export function isDocumentSource(source: ConfiguredDataSource): boolean {
@@ -58,19 +61,55 @@ export function isDocumentSource(source: ConfiguredDataSource): boolean {
 export async function manageDocumentLogin(workspace: ShadowWorkspace, alias: string, action: LoginAction) {
   const source = listConfiguredSources(workspace).find(s => s.alias === alias);
   if (!source || !isDocumentSource(source)) throw new Error('请选择当前项目已登记的文档来源。');
+  if (source.libraryId && action !== 'status') throw new Error('资料库链接仅授予 Agent 读取权限。');
   return { compactText: await documentSession(workspace, source.url, action, source.kind === 'lanhu') };
 }
 
 export async function manageLanhuCatalog(workspace: ShadowWorkspace, params: LanhuCatalogParams, market: PluginMarket) {
   const source = listConfiguredSources(workspace).find(s => s.alias === params.alias);
   if (!source || source.kind !== 'lanhu') throw new Error('请选择当前项目已登记的蓝湖来源。');
+  if (source.libraryId && !['get', 'page'].includes(params.action)) throw new Error('资料库链接仅授予 Agent 读取权限。');
+  return catalogForSource(workspace, source, params, market);
+}
+
+function catalogForSource(workspace: ShadowWorkspace, source: ConfiguredDataSource, params: LanhuCatalogParams, market: PluginMarket) {
   market.prepareLanhuCache();
+  // This source may belong to a different workspace than the desktop's current one.
+  // Reading a cached catalog must not require a working online adapter.
+  let syncBlocked: 'disabled' | 'circuit_open' | 'unavailable' | undefined;
+  if (params.action === 'get' && market.runtime.has(LANHU_PLUGIN_ID)) {
+    try {
+      const { status } = market.runtime.state(LANHU_PLUGIN_ID, 0);
+      if (status === 'disabled' || status === 'circuit_open') syncBlocked = status;
+    } catch (error) {
+      if (!(error instanceof PluginError)) throw error;
+      syncBlocked = 'unavailable';
+    }
+  }
   return manageCatalog(workspace.paths.rootDir, source.url, params, {
-    run: (action, task) => market.runLanhu(action, currentHistoryCaller(), task),
+    syncBlocked,
+    run: (action, task, batchSize) => market.runLanhu(action, currentHistoryCaller(), task, batchSize),
     sync: ctx => syncLanhuCatalogFromSource(workspace, source.url, ctx),
     fetch: (ctx, targets, started, onPage, shouldAbort) =>
       fetchLanhuPagesFromSource(workspace, source.url, targets, ctx, started, onPage, shouldAbort),
   });
+}
+
+export function handleGlobalSources(workspace: ShadowWorkspace, raw: unknown, market: PluginMarket) {
+  if ((raw as { action?: string } | null)?.action !== 'inspect') return manageGlobalSources(workspace, raw);
+  const { params, source } = resolveLibraryInspection(workspace, raw);
+  const lanhu = source.kind === 'lanhu';
+  if (!lanhu && source.kind !== 'api-doc' && source.kind !== 'scenario') throw new Error('此链接不支持文档预览。');
+  const { op, selectedUrls, pageUrl } = params;
+  if (op === 'start' || op === 'status' || op === 'finish' || op === 'forget') {
+    return documentSession(workspace, source.url, op, lanhu).then(compactText => ({ compactText }));
+  }
+  if (op === 'read') {
+    if (lanhu) throw new Error('请先同步蓝湖目录后查看页面。');
+    return readSourceDocument(workspace, source.url, source.alias).then(compactText => ({ compactText }));
+  }
+  if (!lanhu) throw new Error('请选择蓝湖链接。');
+  return catalogForSource(workspace, source, { alias: source.alias, action: op, selectedUrls, pageUrl }, market);
 }
 
 export function resolveSource(sources: ConfiguredDataSource[], query: string): ConfiguredDataSource {
@@ -151,7 +190,7 @@ function sourcesFilePath(workspace: ShadowWorkspace): string {
   return path.join(workspace.paths.rootDir, 'sources.json');
 }
 
-export function listConfiguredSources(workspace: ShadowWorkspace): ConfiguredDataSource[] {
+export function listLocalSources(workspace: ShadowWorkspace): ConfiguredDataSource[] {
   const file = sourcesFilePath(workspace);
   if (!fs.existsSync(file)) return [];
   try {
@@ -163,14 +202,23 @@ export function listConfiguredSources(workspace: ShadowWorkspace): ConfiguredDat
   }
 }
 
+export function listConfiguredSources(workspace: ShadowWorkspace): ConfiguredDataSource[] {
+  const local = listLocalSources(workspace);
+  const reserved = new Set(local.flatMap(source => [source.alias, source.taskId ?? ''].map(key => key.toLowerCase())));
+  const shared = agentLibrarySources(workspace).filter(source =>
+    !reserved.has(source.alias.toLowerCase()) && !reserved.has(source.taskId.toLowerCase()));
+  return [...local, ...shared];
+}
+
 export function saveConfiguredSource(
   workspace: ShadowWorkspace,
   input: ConfiguredDataSource & { previousAlias?: string; caller?: string },
 ): ConfiguredDataSource[] {
   const { previousAlias, caller: _caller, ...source } = input;
+  if (source.libraryId) throw new Error('请在资料库中修改共享链接。');
   if (isDocumentSource(source)) documentUrl(source.url);
   workspace.ensureInitialized();
-  const before = listConfiguredSources(workspace);
+  const before = listLocalSources(workspace);
   if (previousAlias && previousAlias !== source.alias.trim() && before.some(s => s.alias === source.alias.trim())) throw new Error('此链接别名已被使用。');
   const list = before.filter((s) => s.alias !== (previousAlias || source.alias.trim()));
   list.push({
@@ -188,7 +236,10 @@ export function deleteConfiguredSource(
   workspace: ShadowWorkspace,
   alias: string,
 ): ConfiguredDataSource[] {
-  const before = listConfiguredSources(workspace);
+  const before = listLocalSources(workspace);
+  if (!before.some(item => item.alias === alias) && agentLibrarySources(workspace).some(item => item.alias === alias)) {
+    throw new Error('请在资料库中移除共享链接。');
+  }
   const list = before.filter((s) => s.alias !== alias);
   return saveDocument(projectContext(workspace.paths.projectRoot, path.dirname(workspace.paths.rootDir)), 'sources', before, list, '删除工作区链接', alias);
 }
@@ -201,7 +252,8 @@ export function formatSourcesCompact(sources: ConfiguredDataSource[]): string {
   if (sources.some(s => s.kind === 'lanhu')) lines.push('Lanhu: ordinary questions use the saved snapshot. Forward the original question unchanged; only explicitly requested pulls contact Lanhu.');
   if (sources.some(s => s.kind === 'api-doc' || s.kind === 'scenario')) lines.push('For API or scenario questions use pull_source with the question or matching alias. Cite the returned section URL.');
   for (const s of sources) {
-    lines.push(`- ${s.alias} [${s.kind}] (${s.releaseVersion}) — ${s.label}${s.purpose ? " · " + s.purpose : ""}`);
+    const access = s.libraryId ? ' [资料库 · 只读]' : '';
+    lines.push(`- ${s.alias} [${s.kind}]${access} (${s.releaseVersion}) — ${s.label}${s.purpose ? " · " + s.purpose : ""}`);
   }
   return lines.join('\n');
 }
@@ -313,7 +365,7 @@ async function pullPlugin(workspace: ShadowWorkspace, matched: ConfiguredDataSou
         requestId, caller: currentHistoryCaller(), projectRoot: workspace.paths.projectRoot,
         cacheBaseDir: env.SHADOW_TOOLCHAIN_CACHE_DIR,
       }));
-    });
+    }, matched.pluginId === FEISHU_PLUGIN_ID ? { progressBudgetMs: SOURCE_PLUGIN_TIMEOUT_MS } : {});
   }
   started?.();
   return parsed((await execFileAsync(process.execPath, [entryPath, ...args], {
@@ -378,6 +430,7 @@ export async function reportBackConfiguredSource(
     throw new Error(`未找到匹配 "${input.query}" 的预配置数据源`);
   }
 
+  if (matched.libraryId) throw new Error('资料库链接仅允许读取，未授权回填。');
   if (isDocumentSource(matched)) throw new Error('文档来源仅支持读取。');
   const pluginDir = resolvePluginDir(matched.pluginId);
   if (!pluginDir) throw new Error(`未找到外部插件 ${matched.pluginId}`);

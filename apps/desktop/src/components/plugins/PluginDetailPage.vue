@@ -1,18 +1,26 @@
 <script setup lang="ts">
+import SentryIssues, { type SentryIssue } from './SentryIssues.vue';
+import { runtimeChecks } from '../../services/pluginResources';
+import PluginResourceControls from './PluginResourceControls.vue';
 import { pluginIcon } from './pluginIcons';
+import { failureReason, marketProblem, pluginMessage, type PluginDetailView } from './pluginHealth';
 import { computed, onMounted, onUnmounted, reactive, shallowRef, useId, useTemplateRef, watch } from 'vue';
 import { SAlert, SButton, SEmpty, SIcon, SInput, SSegment, SSwitch, STag } from '@vean/ui';
-import type { ConfigField, PluginConfig, PluginDetails, PluginEntry } from '../../services/pluginMarketplaceApi';
+import type { ConfigField, DoctorCheck, PluginConfig, PluginDetails, PluginEntry } from '../../services/pluginMarketplaceApi';
 import { PLUGIN_SECRET_MASK } from '@shadow/protocol';
-import { metaFor, mountLabels } from '../../modules/pluginCatalogMeta';
-import { formatBytes, inputType, pluginIssue } from '../../modules/pluginMarketplace';
+import { categories, metaFor } from '../../modules/pluginCatalogMeta';
+import { catalogIcon, formatBytes, inputType, lanhuLocalOnly, lanhuStorageError, pluginIssue } from '../../modules/pluginMarketplace';
 
 const props = defineProps<{
   pinned: boolean;
+  scopeName: string;
+  current: boolean;
+  initialView: PluginDetailView;
+  runtime: boolean;
   plugin: PluginEntry;
   details?: PluginDetails;
   sentry: (action: string, input?: Record<string,string>) => Promise<{
-    issues?: {id:string; project:string; title:string}[]; markdown?: string;
+    issues?: SentryIssue[]; markdown?: string;
   }>;
   busy: boolean;
   error: string;
@@ -22,6 +30,7 @@ const emit = defineEmits<{
   close: [];
   recover: [id: string];
   toggle: [enabled: boolean];
+  inherit: [];
   doctor: [];
   save: [config: PluginConfig];
   clear: [];
@@ -31,7 +40,51 @@ const emit = defineEmits<{
 }>();
 const prefix = useId();
 const pageHeading = useTemplateRef<HTMLElement>('pageHeading');
+const configForm = useTemplateRef<HTMLFormElement>('configForm');
+const storageError = computed(() => lanhuStorageError(props.plugin));
+const issue = computed(() => pluginIssue(props.plugin));
+const isolated = computed(() => props.plugin.status === 'circuit_open');
+const localOnly = computed(() => lanhuLocalOnly(props.plugin));
+const isolationReason = computed(() => {
+  if (localOnly.value) return marketProblem(props.plugin);
+  const reason = failureReason(props.plugin);
+  const code = props.plugin.lastError?.code;
+  const detail = reason ? `最近一次错误为${reason}${code ? `（${code}）` : ''}。` : '';
+  return `连续调用失败，已暂停此插件。其他插件仍可使用。${detail}`;
+});
+const isolationHint = computed(() => localOnly.value
+  ? '需要更新资料时，可恢复同步。恢复后仍需手动拉取。'
+  : '请先查看运行日志，排查并修复问题后再解除熔断。隔离期间无法重启或重新体检。');
 onMounted(() => pageHeading.value?.focus());
+watch(configForm, form => {
+  if (form && props.initialView === 'config' && !storageError.value) {
+    form.focus({ preventScroll: true });
+    form.scrollIntoView({ block: 'start' });
+  }
+}, { flush: 'post', once: true });
+const isVerification = computed(() => props.plugin.id === 'web-electron-verify');
+const expandedSettings = shallowRef(props.initialView === 'config');
+const maintenance = shallowRef(false);
+const optionalKeys: Record<string, string[]> = {
+  'ai-harness': ['deepseekProjectOverlay'],
+  'frontend-diagnostics': ['lintEnabled', 'typecheckEnabled'],
+  'lanhu-design': ['cookie', 'token', 'tokenCookieName'],
+  context7: ['CONTEXT7_API_KEY'],
+  'flutter-dart': ['flutterBin', 'targetDeviceId', 'vmServiceUri', 'autoHotReload'],
+  dbhub: ['dbType', 'queryTimeoutMs', 'readonly'],
+};
+const basicFields = computed(() => (props.details?.configSchema ?? []).filter(field =>
+  field.required || (field.key === 'dbType' && props.details?.config.dbType) ||
+  !optionalKeys[props.plugin.id]?.includes(field.key)));
+const shownFields = computed(() => expandedSettings.value ? props.details?.configSchema ?? [] : basicFields.value);
+const usage: Record<string, string> = {
+  'flutter-dart': 'Harness 按需查询设备和调试会话。无需预先连接设备。',
+  'lanhu-design': '公开原型可直接读取。私有原型请在资料库登录，已有会话可复用。',
+  context7: '可直接查询依赖文档。需要提高配额时再添加 API Key。',
+  dbhub: '只读查询数据库结构。连接串包含数据库类型，无需重复填写。',
+  'frontend-diagnostics': '按项目检测可用的检查引擎，Harness 可直接请求诊断。',
+  'ai-harness': '在 AI 接入页查看客户端的同步状态。',
+};
 const draft = reactive<PluginConfig>({});
 const revealed = reactive<Record<string, boolean>>({});
 const fieldError = shallowRef('');
@@ -40,6 +93,13 @@ const checkState = {
   warning: { label: '警告', color: 'warning', icon: 'lucide:circle-alert' },
   missing: { label: '缺失', color: 'destructive', icon: 'lucide:circle-x' },
 } as const;
+function checkDisplay(check: DoctorCheck) {
+  if (check.status !== 'missing' || check.missingRequired) return checkState[check.status];
+  if (props.plugin.id === 'web-electron-verify' && check.id === 'cdp') {
+    return { ...checkState.warning, label: '等待连接' };
+  }
+  return { ...checkState.missing, label: '未通过' };
+}
 const toolState = {
   synced: { label: '已同步', color: 'success' },
   pending: { label: '待同步', color: 'warning' },
@@ -53,8 +113,10 @@ watch(() => props.details?.config, config => {
   Object.assign(draft, config);
 }, { immediate: true });
 
-const issues = shallowRef<{id:string; project:string; title:string}[]>([]);
+const issues = shallowRef<SentryIssue[]>([]);
 const loadingIssues = shallowRef(false);
+const copying = shallowRef('');
+const pendingAction = shallowRef('');
 const issueError = shallowRef('');
 const release = shallowRef('');
 const regressions = shallowRef<typeof issues.value>();
@@ -63,6 +125,8 @@ async function queryIssues(action: string, issueId?: string) {
   const current = ++revision;
   issueError.value = '';
   loadingIssues.value = true;
+  copying.value = issueId ?? '';
+  pendingAction.value = action;
   try {
     const input: Record<string, string> = {};
     if (issueId) input.issueId = issueId;
@@ -73,9 +137,13 @@ async function queryIssues(action: string, issueId?: string) {
     else if (result.issues) issues.value = result.issues;
     if (result.markdown) emit('copy', result.markdown, 'AI 排障现场包');
   } catch (error) {
-    if (current === revision) issueError.value = String(error);
+    if (current === revision) issueError.value = error instanceof Error ? error.message : String(error);
   } finally {
-    if (current === revision) loadingIssues.value = false;
+    if (current === revision) {
+      loadingIssues.value = false;
+      copying.value = '';
+      pendingAction.value = '';
+    }
   }
 }
 onUnmounted(() => { revision++; });
@@ -86,7 +154,7 @@ watch(() => [props.plugin.enabled, props.plugin.status, props.plugin.cacheBytes]
 }, { immediate: true });
 
 const dirty = computed(() => props.details?.configSchema.some(field =>
-  Object.hasOwn(draft, field.key) && draft[field.key] !== props.details?.config[field.key],
+  (draft[field.key] ?? '') !== (props.details?.config[field.key] ?? ''),
 ));
 
 function updateValue(field: ConfigField, value: unknown) {
@@ -112,7 +180,7 @@ function save() {
       }
     }
     if (field.type === 'string' && field.secret && value === PLUGIN_SECRET_MASK) continue;
-    if (value !== undefined && value !== props.details?.config[field.key]) config[field.key] = value;
+    if (value !== undefined && value !== (props.details?.config[field.key] ?? '')) config[field.key] = value;
   }
   emit('save', config);
 }
@@ -120,59 +188,81 @@ function save() {
 
 <template>
   <section class="marketplace-detail" aria-label="插件详情">
-    <SButton type="button" size="sm" variant="ghost" class="marketplace-back" @click="emit('close')">← 返回插件列表</SButton>
+    <SButton type="button" size="sm" variant="ghost" color="secondary" class="marketplace-back" @click="emit('close')">
+      ← {{ runtime ? '返回运行态' : '返回插件列表' }}
+    </SButton>
     <div class="marketplace-detail-body">
       <header class="marketplace-detail-intro">
-        <span class="marketplace-icon"><SIcon :icon="pluginIcon(plugin.icon)" aria-hidden="true" /></span>
+        <span class="marketplace-icon"><SIcon :icon="pluginIcon(catalogIcon(plugin))" aria-hidden="true" /></span>
         <div>
           <h1 ref="pageHeading" tabindex="-1">{{ plugin.name }}</h1>
-          <div class="marketplace-tags">
-            <STag v-if="metaFor(plugin.id)" size="md">{{ mountLabels[metaFor(plugin.id)!.surface] }}</STag>
-            <STag size="md" color="secondary" variant="soft">v{{ plugin.version }}</STag>
-            <STag size="md" color="secondary" variant="soft">{{ plugin.mode }}</STag>
-            <STag v-if="plugin.recommended" size="md" color="primary" variant="soft">本项目推荐</STag>
-          </div>
+          <small>管理范围 · {{ scopeName }}</small><br />
+          <small>{{ categories[plugin.category] }} · v{{ plugin.version }}</small>
         </div>
-        <SSwitch :model-value="plugin.enabled" :disabled="busy" :aria-label="`启用 ${plugin.name}`"
-          @update:model-value="value => emit('toggle', Boolean(value))" />
+        <div class="marketplace-row">
+          <small v-if="plugin.toggleScope === 'inherited'">跟随全局开关</small>
+          <SButton v-if="plugin.toggleScope === 'override'" size="sm" variant="ghost" color="secondary"
+            :disabled="busy" title="取消单独设置，保留本地配置、密钥和缓存" @click="emit('inherit')">跟随全局开关</SButton>
+          <small>{{ plugin.enabled ? '已启用' : '已停用' }}</small>
+          <SSwitch :model-value="plugin.enabled" :disabled="busy" :aria-label="`启用 ${plugin.name}`"
+            @update:model-value="value => emit('toggle', Boolean(value))" />
+        </div>
       </header>
 
-      <div v-if="metaFor(plugin.id)?.surface === 'tab'" class="inline-group">
-        <SButton size="sm" :disabled="!plugin.enabled || plugin.status === 'circuit_open'" @click="emit('workspace')">打开工作区</SButton>
-        <label>固定到顶栏 <SSwitch :model-value="pinned" aria-label="固定到顶栏" @update:model-value="emit('pin')" /></label>
+      <small v-if="plugin.toggleScope === 'global' && ['dbhub', 'sentry-observability'].includes(plugin.id)">工作区只跟随全局的启用开关。连接、密钥和缓存分别保存。</small>
+      <small v-else-if="plugin.toggleScope === 'override'">开关已单独设置。改为跟随全局后，此处的启用状态会与全局一致。</small>
+      <div v-if="current && metaFor(plugin.id)?.surface === 'tab'" class="inline-group">
+        <SButton size="sm" :disabled="!plugin.enabled || !!storageError || (isolated && !localOnly)" @click="emit('workspace')">
+          {{ localOnly ? '查看本地原型' : metaFor(plugin.id)?.primaryAction ?? '打开工作区' }}
+        </SButton>
+        <label v-if="!metaFor(plugin.id)?.page?.startsWith('sources-')" class="marketplace-row">固定到侧栏 <SSwitch size="sm" :model-value="pinned" aria-label="固定到侧栏" @update:model-value="emit('pin')" /></label>
       </div>
-      <div v-if="plugin.status === 'circuit_open'" class="section-stack">
-        <SAlert color="warning" title="PLUGIN_CIRCUIT_OPEN · 已隔离" description="微内核已隔离此插件，核心工作台与其他插件仍可使用。" />
+      <section v-if="storageError" class="marketplace-detail-section">
+        <SAlert color="warning" title="蓝湖快照需要核对" :description="storageError.message" role="alert" />
+        <p>在缓存目录下核对 <code>lanhu-snapshots</code> 与 <code>plugins/lanhu-design/snapshots</code>，先备份，再处理迁移。</p>
+        <div v-if="details?.cachePath" class="marketplace-command">
+          <code>{{ details.cachePath }}</code>
+          <SButton size="sm" variant="outline" color="secondary" @click="emit('copy', details.cachePath, '缓存路径')">复制插件缓存路径</SButton>
+        </div>
+      </section>
+      <div v-else-if="isolated" class="section-stack">
+        <SAlert color="warning" :title="localOnly ? '蓝湖同步已暂停' : '插件已暂停'" :description="isolationReason" />
+        <p>{{ isolationHint }}</p>
         <div class="inline-group">
-          <SButton size="sm" :disabled="busy" @click="emit('doctor')">重新体检</SButton>
-          <SButton size="sm" :disabled="busy" @click="emit('logs')">查看运行日志</SButton>
-          <SButton size="sm" :disabled="busy" @click="emit('restart')">尝试重启</SButton>
-          <SButton size="sm" :disabled="busy" @click="emit('recover', plugin.id)">一键恢复</SButton>
-          <SButton size="sm" :disabled="busy" @click="emit('toggle', false)">暂时禁用</SButton>
+          <SButton size="sm" variant="outline" color="secondary" :disabled="busy" @click="emit('logs')">查看运行日志</SButton>
+          <SButton size="sm" :disabled="busy" @click="emit('recover', plugin.id)">{{ localOnly ? '恢复同步' : '解除熔断' }}</SButton>
+          <SButton size="sm" variant="outline" color="secondary" v-if="!localOnly" disabled :title="isolationHint">尝试重启</SButton>
+          <SButton size="sm" variant="ghost" color="secondary" :disabled="busy" @click="emit('toggle', false)">暂时禁用</SButton>
         </div>
       </div>
-      <SAlert v-else-if="pluginIssue(plugin)?.kind === 'conflict'" color="warning" title="插件冲突" :description="plugin.conflictNotice" />
-      <SAlert v-else-if="pluginIssue(plugin)?.kind === 'doctor'" color="warning" title="PLUGIN_DOCTOR_FAILED · 依赖待配置" description="请检查下方配置和体检结果，按需安装缺失依赖。" />
-      <SAlert v-if="error" color="destructive" title="插件操作失败" :description="error" role="alert" />
+      <SAlert v-else-if="issue?.kind === 'conflict'" color="warning" title="插件冲突" :description="plugin.conflictNotice" />
+      <SAlert v-if="error" color="destructive" title="插件操作未完成" :description="error" role="alert" />
+      <SAlert v-else-if="plugin.enabled && issue?.kind === 'doctor' && !storageError && !plugin.doctor.length" color="warning" :title="issue.label"
+        description="重新体检可查看具体检查结果。" />
+      <PluginResourceControls :plugin="plugin" :busy="busy" />
       <section class="marketplace-detail-section">
         <div class="marketplace-section-heading">
-          <h3>环境体检 <small>Doctor</small></h3>
-          <SButton size="sm" variant="outline" color="secondary" :disabled="busy" @click="emit('doctor')">
+          <h2>{{ isolated && plugin.doctor.length ? '上次体检结果' : '环境体检' }}
+            <STag v-if="plugin.doctorStatus === 'pass'" color="success" variant="soft" size="sm">通过</STag>
+          </h2>
+          <SButton size="sm" variant="outline" color="secondary" :disabled="busy || !!storageError || isolated"
+            :title="isolated ? isolationHint : plugin.enabled ? '缺少必需组件或必填配置时，将在当前范围停用此插件' : undefined" @click="emit('doctor')">
             <SIcon :icon="pluginIcon('lucide:refresh-cw')" aria-hidden="true" /> 重新体检
           </SButton>
         </div>
-        <SEmpty v-if="!plugin.doctor.length" size="sm" description="暂无环境检查项。" />
-        <ul v-else class="marketplace-doctor">
+        <p v-if="plugin.doctorStatus === 'warn' && !plugin.doctor.length && !isolated">上次体检有提醒，重新体检可查看具体项目。</p>
+        <p v-else-if="isolated && !plugin.doctor.length">解除熔断后可重新体检。</p>
+        <ul v-if="plugin.doctor.length" class="marketplace-doctor">
           <li v-for="check in plugin.doctor" :key="check.id">
             <div class="marketplace-section-heading">
               <div class="marketplace-row">
-                <SIcon :icon="pluginIcon(checkState[check.status].icon)" class="marketplace-check-icon" aria-hidden="true" />
+                <SIcon :icon="pluginIcon(checkDisplay(check).icon)" class="marketplace-check-icon" aria-hidden="true" />
                 <strong>{{ check.label }}</strong><code v-if="check.version">{{ check.version }}</code>
               </div>
-              <STag :color="checkState[check.status].color" variant="soft" size="md">{{ checkState[check.status].label }}</STag>
+              <STag :color="checkDisplay(check).color" variant="soft" size="md">{{ checkDisplay(check).label }}</STag>
             </div>
-            <small v-if="check.message">{{ check.message }}</small>
-            <div v-if="check.installCommand" class="marketplace-command">
+            <small v-if="check.message">{{ pluginMessage(check.message) }}</small>
+            <div v-if="check.installCommand && !Object.hasOwn(runtimeChecks, plugin.id)" class="marketplace-command">
               <code>{{ check.installCommand }}</code>
               <SButton size="sm" variant="outline" color="secondary" @click="emit('copy', check.installCommand, '安装命令')">复制命令</SButton>
             </div>
@@ -187,35 +277,50 @@ function save() {
       <template v-else>
         <section v-if="plugin.id === 'sentry-observability' && plugin.enabled && plugin.status !== 'circuit_open'" class="marketplace-detail-section">
           <div class="marketplace-section-heading">
-            <h3>最近的未解决 Issue</h3>
-            <SButton size="sm" variant="outline" :disabled="busy || loadingIssues" @click="queryIssues('sentry_list_issues')">拉取异常</SButton>
+            <div class="marketplace-row">
+              <h3>未解决异常</h3>
+              <STag v-if="issues.length" size="sm" variant="soft">{{ issues.length }}</STag>
+            </div>
+            <SButton size="sm" variant="outline" :disabled="busy || loadingIssues" @click="queryIssues('sentry_list_issues')">
+              <SIcon :icon="pluginIcon('lucide:refresh-cw')" aria-hidden="true" />
+              {{ pendingAction === 'sentry_list_issues' ? '拉取中…' : '拉取异常' }}
+            </SButton>
           </div>
           <SAlert v-if="issueError" color="destructive" :title="issueError" />
-          <SEmpty v-if="!issues.length" size="sm" description="暂无异常摘要。" />
-          <ul v-else><li v-for="issue in issues" :key="issue.id" class="marketplace-section-heading">
-            <span>{{ issue.project }} · {{ issue.title }}</span>
-            <SButton size="sm" :disabled="busy || loadingIssues" @click="queryIssues('sentry_get_crash_packet', issue.id)">复制 AI 排障现场包</SButton>
-          </li></ul>
+          <SEmpty v-if="!issues.length && !issueError" size="sm" description="暂无异常摘要。" />
+          <SentryIssues v-if="issues.length" :issues="issues" :busy="busy || loadingIssues" :copying="copying"
+            @copy="queryIssues('sentry_get_crash_packet', $event)" />
         </section>
         <form v-if="plugin.id === 'sentry-observability' && plugin.enabled && plugin.status !== 'circuit_open'" class="marketplace-detail-section"
           @submit.prevent="queryIssues('sentry_release_regressions')">
           <label :for="prefix + '-release'">发版回归检查</label>
-          <div class="marketplace-row">
-            <SInput v-model="release" :disabled="loadingIssues" :control-props="{ id: prefix + '-release' }" placeholder="Release 版本" @update:model-value="regressions = undefined" />
+          <div class="marketplace-row marketplace-release-row">
+            <SInput v-model="release" class="marketplace-field-input" size="sm" :disabled="loadingIssues" :control-props="{ id: prefix + '-release' }" placeholder="Release 版本" @update:model-value="regressions = undefined" />
             <SButton type="submit" size="sm" :disabled="busy || loadingIssues || !release.trim()">检查回归</SButton>
           </div>
           <template v-if="regressions">
             <SEmpty v-if="!regressions.length" size="sm" description="此版本未引入未解决异常。" />
-            <ul v-else><li v-for="issue in regressions" :key="issue.id">{{ issue.project }} · {{ issue.title }}</li></ul>
+            <SentryIssues v-else :issues="regressions" :busy="busy || loadingIssues" :copying="copying"
+              @copy="queryIssues('sentry_get_crash_packet', $event)" />
           </template>
         </form>
-        <form class="marketplace-detail-section" @submit.prevent="save">
+        <section v-if="isVerification" class="marketplace-detail-section">
+          <h2>按需验证</h2>
+          <p>Harness 在验证时自动查找浏览器或 Electron 实例。平时无需打开浏览器或配置调试地址。</p>
+        </section>
+        <form v-else-if="details.configSchema.length" ref="configForm" tabindex="-1" aria-label="配置与环境变量" class="marketplace-detail-section" @submit.prevent="save">
           <div class="marketplace-section-heading">
-            <h2>配置与环境变量</h2>
-            <SButton v-if="details.configSchema.length" type="submit" size="sm" color="primary" :disabled="busy || !dirty">保存配置</SButton>
+            <h2>{{ basicFields.length ? '连接设置' : '使用方式' }}</h2>
+            <div class="marketplace-row">
+              <SButton v-if="basicFields.length < details.configSchema.length" type="button" size="sm" variant="ghost"
+                :aria-expanded="expandedSettings" @click="expandedSettings = !expandedSettings">
+                {{ expandedSettings ? '收起设置' : '可选设置' }}
+              </SButton>
+              <SButton v-if="shownFields.length || dirty" type="submit" size="sm" color="primary" :disabled="busy || !dirty">保存配置</SButton>
+            </div>
           </div>
-          <p v-if="!details.configSchema.length">此插件无需额外配置。</p>
-          <div v-for="field in details.configSchema" :key="field.key" class="marketplace-field">
+          <p v-if="usage[plugin.id]">{{ usage[plugin.id] }}</p>
+          <div v-for="field in shownFields" :key="field.key" class="marketplace-field">
             <label :for="`${prefix}-${field.key}`">{{ field.label }}</label>
             <SSwitch v-if="field.type === 'boolean'" :id="`${prefix}-${field.key}`" :aria-label="field.label" :disabled="busy"
               :model-value="Boolean(draft[field.key])" @update:model-value="value => updateValue(field, value)" />
@@ -225,6 +330,7 @@ function save() {
             <div v-else class="marketplace-row">
               <SInput class="marketplace-field-input" size="sm" :disabled="busy" :type="inputType(field, revealed[field.key])"
                 :model-value="String(draft[field.key] ?? '')"
+                :placeholder="plugin.id === 'sentry-observability' && field.key === 'environment' ? '选填，留空查询所有环境' : undefined"
                 :control-props="{ id: `${prefix}-${field.key}`, required: field.required, autocomplete: field.type === 'string' && field.secret ? 'new-password' : 'off' }"
                 @update:model-value="value => updateValue(field, value)" />
               <SButton v-if="field.type === 'string' && field.secret && plugin.id !== 'sentry-observability'" type="button" size="sm" variant="outline"
@@ -234,23 +340,29 @@ function save() {
               </SButton>
             </div>
             <small v-if="field.description">{{ field.description }}</small>
+            <small v-else-if="plugin.id === 'sentry-observability' && field.key === 'authToken'">请使用有 project:read 和 event:read 权限的只读 Token。</small>
           </div>
           <SAlert v-if="fieldError" color="destructive" :title="fieldError" role="alert" />
         </form>
 
-        <section class="marketplace-detail-section">
+        <SButton size="sm" variant="ghost" :aria-expanded="maintenance" @click="maintenance = !maintenance">
+          {{ maintenance ? '收起维护信息' : '缓存与技术信息' }}
+        </SButton>
+        <section v-if="maintenance && !storageError" class="marketplace-detail-section">
           <div class="marketplace-section-heading">
-            <h3>零侵入外置缓存</h3>
+            <h3>外置缓存</h3>
             <STag color="secondary" variant="soft" size="md">{{ formatBytes(plugin.cacheBytes) }}</STag>
           </div>
           <div v-if="details.cachePath" class="marketplace-command">
             <code>{{ details.cachePath }}</code>
             <SButton size="sm" variant="outline" color="secondary" @click="emit('copy', details.cachePath, '缓存路径')">复制路径</SButton>
           </div>
-          <SButton size="sm" variant="outline" color="secondary" :disabled="busy || !plugin.cacheBytes" @click="emit('clear')">一键清理缓存</SButton>
+          <div class="marketplace-actions">
+            <SButton size="sm" variant="outline" color="secondary" :disabled="busy || !plugin.cacheBytes" @click="emit('clear')">一键清理缓存</SButton>
+          </div>
         </section>
 
-        <section v-if="details.aiTools" class="marketplace-detail-section">
+        <section v-if="details.aiTools && plugin.toggleScope !== 'global'" class="marketplace-detail-section">
           <div class="marketplace-section-heading">
             <h3>同步至 AI 工具</h3>
             <SButton size="sm" color="primary" :disabled="busy || !details.aiTools.some(tool => tool.status === 'pending')" @click="emit('sync')">立即同步配置</SButton>
@@ -264,8 +376,9 @@ function save() {
           <SEmpty v-if="!details.aiTools.length" size="sm" description="当前没有可同步的 AI 工具。" />
         </section>
 
-        <section class="marketplace-detail-section">
+        <section v-if="maintenance" class="marketplace-detail-section">
           <h3>声明能力</h3>
+          <small>{{ plugin.id }} · {{ plugin.mode }}</small>
           <ul v-if="details.capabilities.length" class="marketplace-capabilities">
             <li v-for="tool in details.capabilities" :key="tool"><code>{{ tool }}</code></li>
           </ul>

@@ -7,7 +7,7 @@ import AgentUsage from './AgentUsage.vue';
 import DiagnosticTrend from './DiagnosticTrend.vue';
 import LoopAlertBanner from './LoopAlertBanner.vue';
 
-defineProps<{ projectRoot: string; telemetry: TelemetrySnapshot | null; fileLocks: FileLockEntry[]; branchOverlaps: BranchOverlapEntry[]; overlapWarnings: string[] }>();
+defineProps<{ projectRoot: string; telemetry: TelemetrySnapshot | null; fileLocks: FileLockEntry[]; lockReadError?: string; branchOverlaps: BranchOverlapEntry[]; overlapWarnings: string[] }>();
 const emit = defineEmits<{ refreshActivity: []; refreshLocks: []; unlock: [file?: string, all?: boolean] }>();
 </script>
 
@@ -36,7 +36,8 @@ const emit = defineEmits<{ refreshActivity: []; refreshLocks: []; unlock: [file?
           <SButton v-if="fileLocks.length > 0" variant="pure" size="sm" @click="emit('unlock', undefined, true)">全部解锁</SButton>
         </div>
       </template>
-      <SEmpty v-if="fileLocks.length === 0" size="sm" description="当前没有活跃文件锁" />
+      <SAlert v-if="lockReadError" color="warning" title="文件锁暂不可用" :description="lockReadError" />
+      <SEmpty v-else-if="fileLocks.length === 0" size="sm" description="当前没有活跃文件锁" />
       <SList v-else size="sm" class="record-list">
         <SListItem v-for="lk in fileLocks" :key="lk.file">
           <div class="record-row">

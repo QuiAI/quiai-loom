@@ -30,7 +30,7 @@ const preview = computed(() => registeredPresetIds(selected.value, props.catalog
     <footer v-if="pending">
       <PresetConfirmation :closing="closing" :busy="minimalDisabled" @confirm="confirm" @cancel="cancel" />
     </footer>
-    <footer v-else><small>将为你挂载顶栏：{{ preview.join(' · ') || '暂无' }}</small>
+    <footer v-else><small>侧栏将显示 {{ preview.join(' · ') || '暂无' }}</small>
       <SButton variant="ghost" :disabled="minimalDisabled" @click="emit('minimal')">先以最小工作台进入</SButton>
       <SButton color="primary" :disabled="minimalDisabled" @click="choose(selected)">进入工作区</SButton>
     </footer>

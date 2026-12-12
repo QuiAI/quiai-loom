@@ -215,7 +215,7 @@ async function main(opts, { emit, readInput, requestId, cacheBaseDir, runtime })
     if (table.kind === 'docx' || table.kind === 'doc') {
       opts.taskId ||= 'DOC-' + table.id.slice(0, 8);
       const attachments = await collectAttachmentsWithCache(table.attachments || [], {
-        projectRoot: opts.project, cacheBaseDir,
+        projectRoot: opts.project, cacheBaseDir, signal: runtime?.signal,
         downloader: att => downloadMedia(request, att),
       });
       runtime?.signal.throwIfAborted();
@@ -258,7 +258,7 @@ async function main(opts, { emit, readInput, requestId, cacheBaseDir, runtime })
     });
     opts.taskId ||= table.kind === 'bitable' ? 'FEISHU-' + table.id.slice(0, 8) : 'SHEET-' + table.id.slice(0, 8);
     const attachments = await collectAttachmentsWithCache(pendingAttachments, {
-      projectRoot: opts.project, cacheBaseDir,
+      projectRoot: opts.project, cacheBaseDir, signal: runtime?.signal,
       downloader: att => downloadMedia(request, att),
     });
 

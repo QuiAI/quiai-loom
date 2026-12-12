@@ -8,6 +8,8 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 1420,
     strictPort: true,
+    // Tauri watches the native crate. Keep generated sidecars and plugin bundles out of Vite's watcher.
+    watch: { ignored: ['**/src-tauri/**'] },
   },
   build: {
     chunkSizeWarningLimit: 800,

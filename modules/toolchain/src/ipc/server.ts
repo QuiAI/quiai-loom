@@ -16,7 +16,8 @@ export class IpcServer {
   private readonly handlers = new Map<IpcMethod, IpcHandler>();
   private server: net.Server | null = null;
 
-  constructor(socketPath: string, private readonly around?: (method: IpcMethod, params: unknown, run: () => unknown) => unknown) {
+  constructor(socketPath: string, private readonly around?: (method: IpcMethod, params: unknown, run: () => unknown) => unknown,
+    private readonly allowed?: ReadonlySet<IpcMethod>) {
     this.socketPath = socketPath;
   }
 
@@ -25,6 +26,7 @@ export class IpcServer {
   }
 
   public register(method: IpcMethod, handler: IpcHandler): void {
+    if (this.allowed && !this.allowed.has(method)) return;
     this.handlers.set(method, handler);
   }
 

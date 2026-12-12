@@ -1,4 +1,5 @@
 """Exercise the shipped Skills installer without a system Node, npm or npx."""
+import json
 import os
 import shutil
 import subprocess
@@ -19,6 +20,7 @@ def stage(source, destination):
 
 
 def exercise(root):
+    root = root.resolve()
     app = root / "Quiteer 测试"
     runtime = app / "resources/toolchain"
     cli = app / ("shadow-check" + EXE)
@@ -60,21 +62,49 @@ def exercise(root):
            "CLAUDE_CONFIG_DIR": str(home / ".claude"), "GIT_CONFIG_COUNT": "1",
            "GIT_CONFIG_KEY_0": "url." + source.as_uri() + ".insteadOf",
            "GIT_CONFIG_VALUE_0": "https://github.com/ChromeDevTools/chrome-devtools-mcp.git"}
-    def install():
-        return subprocess.run([str(cli), "skills", "install", "chrome-devtools", "--project", str(host)],
+    def skills(*args):
+        project = [] if "--global" in args else ["--project", str(host)]
+        return subprocess.run([str(cli), "skills", *args, *project],
                               cwd=host, env=env, capture_output=True, encoding="utf-8",
                               errors="replace", timeout=90)
 
-    result = install()
+    personal = home / ".claude/skills/chrome-devtools/SKILL.md"
+    personal.parent.mkdir(parents=True)
+    personal.write_text("personal", encoding="utf-8")
+    result = skills("install", "chrome-devtools")
     assert result.returncode == 0, result.stderr
     assert (home / ".agents/skills/chrome-devtools/SKILL.md").read_text(encoding="utf-8") == manifest
+    assert personal.read_text(encoding="utf-8") == "personal"
+    rows = json.loads(skills("installed", "--global").stdout)
+    managed, = [row for row in rows if row["removable"]]
+    assert managed["source"] == "ChromeDevTools/chrome-devtools-mcp"
+    assert len(rows) == 2 and rows[0]["id"] != rows[1]["id"]
+    assert skills("uninstall", "chrome-devtools").returncode != 0
+    result = skills("uninstall", managed["id"], "--global")
+    assert result.returncode == 0 and json.loads(result.stdout)["removed"] == 1, result
+    assert personal.read_text(encoding="utf-8") == "personal"
+    assert not (home / ".agents/skills/chrome-devtools").exists()
     assert list(host.iterdir()) == []
     (source / "SKILL.md").write_text(manifest.replace("chrome-devtools", "another-skill"), encoding="utf-8")
     commit("commit", "-am", "different skill")
-    result = install()
+    result = skills("install", "chrome-devtools")
     assert result.returncode != 0 and "No matching skills" in result.stderr, result
     assert list(host.iterdir()) == []
-    print("Bundled install and missing-skill error verified without node/npm/npx on PATH.")
+    (source / "SKILL.md").write_text(manifest.replace("chrome-devtools", "node-test-runner"), encoding="utf-8")
+    commit("commit", "-am", "project skill")
+    env["GIT_CONFIG_VALUE_0"] = "https://github.com/jasnell/node-skills.git"
+    result = skills("install", "node-test-runner", "project")
+    assert result.returncode == 0, result
+    item, = [row for row in json.loads(skills("installed").stdout) if row["scope"] == "project"]
+    assert item["origin"] == "shadow" and item["client"] == "Claude Code"
+    assert Path(item["path"]).is_relative_to(root / "cache")
+    assert list(host.iterdir()) == []
+    assert all(row["scope"] == "global" for row in json.loads(skills("installed", "--global").stdout))
+    assert skills("uninstall", item["id"], "--global").returncode != 0
+    assert (Path(item["path"]) / "SKILL.md").is_file()
+    assert skills("uninstall", item["id"]).returncode == 0
+    assert list(host.iterdir()) == []
+    print("Bundled global and shadow installation, scoped removal and missing-skill error verified.")
 
 
 if __name__ == "__main__":

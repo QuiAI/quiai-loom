@@ -4,30 +4,50 @@ description: 对照 Quiteer Loom 12 个内置工作区插件的用途、依赖�
 
 # 12 个内置插件
 
-先在桌面选定工作区，打开顶栏「插件」。可以从下方四类中挑选需要的插件，也可以从[岗位与预设](/guide/roles)开始。仓库里的 `plugins/antigravity` 是客户端接入包，不计入这 12 个工作区插件。
+打开左侧「插件市场」，从下方四类中挑选需要的插件，也可以从[岗位与预设](/guide/roles)开始。仓库里的 `plugins/antigravity` 是客户端接入包，不计入这 12 个插件。
+
+左侧进入「插件市场」时，**管理范围默认是全局**。飞书 CLI、蓝湖原型、Context7、DBHub、Flutter / Dart、Web / Electron 验证、Sentry 和端口雷达支持全局开关。AI 接入、前端项目诊断、Git 安全和 Graphify 需要先选工作区。
+
+在「管理范围」中选择工作区和目录，再调整开关或应用岗位预设。底栏的当前工作区不会跟着切换。已单独设置的开关不受全局更改影响，在「插件详情」中点击「跟随全局开关」可恢复。开关的跟随关系不会复制连接、密钥或缓存。
 
 ## 分清三个状态
 
 | 启用状态 | 运行健康 | 配置同步 |
 | --- | --- | --- |
-| 「插件」卡片的开关决定当前工作区能否调用插件。推荐标签只表示项目技术栈匹配。 | 「运行态」显示空闲、运行中、降级或熔断。打开插件详情看体检结果，再执行下方验收命令。 | 「AI 接入」检查受管客户端的 MCP 与 Hooks。同步完成后，在客户端核对工具列表，必要时重连。 |
+| 卡片开关表示所选范围是否启用了插件。推荐标签只表示项目技术栈匹配。 | 「运行态」显示空闲、运行中、降级或熔断。打开插件详情看体检结果，再执行下方验收命令。 | 「AI 接入」检查受管客户端的 MCP 与 Hooks。同步完成后，在客户端核对工具列表，必要时重连。 |
 | `shadow-check plugin list --json` 查看 `enabled` | `shadow-check plugin status --json` 查看运行状态和近期调用 | `shadow-check harness status` 查看接入情况 |
 
 如果 CLI 切换开关后提示同步失败，先核对返回的 `toggle.workspaceUpdated` 和 `toggle.harnessSync`。前者为 `true`、后者为 `failed` 时，工作区已保存变更。按[插件排障](/guide/plugin-recovery)处理同步，避免重复切换。
 
 下方命令在目标项目根目录运行。先启用对应插件，再按指南完成授权或配置。若使用独立 CLI，请先用 `shadow-check daemon status` 确认工作区守护进程在线。
 
+## 下载和管理运行组件
+
+首批托管组件支持 **Windows x64**，覆盖 Context7、Graphify、DBHub 和 Web / Electron 验证。Loom 优先复用本机已有的兼容安装。如果缺少组件，在「插件市场 → 下载组件」从 GitHub 获取。其他平台可继续使用已有的兼容环境。
+
+在「插件详情 → 运行组件」点击「检查更新」。有上一版本时可点「回退」。同一用户的所有工作区共享下载的组件，更新和回退也会影响这些工作区。密钥、数据库连接和业务缓存不会随组件共享。下载后仍需单独核对授权、数据库连接和 CDP 端口。
+
+命令行可用 `shadow-check plugin resources status --json` 查看本地组件，用 `shadow-check plugin resources check --json` 联网检查更新。以下命令按需单独执行，示例中的 `context7` 可替换为 `graphify`、`dbhub` 或 `web-electron-verify`。
+
+| 操作 | CLI |
+| --- | --- |
+| 下载组件 | `shadow-check plugin resources install context7 --json` |
+| 取消进行中的下载 | `shadow-check plugin resources cancel context7 --json` |
+| 回退到上一版本 | `shadow-check plugin resources rollback context7 --json` |
+
 ## 协作与资料源
 
-### [飞书表格汇聚](/guide/harness-workflow) · `quiteer-plugin-feishu-tables`
+<span id="飞书表格汇聚-·-quiteer-plugin-feishu-tables"></span>
 
-- **入口与依赖**　顶栏「飞书表格」。默认使用官方 `lark-cli`，首次绑定时可按需安装。
+### [飞书 CLI](/guide/harness-workflow) · `quiteer-plugin-feishu-tables`
+
+- **入口与依赖**　在「插件市场 → 飞书 CLI」启用后，从「工具 → 飞书 CLI」管理安装、账号和飞书任务。首次绑定时可按需安装官方 `lark-cli`。表格和文档链接在「资料库 → 飞书资料」。
 - **权限与联网**　授权、拉取或回填时访问飞书。读表、写记录和任务评论取决于账号权限，完成任务还受本机开关控制。
 - **最短验收**　`shadow-check feishu status` 查看绑定账号。表格访问权限需再对目标链接试读。
 
 ### [蓝湖原型](/plugins/lanhu) · `lanhu-design`
 
-- **入口与依赖**　顶栏「蓝湖原型」。联网同步需要 Chrome、Chromium 或 Edge。
+- **入口与依赖**　「资料库 → 蓝湖原型」。联网同步需要 Chrome、Chromium 或 Edge。
 - **权限与联网**　读取公开页面或已授权原型，快照和截图保存在本机。登录、同步、拉取、刷新及失败页重试才需要访问站点。
 - **最短验收**　将 `proto` 替换为已登记的来源别名，运行 `shadow-check sources catalog proto get` 核对同步和失败页数。
 
@@ -41,14 +61,14 @@ description: 对照 Quiteer Loom 12 个内置工作区插件的用途、依赖�
 
 ### [Context7 依赖文档](/plugins/context7) · `context7`
 
-- **入口与依赖**　「插件 → Context7 依赖文档 → 插件详情」。需要 Node.js 和 `context7-mcp` 或 `npx`。
-- **权限与联网**　本地只读依赖清单。首次用 `npx` 下载包和查询上游文档时需要联网。
+- **入口与依赖**　「插件市场 → Context7 依赖文档」。联网查询使用 `context7-mcp`，API Key 可选。
+- **权限与联网**　本地只读依赖清单。下载组件和查询上游文档时需要联网。
 - **最短验收**　`shadow-check plugin context7 scan --json` 核对识别出的清单和库名。
 
 ### [Graphify](/plugins/graphify) · `graphify`
 
-- **入口与依赖**　「插件 → Graphify → 环境体检」。需要 Python、固定版本的 Graphify 和 Leiden 后端。
-- **权限与联网**　读取工作树，写入外置图谱缓存。安装依赖通常需要联网，建图和查询在本地完成。
+- **入口与依赖**　「插件市场 → Graphify → 插件详情 → 环境体检」。优先复用已有环境，托管组件包含 Python、Graphify 0.9.129 和 Leiden 后端。
+- **权限与联网**　读取工作树，写入外置图谱缓存。下载组件需要联网，建图和查询在本地完成。
 - **最短验收**　`shadow-check plugin graphify build --json` 检查建图范围、节点数和边数。
 
 ## 研发诊断与工具
@@ -67,13 +87,13 @@ description: 对照 Quiteer Loom 12 个内置工作区插件的用途、依赖�
 
 ### [DBHub](/plugins/dbhub) · `dbhub`
 
-- **入口与依赖**　「插件 → DBHub → 配置」。需要 Node.js、`npx`、DBHub 运行时及数据库连接串。
+- **入口与依赖**　「插件市场 → DBHub → 配置」。需要 DBHub 2.1.0 和数据库连接串。
 - **权限与联网**　只查对象名称等元数据。体检不连接数据库，探查远程库时访问目标服务，本地 SQLite 可离线使用。
 - **最短验收**　`shadow-check plugin dbhub schema --json` 核对表名和截断标记。
 
 ### [Web / Electron 验证](/plugins/web-electron-verify) · `web-electron-verify`
 
-- **入口与依赖**　「插件 → Web / Electron 验证 → 配置」。需要已开启 CDP 的应用，以及 Playwright CLI 或 Chrome DevTools MCP。
+- **入口与依赖**　「插件市场 → Web / Electron 验证 → 配置」。需要已开启 CDP 的应用，以及 Playwright CLI 或 Chrome DevTools MCP。
 - **权限与联网**　通过调试端口附着已有页面，可采集截图、页面结构和日志。只向自己控制的 CDP 地址发起连接。
 - **最短验收**　`shadow-check plugin web-electron-verify attach-check --json` 核对采集后端和目标页面来源。
 

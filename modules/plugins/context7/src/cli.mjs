@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { scanDependencies, requireToolchain } from './dependencies.mjs';
-import { doctor, findExecutable, npxArgs } from './doctor.mjs';
+import { doctor, context7Command } from './doctor.mjs';
 
 const [action, ...args] = process.argv.slice(2);
 
@@ -80,8 +80,7 @@ async function run() {
     throw Object.assign(new Error('Context7 MCP prerequisites are missing. Run doctor.'), { code: 'PLUGIN_DOCTOR_FAILED' });
   }
   const cwd = storage.ensureCache('context7');
-  const installed = findExecutable('context7-mcp');
-  const executable = installed ?? findExecutable('npx');
+  const executable = context7Command();
   if (!executable) throw new Error('Context7 MCP executable is unavailable.');
   const cacheEnv = { NPM_CONFIG_CACHE: path.join(cwd, 'npm'), TMPDIR: cwd, TEMP: cwd, TMP: cwd };
   const env = Object.fromEntries(Object.entries(process.env)
@@ -89,13 +88,8 @@ async function run() {
   Object.assign(env, cacheEnv);
   const key = settings.values.CONTEXT7_API_KEY;
   if (typeof key === 'string' && key) env.CONTEXT7_API_KEY = key;
-  const shim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(executable);
-  // Windows batch shims need cmd. Only constant command names and arguments enter it.
-  const command = shim ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe') : executable;
-  const launchArgs = installed ? [] : npxArgs;
-  const commandArgs = shim ? ['/d', '/c', installed ? 'context7-mcp' : 'npx', ...launchArgs] : launchArgs;
   return new Promise((resolve, reject) => {
-    const child = spawn(command, commandArgs, {
+    const child = spawn(executable.file, executable.args, {
       cwd, env, stdio: 'inherit', windowsHide: true,
     });
     child.once('error', reject);

@@ -199,7 +199,7 @@ const GOLDEN_RULES_MD: &str = "# Quiteer Loom 全局协作协议
 - 止损：同一文件同一错误连修 2 次未过，立刻暂停并汇报卡点，严禁原地打转。
 ";
 
-/// 1. `shadow-check setup [all|claude-code|antigravity|codex|cursor|deepseek]` — 一键为本机 AI 工具配置 MCP + 3 段式 Hooks（自动留 .bak 备份）
+/// 1. `shadow-check setup [all|claude-code|antigravity|codex|cursor|deepseek|workbuddy]` — 一键为本机 AI 工具配置 MCP + 3 段式 Hooks（自动留 .bak 备份）
 pub fn run_setup(project_root: &str, args: &[String], json_output: bool, cache_dir: Option<&str>) -> Result<(), String> {
     let project = Path::new(project_root);
     if !project.is_dir() { return Err(format!("项目目录无效: {}", project.display())); }
@@ -238,6 +238,7 @@ pub fn run_setup(project_root: &str, args: &[String], json_output: bool, cache_d
                 detected.push("cursor");
             }
             let dsh_home = std::env::var_os("DSH_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".dsh"));
+            if home.join(".workbuddy").is_dir() { detected.push("workbuddy"); }
             if dsh_home.is_dir() { detected.push("deepseek"); }
             if detected.is_empty() {
                 vec!["claude-code", "antigravity", "codex", "cursor"]
@@ -247,10 +248,11 @@ pub fn run_setup(project_root: &str, args: &[String], json_output: bool, cache_d
         }
         "claude" | "claude-code" => vec!["claude-code"],
         "agy" | "antigravity" | "gemini" => vec!["antigravity"],
+        "workbuddy" => vec!["workbuddy"],
         "deepseek" | "deepseek-harness" | "dsh" => vec!["deepseek"],
         "codex" => vec!["codex"],
         "cursor" => vec!["cursor"],
-        other => return Err(format!("未知 AI 工具目标: {}（可选: all | claude-code | antigravity | codex | cursor | deepseek）", other)),
+        other => return Err(format!("未知 AI 工具目标: {}（可选: all | claude-code | antigravity | codex | cursor | deepseek | workbuddy）", other)),
     };
 
     if agents.contains(&"codex") {
@@ -388,7 +390,7 @@ pub fn run_setup(project_root: &str, args: &[String], json_output: bool, cache_d
                 let mcp = build_mcp_json("claude-code");
                 plans.extend([
                     crate::config_merge::plan(&claude_settings, |old| crate::config_merge::merge_hooks(old, &hooks))?,
-                    crate::config_merge::plan(&claude_profile, |old| crate::config_merge::claude_profile(old, &mcp))?,
+                    crate::config_merge::plan(&claude_profile, |old| crate::config_merge::merge_mcp_profile(old, &mcp))?,
                 ]);
                 written_files.push(claude_settings.display().to_string());
                 written_files.push(claude_profile.display().to_string());
@@ -428,6 +430,16 @@ args = [{}"--project", {}, "--agent", "codex"{}]
                 ]);
                 written_files.push(toml_p.to_string_lossy().to_string());
                 written_files.push(hooks_p.to_string_lossy().to_string());
+            }
+            "workbuddy" => {
+                let file = home.join(".workbuddy").join("mcp.json");
+                let host = fs::canonicalize(project).map_err(|e| e.to_string())?;
+                if physical_destination(&file).map_err(|e| e.to_string())?.starts_with(&host) {
+                    return Err(format!("WorkBuddy 配置位于宿主项目内: {}", file.display()));
+                }
+                let mcp = build_mcp_json("workbuddy");
+                plans.push(crate::config_merge::plan(&file, |old| crate::config_merge::merge_mcp_profile(old, &mcp))?);
+                written_files.push(file.display().to_string());
             }
             "cursor" => {
                 let mcp_p = home.join(".cursor/mcp.json");
@@ -646,47 +658,54 @@ pub fn run_ports(project: &str, args: &[String], json_output: bool) -> Result<()
     Ok(())
 }
 
-/// 7. `shadow-check skills [list | install <source>]` — 精选白名单 Skills 列表与一键全局安装
+/// 7. The CLI and desktop use the same approved catalog and per-installation IDs.
 pub fn run_skills(project_root: &str, args: &[String]) -> Result<(), String> {
-    let sub = args.first().map(|s| s.as_str()).unwrap_or("list");
-    let whitelist = [
-        ("quiteer-shadow", "builtin:quiteer-shadow", "内置原生 · Quiteer Shadow 零侵入工作流"),
-        ("vue-best-practices", "vuejs-ai/skills", "官方认证 · Vue 3 Best Practices"),
-        ("antfu-vue", "antfu/skills", "核心作者 · Anthony Fu Vue / Vite"),
-        ("modern-web-guidance", "GoogleChrome/modern-web-guidance", "官方认证 · Chrome Modern Web Guidance"),
-        ("chrome-devtools", "ChromeDevTools/chrome-devtools-mcp", "官方认证 · Chrome DevTools Skill"),
-        ("playwright-cli", "microsoft/playwright-cli", "官方认证 · Playwright CLI E2E"),
-        ("web-design-guidelines", "vercel-labs/agent-skills", "官方认证 · Vercel Web Design Guidelines"),
-    ];
-
-    if sub == "install" {
-        let target = args.get(1).ok_or_else(|| "Usage: shadow-check skills install <id-or-source>".to_string())?;
-        let target = if target == "frontend-design" { "web-design-guidelines" } else { target };
-        let matched = whitelist
-            .iter()
-            .find(|(id, src, _)| *id == target || *src == target)
-            .ok_or_else(|| format!("安全拦截：{} 不在 Quiteer Loom 官方白名单中", target))?;
-
-        if matched.1 == "builtin:quiteer-shadow" {
-            for path in shadow_core::skills::install_builtin()? { println!("{}", path.display()); }
-        } else {
-            let daemon = resolve_toolchain_script("dist/cli/daemon-cli.js")
-                .ok_or("未找到工具链，请重新安装完整的 Quiteer Loom。")?;
-            let skill = match matched.0 {
-                "antfu-vue" => Some("vue"),
-                "web-design-guidelines" | "playwright-cli" | "chrome-devtools" => Some(matched.0),
-                _ => None,
-            };
-            shadow_core::skills::install_external(&daemon, &runtime_node(&daemon)?, project_root,
-                matched.1, skill, None, true)?;
+    use shadow_core::skills;
+    let sub = args.first().map(String::as_str).unwrap_or("list");
+    match sub {
+        "list" if args.len() == 2 => {
+            println!("{}", skills::list_curated(project_root, &args[1])?);
         }
-        println!("OK: installed skill {} ({})", matched.0, matched.1);
-        return Ok(());
-    }
-
-    println!("[Quiteer Loom Curated Skills Whitelist]");
-    for (id, src, desc) in whitelist {
-        println!("  • {:<22} ({:<35}) - {}", id, src, desc);
+        "list" if args.len() <= 1 => {
+            println!("[Quiteer Loom Curated Skills Whitelist]");
+            for &(id, src, _) in skills::CATALOG {
+                println!("  • {id:<25} {src}");
+            }
+        }
+        "installed" => {
+            let project = match args.get(1).map(String::as_str) {
+                Some("global") => "",
+                None => project_root,
+                _ => return Err("Usage: shadow-check skills installed [global] [--project <dir>]".into()),
+            };
+            println!("{}", skills::list_installed(project)?);
+        }
+        "enable" | "disable" | "detach" if args.len() == 2 => {
+            println!("{}", skills::manage_copy(project_root, &args[1], sub)?);
+        }
+        "uninstall" if args.len() == 2 => {
+            println!("{}", skills::uninstall(project_root, &args[1])?);
+        }
+        "install" if matches!(args.len(), 2 | 3) => {
+            let target = if args[1] == "frontend-design" { "web-design-guidelines" } else { &args[1] };
+            let mut entries = skills::CATALOG.iter().filter(|(id, src, _)| *id == target || *src == target);
+            let &(_, source, name) = entries.next().ok_or("请指定精选目录中的技能 ID")?;
+            if entries.next().is_some() { return Err("该来源包含多项技能，请指定技能 ID".into()); }
+            let global = match args.get(2).map(String::as_str) {
+                None | Some("global") => true,
+                Some("project") => false,
+                _ => return Err("范围应为 global 或 project".into()),
+            };
+            let runtime = if source == skills::BUILTIN { None } else {
+                let daemon = resolve_toolchain_script("dist/cli/daemon-cli.js")
+                    .ok_or("未找到工具链，请重新安装完整的 Quiteer Loom。")?;
+                let node = runtime_node(&daemon)?;
+                Some((daemon, node))
+            };
+            let tools = runtime.as_ref().map(|(daemon, node)| (daemon.as_path(), node.as_path()));
+            println!("{}", skills::install_curated(project_root, tools, source, Some(name), global)?);
+        }
+        _ => return Err("Usage: shadow-check skills list [global|project]|installed [global]|install <id> [global|project]|enable|disable|detach|uninstall <installation-id>".into()),
     }
     Ok(())
 }

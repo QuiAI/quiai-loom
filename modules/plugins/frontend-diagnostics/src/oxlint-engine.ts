@@ -10,6 +10,9 @@ import type { DiagnosticsWorkspace } from './host.js';
 
 const execFileAsync = promisify(execFile);
 
+export type LintAttempt = TriggerLintResult & { unavailable?: 'configuration' | 'pending' | 'disabled' };
+class OxlintConfigError extends Error {}
+
 const LINTABLE_EXTENSIONS = new Set([
   '.ts',
   '.tsx',
@@ -225,7 +228,7 @@ export class OxlintEngine {
   /**
    * 立即执行全量或增量文件扫描，并将结果写入 DiagnosticSink
    */
-  public async lintFiles(targetFiles?: string[]): Promise<TriggerLintResult> {
+  public async lintFiles(targetFiles?: string[], background = false): Promise<LintAttempt> {
     const startMs = Date.now();
     const isFullScan = !targetFiles || targetFiles.length === 0;
     const normalizedTargets = isFullScan
@@ -238,7 +241,7 @@ export class OxlintEngine {
       return { scannedFiles: [], durationMs: 0 };
     }
 
-    if (!this.active) return { scannedFiles: [], durationMs: 0, lintFailure: 'Oxlint is stopped' };
+    if (!this.active) return { scannedFiles: [], durationMs: 0, lintFailure: 'Oxlint is stopped', unavailable: 'disabled' };
 
     const epoch = ++this.epoch;
     const scan = new AbortController();
@@ -250,6 +253,10 @@ export class OxlintEngine {
     }
 
     const args = ['--format', 'json'];
+    // Opening a workspace starts a scan per folder alongside the type checkers.
+    // Bound CPU use without applying the interactive request deadline to startup.
+    const initial = background && isFullScan;
+    if (initial) args.push('--threads=2');
     if (this.configPath || fs.existsSync(this.workspace.paths.oxlintConfigPath)) {
       args.push('--config', this.configPath ?? this.workspace.paths.oxlintConfigPath);
     }
@@ -264,6 +271,7 @@ export class OxlintEngine {
         [...resolved.prefixArgs, ...args],
         this.workspace.paths.projectRoot,
         scan.signal,
+        initial ? 120_000 : 30_000,
       );
       const diagnostics = parseOxlintJsonOutput(stdout, this.workspace.paths.projectRoot, true);
 
@@ -290,7 +298,7 @@ export class OxlintEngine {
 
       this.state = { name: 'oxlint', active: true, status: 'ready', lastUpdatedAt: new Date().toISOString() };
       const incomplete = this.getFreshFailure(targetFiles);
-      return incomplete ? { scannedFiles: [], durationMs: Date.now() - startMs, lintFailure: incomplete }
+      return incomplete ? { scannedFiles: [], durationMs: Date.now() - startMs, lintFailure: incomplete, unavailable: 'pending' }
         : { scannedFiles: normalizedTargets, durationMs: Date.now() - startMs };
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
@@ -303,7 +311,11 @@ export class OxlintEngine {
           }
         }
       }
-      return { scannedFiles: [], durationMs: Date.now() - startMs, lintFailure: detail };
+      return {
+        scannedFiles: [], durationMs: Date.now() - startMs, lintFailure: detail,
+        ...(scan.signal.aborted ? { unavailable: 'pending' as const }
+          : err instanceof OxlintConfigError ? { unavailable: 'configuration' as const } : {}),
+      };
     } finally {
       this.scans.delete(epoch);
     }
@@ -357,6 +369,7 @@ async function runOxlintAllowingLintErrors(
   args: string[],
   cwd: string,
   signal: AbortSignal,
+  timeoutMs: number,
 ): Promise<{ stdout: string; stderr: string }> {
   try {
     return await execFileAsync(binaryPath, args, {
@@ -365,12 +378,21 @@ async function runOxlintAllowingLintErrors(
       shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(binaryPath),
       windowsHide: true,
       maxBuffer: 16 * 1024 * 1024,
-      timeout: 30_000,
+      timeout: timeoutMs,
     });
   } catch (err: unknown) {
-    const execErr = err as { code?: string | number; stdout?: string; stderr?: string };
-    if (execErr.code === 1 && typeof execErr.stdout === 'string' && /^[{\[]/.test(execErr.stdout.trim())) {
+    const execErr = err as { code?: string | number; killed?: boolean; stdout?: string; stderr?: string };
+    if (execErr.killed && !signal.aborted) throw new Error(`Oxlint 在 ${timeoutMs / 1000} 秒内未完成，诊断结果不完整。`);
+    if (execErr.code === 1 && typeof execErr.stdout === 'string' && /^[{[]/.test(execErr.stdout.trim())) {
       return { stdout: execErr.stdout, stderr: execErr.stderr ?? '' };
+    }
+    // Oxlint prints configuration errors to stdout, which execFile omits
+    // from its exception message. Never forward configuration contents or stacks.
+    if (execErr.code === 1 && /^Failed to parse oxlint configuration file\b/m.test(execErr.stdout ?? '')) {
+      const plugin = execErr.stdout?.match(/Failed to load JS plugin: ([@\w./-]+)\s*$/m)?.[1];
+      throw new OxlintConfigError(plugin
+        ? 'Oxlint 无法加载规则插件 ' + plugin + '，请核对项目配置与依赖。'
+        : 'Oxlint 无法解析规则配置，请核对项目配置与依赖。');
     }
     throw err;
   }

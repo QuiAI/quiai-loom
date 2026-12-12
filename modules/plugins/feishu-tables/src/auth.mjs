@@ -20,11 +20,11 @@ export const TASK_MEMBER_NAME_SCOPE = 'contact:user.basic_profile:readonly';
 const userRefreshes = new Map();
 const DEFAULT_FEISHU_API_BASE = 'https://open.feishu.cn';
 
-export function readSecrets(secretsPath = SECRETS_PATH) {
+export function readSecrets(secretsPath = SECRETS_PATH, unreadable = {}) {
   try {
     return JSON.parse(fs.readFileSync(secretsPath, 'utf8'));
-  } catch {
-    return {};
+  } catch (error) {
+    return error.code === 'ENOENT' ? {} : unreadable;
   }
 }
 

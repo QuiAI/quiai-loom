@@ -5,6 +5,8 @@ mod desktop_update;
 mod modules_ops;
 mod plugin_market;
 mod setup_tools;
+#[cfg(windows)]
+mod webview_recovery;
 
 use daemon_manager::{
     ensure_daemon_started, stop_all_managed_daemons, stop_managed_daemon, ManagedDaemons,
@@ -89,6 +91,8 @@ fn navigate_main(app: &AppHandle, target: Option<LaunchTarget>) {
 
 #[tauri::command]
 fn take_main_navigation(state: State<'_, MainNavigation>) -> Option<LaunchTarget> {
+    #[cfg(debug_assertions)]
+    eprintln!("[desktop] Vue workbench connected to native navigation");
     state.0.lock().unwrap_or_else(|err| err.into_inner()).take()
 }
 
@@ -136,12 +140,14 @@ async fn start_daemon(
     app: AppHandle,
     state: State<'_, ManagedDaemons>,
     project_root: String,
+    background: Option<bool>,
 ) -> Result<String, String> {
     let daemons = state.inner().clone();
-    let res = tauri::async_runtime::spawn_blocking(move || shadow_core::history::tracked("desktop", "启动守护进程", &project_root, "", || ensure_daemon_started(&daemons, &project_root, true)))
+    let explicit = !background.unwrap_or(false);
+    let res = tauri::async_runtime::spawn_blocking(move || shadow_core::history::tracked("desktop", "启动守护进程", &project_root, "", || ensure_daemon_started(&daemons, &project_root, explicit)))
         .await
         .map_err(|e| format!("异步任务失败: {}", e))??;
-    if res.contains("\"started\":true") {
+    if explicit && res.contains("\"started\":true") {
         push_os_notification(
             &app,
             "Quiteer Loom 守护进程已启动",
@@ -167,11 +173,9 @@ async fn stop_daemon(
 
 #[tauri::command]
 async fn query_daemon_health(project_root: String) -> Result<String, String> {
-    let req = format!(
-        r#"{{"id":{},"method":"health"}}"#,
-        escape_json_string(&next_id("health"))
-    );
-    ipc_call(project_root, req).await
+    tauri::async_runtime::spawn_blocking(move || daemon_manager::query_compatible_health(&project_root))
+        .await
+        .map_err(|e| format!("IPC 异步任务失败: {}", e))?
 }
 
 #[tauri::command]
@@ -227,6 +231,19 @@ async fn get_feishu_session_status() -> Result<String, String> {
 async fn manage_feishu_cli(action: String, confirmed: bool, expected: Option<String>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || setup_tools::manage_feishu_cli(&action, confirmed, expected.as_deref()))
         .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn plugin_resources(
+    webview: tauri::Webview,
+    action: String,
+    id: Option<String>,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
+) -> Result<String, String> {
+    let channel = progress.map(|id| id.channel_on(webview));
+    tauri::async_runtime::spawn_blocking(move || setup_tools::plugin_resources(&action, id.as_deref(), channel))
+        .await
+        .map_err(|e| format!("插件资源操作失败: {}", e))?
 }
 
 #[tauri::command]
@@ -366,7 +383,7 @@ async fn run_project_preflight(project_root: String) -> Result<String, String> {
 fn require_port_radar(project_root: Option<&str>) -> Result<std::path::PathBuf, String> {
     let project = match project_root {
         Some(root) => std::path::PathBuf::from(daemon_manager::existing_project(root)?),
-        None => std::env::current_dir().map_err(|error| error.to_string())?,
+        None => std::path::PathBuf::from(daemon_manager::global_service_root()?),
     };
     if shadow_core::workspace::workspace_plugin_enabled(&project, "port-radar") {
         Ok(project)
@@ -464,6 +481,18 @@ async fn install_curated_skill(
 }
 
 #[tauri::command]
+async fn manage_skill(project_root: String, id: String, action: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let label = match action.as_str() {
+            "enable" => "启用 Skill", "disable" => "停用 Skill", "detach" => "卸载本地 Skill",
+            _ => return Err("未知技能操作".into()),
+        };
+        shadow_core::history::tracked("desktop", label, &project_root, &id, ||
+            shadow_core::skills::manage_copy(&project_root, &id, &action))
+    }).await.map_err(|e| format!("异步任务失败: {}", e))?
+}
+
+#[tauri::command]
 async fn uninstall_skill(project_root: String, skill_name: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         shadow_core::history::tracked("desktop", "卸载 Skill", &project_root, &skill_name, || modules_ops::uninstall_installed_skill(&project_root, &skill_name))
@@ -536,6 +565,23 @@ async fn query_branch_overlaps(project_root: String) -> Result<String, String> {
         escape_json_string(&next_id("overlaps"))
     );
     ipc_call(project_root, req).await
+}
+
+#[tauri::command]
+async fn global_sources(state: State<'_, ManagedDaemons>, request_json: String) -> Result<String, String> {
+    let params: serde_json::Value = serde_json::from_str(&request_json).map_err(|_| "资料库请求格式无效")?;
+    if !params.is_object() { return Err("资料库请求格式无效".into()); }
+    let req = serde_json::json!({ "id": next_id("global-sources"), "method":"global_sources", "params":params });
+    let project = daemon_manager::global_service_root()?;
+    if params["action"] != "inspect" {
+        return workspace_archive_call(state.inner(), project, req.to_string()).await;
+    }
+    let daemons = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_daemon_started(&daemons, &project, false)?;
+        let ep = resolve_workspace_endpoint(&project, None);
+        shadow_core::ipc::send_ndjson_request_with_timeout(&ep.socket_path, &req.to_string(), 305_000)
+    }).await.map_err(|e| format!("资料库请求失败: {e}"))?
 }
 
 #[tauri::command]
@@ -648,7 +694,18 @@ async fn remove_workspace_source(state: State<'_, ManagedDaemons>, project_root:
 }
 
 #[tauri::command]
+async fn query_all_todos(app: AppHandle, state: State<'_, ManagedDaemons>) -> Result<String, String> {
+    let root = daemon_manager::global_service_root()?;
+    let req = serde_json::json!({ "id": next_id("all-todos"), "method": "list_all_todos" });
+    let reply = workspace_archive_call(state.inner(), root.clone(), req.to_string()).await?;
+    let cache = shadow_core::workspace::resolve_cache_base_dir(None);
+    let scope = app.asset_protocol_scope();
+    attachment_preview::with_group_previews(&reply, &cache, &root, |file| scope.allow_file(file).is_ok())
+}
+
+#[tauri::command]
 async fn query_todos(app: AppHandle, state: State<'_, ManagedDaemons>, project_root: String) -> Result<String, String> {
+    let project_root = todo_root(project_root)?;
     let ep = resolve_workspace_endpoint(&project_root, None);
     let req = format!(
         r#"{{"id":{},"method":"list_todos","params":{{"status":"all","caller":"desktop"}}}}"#,
@@ -662,8 +719,13 @@ async fn query_todos(app: AppHandle, state: State<'_, ManagedDaemons>, project_r
     })
 }
 
+fn todo_root(project: String) -> Result<String, String> {
+    if project.is_empty() { daemon_manager::global_service_root() } else { Ok(project) }
+}
+
 #[tauri::command]
 async fn create_todo(
+    state: State<'_, ManagedDaemons>,
     project_root: String,
     creation_key: String,
     title: String,
@@ -689,11 +751,12 @@ async fn create_todo(
         att_part,
         prio_part
     );
-    ipc_call(project_root, req).await
+    workspace_archive_call(state.inner(), todo_root(project_root)?, req).await
 }
 
 #[tauri::command]
 async fn edit_todo(
+    state: State<'_, ManagedDaemons>,
     project_root: String,
     id: String,
     title: Option<String>,
@@ -722,17 +785,17 @@ async fn edit_todo(
         escape_json_string(&id),
         extra
     );
-    ipc_call(project_root, req).await
+    workspace_archive_call(state.inner(), todo_root(project_root)?, req).await
 }
 
 #[tauri::command]
-async fn remove_todo(project_root: String, id: String) -> Result<String, String> {
+async fn remove_todo(state: State<'_, ManagedDaemons>, project_root: String, id: String) -> Result<String, String> {
     let req = format!(
         r#"{{"id":{},"method":"delete_todo","params":{{"caller":"desktop","id":{}}}}}"#,
         escape_json_string(&next_id("todo-del")),
         escape_json_string(&id)
     );
-    ipc_call(project_root, req).await
+    workspace_archive_call(state.inner(), todo_root(project_root)?, req).await
 }
 
 #[tauri::command]
@@ -757,10 +820,13 @@ async fn manage_task_version(
 }
 
 #[tauri::command]
-async fn list_installed_skills(project_root: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || modules_ops::list_installed_skills(&project_root))
+async fn list_installed_skills(project_root: String, catalog_scope: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || match catalog_scope {
+        Some(scope) => shadow_core::skills::list_curated(&project_root, &scope),
+        None => modules_ops::list_installed_skills(&project_root),
+    })
         .await
-        .map_err(|e| format!("异步任务失败: {}", e))
+        .map_err(|e| format!("异步任务失败: {}", e))?
 }
 
 #[tauri::command]
@@ -863,9 +929,17 @@ pub fn run() {
         .manage(ManagedDaemons::default())
         .manage(TrayNotifyState::default())
         .setup(|app| {
+            #[cfg(windows)]
+            {
+                app.manage(webview_recovery::Recovery::default());
+                if let Some(window) = app.get_webview_window("main") {
+                    webview_recovery::watch(&window);
+                }
+            }
             let header = MenuItem::with_id(app, "header", "Quiteer Loom · 后台守护中", false, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let show_i = MenuItem::with_id(app, "show", "打开主工作台", true, None::<&str>)?;
+            let reload_i = MenuItem::with_id(app, "reload", "重新加载工作台", true, None::<&str>)?;
             let scan_i = MenuItem::with_id(app, "quick-scan", "立即增量扫描 (Lint)", true, None::<&str>)?;
             let snap_i = MenuItem::with_id(app, "quick-snapshot", "创建 Git 改前安全快照", true, None::<&str>)?;
             let ports_i = MenuItem::with_id(app, "open-ports", "查看端口与进程雷达", true, None::<&str>)?;
@@ -875,7 +949,7 @@ pub fn run() {
 
             let menu = Menu::with_items(
                 app,
-                &[&header, &sep1, &show_i, &scan_i, &snap_i, &ports_i, &setup_i, &sep2, &quit_i],
+                &[&header, &sep1, &show_i, &reload_i, &scan_i, &snap_i, &ports_i, &setup_i, &sep2, &quit_i],
             )?;
 
             let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
@@ -901,6 +975,15 @@ pub fn run() {
                 })
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => show_and_focus_main(app),
+                    "reload" => {
+                        #[cfg(windows)]
+                        webview_recovery::replace(app);
+                        #[cfg(not(windows))]
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.reload();
+                            show_and_focus_main(app);
+                        }
+                    }
                     "quick-scan" => {
                         let _ = app.emit("tray://quick-scan", ());
                     }
@@ -938,10 +1021,12 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            plugin_resources,
             plugin_market::plugin_list,
             plugin_market::plugin_doctor,
             plugin_market::plugin_sentry,
             plugin_market::plugin_enable,
+            plugin_market::plugin_inherit,
             plugin_market::plugin_disable,
             plugin_market::plugin_config_get,
             plugin_market::plugin_config_set,
@@ -993,6 +1078,7 @@ pub fn run() {
             list_safety_snapshots,
             install_curated_skill,
             uninstall_skill,
+            manage_skill,
             list_installed_skills,
             discover_external_plugins,
             query_tasks,
@@ -1002,11 +1088,13 @@ pub fn run() {
             unlock_file_lock,
             query_branch_overlaps,
             query_sources,
+            global_sources,
             pull_workspace_source,
             workspace_document_login,
             manage_lanhu_catalog,
             save_workspace_source,
             remove_workspace_source,
+            query_all_todos,
             query_todos,
             create_todo,
             edit_todo,
@@ -1019,6 +1107,10 @@ pub fn run() {
             db_sync_todos,
             db_get_stats
         ])
-        .run(context)
-        .expect("error while running Quiteer Loom");
+        .build(context)
+        .expect("error while building Quiteer Loom")
+        .run(|_app, _event| {
+            #[cfg(windows)]
+            webview_recovery::on_event(_app, _event);
+        });
 }

@@ -79,7 +79,7 @@ MCP 的 `add_todo` 与 `update_todo` 在 `ENOENT` 或 `ECONNREFUSED` 时可以�
 
 ## 飞书任务
 
-飞书任务由 `quiteer-plugin-feishu-tables` 提供。先在「飞书表格」绑定个人账号。以下四项都需要项目 daemon 在线、有效登录和对应的飞书 Task v2 权限。
+飞书任务由 `quiteer-plugin-feishu-tables` 提供。先在「插件市场 → 飞书 CLI」启用插件，再到「工具 → 飞书 CLI」绑定个人账号。以下四项都需要项目 daemon 在线、有效登录和对应的飞书 Task v2 权限。
 
 | 意图 | CLI 示例 | MCP 工具 | 范围 |
 | --- | --- | --- | --- |
@@ -109,7 +109,7 @@ MCP 的 `add_todo` 与 `update_todo` 在 `ENOENT` 或 `ECONNREFUSED` 时可以�
 
 ## 专项插件
 
-除端口雷达外，下表 CLI 通过插件管理入口连接或启动 daemon。主 MCP 服务上的 DBHub 和 Sentry 工具需要在线。Context7 与 Flutter 使用独立的受管 MCP 服务，代理可尝试启动 daemon。
+除端口雷达外，下表 CLI 通过插件管理入口连接或启动 daemon。主 MCP 服务上的 DBHub 工具需要在线。Sentry 使用随包 CLI。Context7 与 Flutter 使用独立的受管 MCP 服务，代理可尝试启动 daemon。
 
 | 归属与意图 | CLI 示例 | MCP 工具 | 数据边界 |
 | --- | --- | --- | --- |
@@ -120,9 +120,9 @@ MCP 的 `add_todo` 与 `update_todo` 在 `ENOENT` 或 `ECONNREFUSED` 时可以�
 | `dbhub` 探查结构 | `shadow-check plugin dbhub schema --object-type table --json` | `dbhub_schema` | 只读访问目标数据库的结构 |
 | `flutter-dart` 查看设备与调试会话 | `shadow-check plugin flutter-dart devices --json`、`shadow-check plugin flutter-dart session-status --json`、`shadow-check plugin flutter-dart runtime-errors --json` | 在 `loom-flutter-dart` 中查看 `tools/list`，实际名称带 `flutter-dart_` 前缀 | 查询本机设备或已连接的调试会话 |
 | `web-electron-verify` 核验已运行页面 | `shadow-check plugin web-electron-verify attach-check --json`、`shadow-check plugin web-electron-verify capture-bundle --json` | — | 附着到已授权的页面。采集会在插件缓存写截图和日志 |
-| `sentry-observability` 查异常 | `shadow-check plugin sentry-observability list_issues --json` | `sentry-observability_list_issues` | 只读访问已配置的 Sentry |
-| `sentry-observability` 取现场包 | `shadow-check plugin sentry-observability get_crash_packet --issue-id <ID> --json` | `sentry-observability_get_crash_packet` | 只读获取最近事件 |
-| `sentry-observability` 查发版回归 | `shadow-check plugin sentry-observability release_regressions --release <版本> --json` | `sentry-observability_release_regressions` | 只读查询指定版本的异常 |
+| `sentry-observability` 查异常 | `shadow-check plugin sentry-observability list_issues --json` | 仅 CLI | 只读访问已配置的 Sentry |
+| `sentry-observability` 取现场包 | `shadow-check plugin sentry-observability get_crash_packet --issue-id <ID> --json` | 仅 CLI | 只读获取最近事件 |
+| `sentry-observability` 查发版回归 | `shadow-check plugin sentry-observability release_regressions --release <版本> --json` | 仅 CLI | 只读查询指定版本的异常 |
 
 ## 工作台与用户环境
 

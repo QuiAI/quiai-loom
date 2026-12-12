@@ -1,10 +1,51 @@
 import fs from 'node:fs';
+import { execFile } from 'node:child_process';
+import { createRequire } from 'node:module';
+
+// Resolve the pinned official CLI from the bundled toolchain or the source workspace.
+const dependencies = createRequire(new URL('../../toolchain/package.json', import.meta.url));
+function sentryGet(ctx, base, token, url) {
+  const cli = path.join(path.dirname(dependencies.resolve('sentry')), 'bin.cjs');
+  fs.mkdirSync(ctx.cachePath, { recursive: true });
+  const env = {
+    ...process.env, SENTRY_URL: base.href, SENTRY_AUTH_TOKEN: token, SENTRY_CONFIG_DIR: ctx.cachePath,
+    SENTRY_CLI_NO_UPDATE_CHECK: '1', SENTRY_CLI_NO_TELEMETRY: '1', SENTRY_CLI_NO_PERSISTENCE: '1',
+    SENTRY_CLI_NO_AUTO_REPAIR: '1', NO_COLOR: '1',
+  };
+  return new Promise((resolve, reject) => {
+    // No shell, project cwd, token in argv, or raw CLI output in error messages.
+    execFile(process.execPath, [cli, 'api', url.href, '--method', 'GET', '--json'], {
+      env, cwd: ctx.cachePath, windowsHide: true, signal: ctx.signal, timeout: 25000, maxBuffer: 16 * 1024 * 1024,
+    }, (error, stdout) => {
+      try {
+        const response = JSON.parse(stdout, (_, value) =>
+          typeof value === 'string' ? value.replaceAll(token, '[redacted]') : value);
+        if (Number.isInteger(response.status) && response.status >= 300)
+          return reject(new SentryHttpError(response.status));
+        if (!error && response.status === 200 && Object.hasOwn(response, 'body'))
+          return resolve({ data: response.body, cursor: response.pagination?.nextCursor });
+      } catch { /* Untrusted output may contain private Sentry data. */ }
+      reject(new Error('Sentry CLI 未返回有效结果'));
+    });
+  });
+}
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+export class SentryHttpError extends Error {
+  constructor(status) {
+    super('Sentry HTTP ' + status);
+    this.status = status;
+  }
+}
+
+function authToken(config) {
+  return config.authToken || process.env.SENTRY_AUTH_TOKEN;
+}
+
 function connection(ctx) {
   const { baseUrl, orgSlug, projectSlug, environment } = ctx.config;
-  const token = ctx.config.authToken || process.env.SENTRY_AUTH_TOKEN;
+  const token = authToken(ctx.config);
   const base = new URL(baseUrl);
   if (!['https:', 'http:'].includes(base.protocol) || base.search || base.hash || base.username || base.password)
     throw new Error('Invalid Sentry URL');
@@ -14,18 +55,19 @@ function connection(ctx) {
   async function get(route, params = {}) {
     const url = new URL(base.href.replace(/\/$/, '') + '/api/0/' + route);
     url.search = new URLSearchParams(params).toString();
-    const res = await fetch(url, { method: 'GET', redirect: 'error', signal: ctx.signal,
-      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' } });
-    if (!res.ok) throw new Error('Sentry HTTP ' + res.status);
-    const clean = value => typeof value === 'string' ? value.replaceAll(token, '[redacted]') : value;
-    const data = JSON.parse(await res.text(), (_, value) => clean(value));
-    const next = (res.headers.get('link') || '').split(',').find(link => link.includes('rel="next"') && link.includes('results="true"'));
-    return { data, cursor: next?.match(/cursor="([^"]+)"/)?.[1] };
+    return sentryGet(ctx, base, token, url);
   }
   return { projects, orgSlug, environment, get };
 }
 
 export async function doctor(ctx) {
+  const check = { key: 'sentry', label: 'Sentry 鉴权与项目读取' };
+  const access = { key: 'issues', label: '异常读取权限' };
+  const { baseUrl, orgSlug, projectSlug } = ctx.config;
+  if ([baseUrl, orgSlug, projectSlug, authToken(ctx.config)].some(value => !value?.trim())) {
+    return [{ ...check, status: 'fail', missingRequired: 'configuration',
+      detail: '请填写服务地址、组织标识、项目标识和只读 Token。' }];
+  }
   try {
     const { projects, orgSlug, get } = connection(ctx);
     const { data } = await get('');
@@ -34,9 +76,21 @@ export async function doctor(ctx) {
       const { data: project } = await get(`projects/${orgSlug}/${slug}/`);
       if (project.slug !== slug) throw new Error('Invalid project');
     }
-    return [{ key: 'sentry', label: 'Sentry 鉴权与项目读取', status: 'pass' }];
+    // Project metadata and issues use different permissions. Never update the issue cache here.
+    const checked = { ...check, status: 'pass' };
+    for (const slug of projects) {
+      try {
+        const { data } = await get(`projects/${orgSlug}/${slug}/issues/`, { query: 'is:unresolved', sort: 'date', per_page: '1' });
+        if (!Array.isArray(data)) throw new Error('Invalid issue list');
+      } catch (err) {
+        const reason = err instanceof SentryHttpError ? err.message : '无法读取异常列表';
+        const next = err.status === 403 ? '请核对 Token 的 event:read 权限和项目访问权限。' : '请检查连接和 Token 后重试。';
+        return [checked, { ...access, status: 'fail', detail: slug + ' · ' + reason + '。' + next }];
+      }
+    }
+    return [checked, { ...access, status: 'pass' }];
   } catch (err) {
-    return [{ key: 'sentry', label: 'Sentry 鉴权与项目读取', status: 'fail',
+    return [{ ...check, status: 'fail',
       detail: /^Sentry HTTP \d{3}$/.test(err.message) ? err.message : '请检查服务地址、只读 Token 和项目标识。' }];
   }
 }

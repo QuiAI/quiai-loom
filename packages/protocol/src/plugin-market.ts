@@ -7,6 +7,26 @@ export type LoomPluginCategory = typeof LOOM_PLUGIN_CATEGORIES[number];
 export type LoomPluginRuntimeMode = typeof LOOM_PLUGIN_RUNTIME_MODES[number];
 export type PluginConfigValue = string | number | boolean;
 
+/** Only bundled tools with an explicit policy may be enabled outside a project. */
+export type GlobalPluginMode = 'tool' | 'project';
+export type PluginToggleScope = 'global' | 'inherited' | 'override' | 'project';
+
+export function globalPluginMode(id: string): GlobalPluginMode {
+  switch (id) {
+    case 'port-radar':
+    case 'context7':
+    case 'quiteer-plugin-feishu-tables':
+    case 'lanhu-design':
+    case 'web-electron-verify':
+    case 'flutter-dart':
+    case 'sentry-observability':
+    case 'dbhub':
+      return 'tool';
+    default:
+      return 'project';
+  }
+}
+
 interface PluginConfigFieldBase {
   key: string;
   label: string;
@@ -61,6 +81,8 @@ export interface PluginDoctorCheck {
   key: string;
   label: string;
   status: PluginDoctorStatus;
+  /** Only for a confirmed, missing prerequisite. A failed probe is insufficient. */
+  missingRequired?: 'component' | 'configuration';
   version?: string;
   detail?: string;
   installCmd?: string;
@@ -84,6 +106,8 @@ export type PluginErrorCode =
   | 'PLUGIN_TIMEOUT'
   | 'PLUGIN_PROCESS_EXIT'
   | 'PLUGIN_CALL_FAILED'
+  | 'PLUGIN_AUTH_REQUIRED'
+  | 'PLUGIN_ACCESS_DENIED'
   | 'PLUGIN_DOCTOR_FAILED'
   | 'PLUGIN_CONFIG_INVALID'
   | 'PLUGIN_STORAGE_UNSAFE'
@@ -132,6 +156,9 @@ export interface PluginListItem {
   manifest: LoomPluginManifest;
   category: LoomPluginCategory;
   enabled: boolean;
+  /** Only the enabled bit is inherited. Values and runtime data are always local. */
+  toggleScope?: PluginToggleScope;
+  globalMode?: GlobalPluginMode;
   /** Latest explicit doctor result. Null until a check has run in this workspace. */
   doctor: { status: PluginDoctorStatus; pass: number; warn: number; fail: number } | null;
   recommended: boolean;
@@ -161,9 +188,10 @@ export interface PluginCommands {
     issues?: { id: string; project: string; title: string }[]; packet?: object; markdown?: string;
   }>;
   plugin_schema: PluginCommand<ById & { objectType?: string; pattern?: string }, { results: Record<string, string>[]; truncated: boolean }>;
-  plugin_doctor: PluginCommand<ById, PluginDoctorResult>;
+  plugin_doctor: PluginCommand<ById & { disableMissing?: boolean }, PluginDoctorResult>;
   plugin_enable: PluginCommand<ById & { switchConflicts?: boolean }, PluginRuntimeState>;
   plugin_disable: PluginCommand<ById, PluginRuntimeState>;
+  plugin_inherit: PluginCommand<ById, PluginRuntimeState>;
   plugin_config_get: PluginCommand<ById, PluginConfigResult>;
   plugin_config_set: PluginCommand<ById & { key: string; value: PluginConfigValue }, PluginConfigResult>;
   plugin_cache_clear: PluginCommand<ById, PluginRuntimeState>;

@@ -31,6 +31,31 @@ pub fn with_preview_paths(
     let Some(todos) = data.pointer_mut("/result/todos").and_then(Value::as_array_mut) else {
         return Ok(reply.to_owned());
     };
+    add_previews(todos, cache, &hash, &mut allow);
+    Ok(data.to_string())
+}
+
+pub fn with_group_previews(
+    reply: &str,
+    cache: &Path,
+    service: &str,
+    mut allow: impl FnMut(&Path) -> bool,
+) -> Result<String, String> {
+    let mut data: Value = serde_json::from_str(reply).map_err(|e| e.to_string())?;
+    if data["ok"] != true { return Ok(reply.to_owned()); }
+    let groups = data["result"]["groups"].as_array_mut().ok_or("待办列表格式无效")?;
+    for group in groups {
+        let root = group["projectRoot"].as_str().ok_or("待办归属无效")?;
+        let path = if root.is_empty() { service } else { root };
+        if !Path::new(path).is_absolute() { return Err("待办归属无效".into()); }
+        let ep = shadow_core::workspace::resolve_workspace_endpoint(path, None);
+        let todos = group["todos"].as_array_mut().ok_or("待办数据无效")?;
+        add_previews(todos, cache, &ep.project_hash, &mut allow);
+    }
+    Ok(data.to_string())
+}
+
+fn add_previews(todos: &mut [Value], cache: &Path, hash: &str, allow: &mut impl FnMut(&Path) -> bool) {
     let pool = cache.canonicalize().ok()
         .map(|p| p.join(hash).join("assets-pool"));
     for todo in todos {
@@ -47,7 +72,6 @@ pub fn with_preview_paths(
             }
         }
     }
-    Ok(data.to_string())
 }
 
 #[cfg(test)]
