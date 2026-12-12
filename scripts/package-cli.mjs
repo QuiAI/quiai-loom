@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const resources = path.join(root, 'apps/desktop/src-tauri/resources');
 const dest = path.join(root, 'dist-cli');
-const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-cli-package-'));
+// macOS may expose TMPDIR via /var -> /private/var. Use the physical path for
+// the isolated HOME and cache so the real plugin storage guard stays enabled.
+const stage = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'loom-cli-package-'));
 const target = process.env.TAURI_TARGET_TRIPLE;
 const platform = { linux: 'linux', darwin: 'macos', win32: 'windows' }[process.platform];
 const windows = process.platform === 'win32';
