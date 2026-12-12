@@ -2,7 +2,7 @@
 import * as fs from 'node:fs';
 import path from 'node:path';
 import { cacheBytes, checkCache, GraphifyError, projectCache, withCache } from './cache.mjs';
-import { diagnose, extract, INSTALL, PIN } from './engine.mjs';
+import { diagnose, extract, PIN } from './engine.mjs';
 import { inspectGraph, readGraph } from './graph.mjs';
 
 function badRequest() {
@@ -69,8 +69,7 @@ async function execute({ args, project, checksOnly }, signal) {
         try {
           const { engine, checks } = await diagnose(stage, signal);
           if (checksOnly) return checks;
-          if (!engine) throw new GraphifyError('PLUGIN_RUNTIME_UNAVAILABLE', 'Graphify runtime is unavailable.',
-            { checks, installCmd: INSTALL });
+          if (!engine) throw new GraphifyError('PLUGIN_RUNTIME_UNAVAILABLE', 'Graphify 运行资源不可用。', { checks });
           if (command === 'doctor') return { checks };
           const metadataFile = path.join(current, 'build.json');
           const incremental = sub !== '--full' && fs.existsSync(metadataFile)

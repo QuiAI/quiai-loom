@@ -3,17 +3,17 @@ import * as fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { managedResourceRoot } from '../../../toolchain/runtime/plugin-resources.mjs';
 import { GraphifyError } from './cache.mjs';
 
 export const PIN = '0.9.129';
-export const INSTALL = 'uv tool install graphifyy==' + PIN + ' --with "graspologic-native>=1.3.1,<2"';
 const BRIDGE = fileURLToPath(new URL('./bridge.py', import.meta.url));
 
 function run(executable, args, cwd, signal, timeout) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-      /^(path|pathext|systemroot|windir|home|userprofile|localappdata|appdata|uv_tool_dir)$/i.test(key)));
+      /^(path|pathext|systemroot|windir|home|userprofile|localappdata|appdata)$/i.test(key)));
     const child = spawn(executable, args, {
       cwd, windowsHide: true, detached: process.platform !== 'win32',
       env: {
@@ -71,41 +71,49 @@ async function probe(executable, prefix, cwd, signal) {
   try {
     const { code, stdout } = await run(executable, [...prefix, '-BP', BRIDGE, 'probe'], cwd, signal, 10_000);
     if (code !== 0) return null;
-    return { ...JSON.parse(stdout), executable, prefix };
+    const result = JSON.parse(stdout);
+    if (typeof result?.python !== 'string' || typeof result.supported !== 'boolean' || typeof result.leiden !== 'boolean'
+      || (result.graphify !== null && typeof result.graphify !== 'string')) return null;
+    return { ...result, executable, prefix };
   } catch (error) {
-    if (error.code === 'PLUGIN_RUNTIME_UNAVAILABLE') return null;
+    // A missing executable is definitive. A failed or unreadable probe is not.
+    if (error.code === 'PLUGIN_RUNTIME_UNAVAILABLE') return undefined;
+    if (error instanceof SyntaxError) return null;
     throw error;
   }
 }
 
+export function pythonCandidates(env = process.env, managed = managedResourceRoot('graphify')) {
+  const candidates = [];
+  if (env.QUITEER_GRAPHIFY_PYTHON) {
+    candidates.push([path.resolve(env.QUITEER_GRAPHIFY_PYTHON), []]);
+  } else {
+    candidates.push(['python3', []], ['python', []]);
+    if (process.platform === 'win32') candidates.push(['py', ['-3']]);
+    // Reuse an existing uv tool environment without invoking uv or changing its files.
+    const data = process.platform === 'win32' ? env.APPDATA : env.XDG_DATA_HOME || path.join(os.homedir(), '.local/share');
+    const tools = env.UV_TOOL_DIR || (data && path.join(data, 'uv/tools'));
+    if (tools && path.isAbsolute(tools)) {
+      const existing = path.join(tools, 'graphifyy', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+      if (fs.existsSync(existing)) candidates.push([existing, []]);
+    }
+  }
+  if (managed) candidates.push([path.join(managed, 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3'), ['-s']]);
+  return candidates;
+}
+
 export async function diagnose(cwd, signal) {
-  const candidates = process.env.QUITEER_GRAPHIFY_PYTHON
-    ? [[path.resolve(process.env.QUITEER_GRAPHIFY_PYTHON), []]]
-    : [['python3', []], ['python', []], ...(process.platform === 'win32' ? [['py', ['-3']]] : [])];
+  const candidates = pythonCandidates();
   let python;
   let graphify;
+  let inconclusive = false;
   for (const [executable, prefix] of candidates) {
     const result = await probe(executable, prefix, cwd, signal);
+    if (result === null) inconclusive = true;
     if (result) {
       if (!python || result.supported) python = result;
       if (result.graphify && (!graphify || result.graphify === PIN)) graphify = result;
       if (result.leiden) break;
-    }
-  }
-  if (!graphify?.leiden && !process.env.QUITEER_GRAPHIFY_PYTHON) {
-    try {
-      const tools = await run('uv', ['tool', 'dir'], cwd, signal, 10_000);
-      const root = tools.stdout.trim();
-      if (tools.code === 0 && path.isAbsolute(root)) {
-        const executable = path.join(root, 'graphifyy', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-        if (fs.existsSync(executable)) {
-          const result = await probe(executable, [], cwd, signal);
-          if (result?.supported) python = result;
-          if (result?.graphify) graphify = result;
-        }
-      }
-    } catch (error) {
-      if (error.code !== 'PLUGIN_RUNTIME_UNAVAILABLE') throw error;
     }
   }
   return {
@@ -113,11 +121,13 @@ export async function diagnose(cwd, signal) {
     checks: [
       {
         key: 'python', label: 'Python', status: python?.supported ? 'pass' : 'fail', version: python?.python,
-        ...(!python?.supported && { detail: 'Python 3.11.5–3.14 is required.', installCmd: 'uv python install 3.12' }),
+        ...(!inconclusive && !python && { missingRequired: 'component' }),
+        ...(!python?.supported && { detail: '未找到兼容的 Python 3.11.5–3.14，请下载 Graphify 运行资源。' }),
       },
       {
         key: 'graphify', label: 'Graphify CLI (graphifyy)', status: graphify?.leiden ? 'pass' : 'fail', version: graphify?.graphify,
-        ...(!graphify?.leiden && { detail: 'Graphify ' + PIN + ' with the Leiden backend is required.', installCmd: INSTALL }),
+        ...(!inconclusive && python?.supported && !graphify && { missingRequired: 'component' }),
+        ...(!graphify?.leiden && { detail: '缺少 Graphify ' + PIN + ' 或 Leiden 组件，请在插件市场下载运行资源。' }),
       },
     ],
   };

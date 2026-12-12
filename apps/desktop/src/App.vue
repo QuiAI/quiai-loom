@@ -2,6 +2,7 @@
 import { pluginPaletteCommands } from './modules/pluginPaletteCommands';
 import type { DaemonHealthResult, GetDiagnosticsResult, TelemetrySnapshot } from '@shadow/protocol';
 import { usePluginMarketplace } from './composables/usePluginMarketplace';
+import { createPluginMarketplaceApi } from './services/pluginMarketplaceApi';
 import { watchDisabledPlugin } from './composables/useShadowBridge';
 import { useRoleOnboarding } from './composables/useRoleOnboarding';
 import { type RolePreset, baseTabs, metaFor } from './modules/pluginCatalogMeta';
@@ -13,10 +14,7 @@ import {
   createSafetySnapshot,
   detectInstalledAgents,
   configureDeepSeek,
-  installCuratedSkill,
-  uninstallSkill,
   isTauriRuntime,
-  listInstalledSkills,
   killProcessByPid,
   listGitWorktrees,
   listSafetySnapshots,
@@ -39,9 +37,9 @@ import {
   type ListeningPortEntry,
   type PreflightReport,
   type ProjectRulesState,
-  type InstalledSkillInfo,
   type SafetySnapshotEntry,
-  queryWorkspaceTodos,
+  queryAllTodos,
+  type TodoGroup,
   createWorkspaceTodo,
   editWorkspaceTodoItem,
   removeWorkspaceTodoItem,
@@ -73,12 +71,12 @@ import {
   dbSyncTodos,
   type RuntimePrereqs,
   type StartupSelfCheckResult,
-  type WorkspaceTodoItem,
   type TodoAttachmentItem,
 } from './composables/useShadowBridge';
 import { buildAgentAdapterGuides, computeDisabledCapabilities, DEFAULT_AGENT_BUNDLE_OPTIONS, selectExternalMcp, type AgentAdapterId } from './modules/agent-adapters';
 import { DESKTOP_MODULES } from './modules/registry';
-import { CURATED_SKILLS, type CuratedSkillEntry } from './modules/skills-catalog';
+import SkillsLibrary from './components/SkillsLibrary.vue';
+import GlobalOverview from './components/GlobalOverview.vue';
 import FeishuTasksCard from './components/FeishuTasksCard.vue';
 import FeishuConnection, { type FeishuAction } from './components/FeishuConnection.vue';
 import OperationHistory from './components/OperationHistory.vue';
@@ -95,30 +93,28 @@ import type { PaletteCommand } from './components/CommandPalette.vue';
 import DesktopMetrics from './components/DesktopMetrics.vue';
 import DesktopDiagnostics from './components/DesktopDiagnostics.vue';
 import { pluginIcon } from './components/plugins/pluginIcons';
-import { formatBytes } from './modules/pluginMarketplace';
+import { navigationIcon } from './components/navigationIcons';
+import { formatBytes, lanhuLocalOnly, lanhuStorageError, marketState } from './modules/pluginMarketplace';
 import CockpitPanel from './components/CockpitPanel.vue';
 import { canCreateGitSnapshot, normalizeWorkspacePath } from './modules/snapshot-availability';
 import WorkspaceOverview from './components/WorkspaceOverview.vue';
 import { formatTokens } from './modules/telemetry-display';
 import type { TodoSubmission } from './components/TodoComposerModal.vue';
-import WorkspaceTodoList, { type TodoViewMode } from './components/WorkspaceTodoList.vue';
+import { availableTodoScope } from './components/todoScope';
+import WorkspaceTodoList, { type ScopedTodo, type TodoViewMode } from './components/WorkspaceTodoList.vue';
 
 const urlParams = new URLSearchParams(window.location.search);
 const PluginMarketplace = defineAsyncComponent(() => import('./components/plugins/PluginMarketplace.vue'));
 const TodoComposerModal = defineAsyncComponent(() => import('./components/TodoComposerModal.vue'));
 const startup = defineProps<{ hadPreferences: boolean }>();
 const activeTab = ref('overview');
-const desktopVersion = 'v0.4.0';
+const desktopVersion = import.meta.env.DEV ? 'v0.4.0 开发版' : 'v0.4.0';
 const activeAgent = ref<AgentAdapterId>('claude-code');
-const rawSavedProject = localStorage.getItem('quiteer_last_project') || '';
-const sanitizedSavedProject = rawSavedProject === '/path/to/your-vue-desktop-app' ? '' : rawSavedProject;
-if (rawSavedProject === '/path/to/your-vue-desktop-app') {
-  localStorage.removeItem('quiteer_last_project');
-}
-const projectRoot = ref(urlParams.get('project') || sanitizedSavedProject);
+// Only an explicit launch target selects a workspace. Never fall back to cwd or the first registry entry.
+const projectRoot = ref(urlParams.get('project') || '');
+const currentWorkspaceKey = 'quiteer-loom:current-workspace-folder';
 const notificationsEnabled = ref(localStorage.getItem('quiteer_notify') !== '0');
 const shortcutsEnabled = ref(true);
-const feishuView = ref('tables');
 const aiView = ref('clients');
 
 const health = ref<DaemonHealthResult | null>(null);
@@ -151,6 +147,7 @@ let lastErrorCount: number | null = null;
 let lastLoopSignature = '';
 const installedAgents = ref<Record<AgentAdapterId, boolean>>({
   deepseek: false,
+  workbuddy: false,
   'claude-code': false,
   antigravity: false,
   codex: false,
@@ -163,25 +160,33 @@ const selectedRuleTargets = ref<string[]>(['~/.codex/AGENTS.md', '~/.gemini/conf
 const worktrees = ref<GitWorktreeEntry[]>([]);
 const snapshots = ref<SafetySnapshotEntry[]>([]);
 const snapshotLabel = ref('before-ai-edit');
-const installedSkills = ref<InstalledSkillInfo[]>([]);
-const skillGlobalScope = ref(true);
-const installingSkillIds = ref<string[]>([]);
-function isInstallingSkill(id: string): boolean {
-  return installingSkillIds.value.includes(id);
-}
-const marketplace = usePluginMarketplace(() => projectRoot.value);
-const marketplacePages = new Set(['sources-feishu','sources-lanhu']);
+// Keep the sidebar and runtime bound to the working directory while browsing another scope.
+const pluginApi = createPluginMarketplaceApi();
+const marketplace = usePluginMarketplace(() => projectRoot.value, pluginApi);
+const marketRoot = ref('');
+const separateMarket = computed(() => activeTab.value === 'plugins-hub' && marketRoot.value !== projectRoot.value);
+const otherMarket = usePluginMarketplace(() => separateMarket.value ? marketRoot.value : undefined, pluginApi);
+const displayedMarket = computed(() => separateMarket.value ? otherMarket : marketplace);
+const localOverrides = computed(() => marketplace.plugins.value.filter(plugin => plugin.toggleScope === 'override').map(plugin => plugin.id));
 const detailId = ref('');
-const enabledPlugins = computed(() => marketplace.plugins.value.filter(p => p.enabled));
+const enabledPlugins = computed(() => marketplace.runtimePlugins.value.filter(p => p.enabled));
 const enabled = (id: string) => enabledPlugins.value.some(p => p.id === id);
 const frontendDiagnosticsEnabled = computed(() => enabled('frontend-diagnostics'));
-const visibleSourcePages = computed(() => sourcePages.filter(page => !marketplacePages.has(page.id)
-  || marketplace.workspaceTabs.value.some(tab => tab.id === page.id)));
-const activePlugin = computed(() => marketplace.plugins.value.find(p =>
-  (metaFor(p.id)?.page ?? (p.navSlot && 'plugin/' + p.navSlot.route)) === activeTab.value || (activeTab.value === 'skills-hub' && p.id === 'ai-harness')));
-const gitSafetyEnabled = computed(() => marketplace.plugins.value.some(plugin => plugin.id === 'git-safety' && plugin.enabled && plugin.status !== 'circuit_open' && !plugin.conflictNotice));
-const portRadarEnabled = computed(() => !projectRoot.value.trim() ||
-  marketplace.plugins.value.some(plugin => plugin.id === 'port-radar' && plugin.enabled && plugin.status !== 'circuit_open' && !plugin.conflictNotice));
+const sourceTabs = computed(() => sourcePages.flatMap(page => {
+  const tab = marketplace.workspaceTabs.value.find(item => item.id === page.pluginPage);
+  if (page.pluginPage && !tab) return [];
+  return [{ id: page.id, label: page.label, notice: tab?.notice }];
+}));
+const toolTabs = computed(() => marketplace.sortedTabs.value.filter(tab => !tab.id.startsWith('sources-')));
+function pluginForPage(id: string) {
+  const route = sourcePages.find(page => page.id === id)?.pluginPage ?? id;
+  return marketplace.runtimePlugins.value.find(p =>
+    (metaFor(p.id)?.page ?? (p.navSlot && 'plugin/' + p.navSlot.route)) === route);
+}
+const activePlugin = computed(() => pluginForPage(activeTab.value));
+const gitSafetyEnabled = computed(() => marketplace.runtimePlugins.value.some(plugin => plugin.id === 'git-safety' && plugin.enabled && plugin.status !== 'circuit_open' && !plugin.conflictNotice));
+const portRadarEnabled = computed(() =>
+  marketplace.runtimePlugins.value.some(plugin => plugin.id === 'port-radar' && plugin.enabled && plugin.status !== 'circuit_open' && !plugin.conflictNotice));
 const snapshotReady = computed(() => canCreateGitSnapshot(
   projectRoot.value, health.value?.projectRoot, gitSafetyEnabled.value, loading.value,
 ));
@@ -207,10 +212,13 @@ const activeModule = computed(
 );
 watch(projectRoot, () => {
   observingDaemon = false;
+  rulesState.value = { content: '', files: [] };
   lintError.value = '';
   scanning.value = false;
   worktrees.value = [];
   snapshots.value = [];
+  shieldRefresh = undefined;
+  lockReadError.value = '';
   fileLocks.value = [];
   branchOverlaps.value = [];
   overlapWarnings.value = [];
@@ -221,11 +229,6 @@ watch(projectRoot, () => {
   telemetry.value = null;
   diagResult.value = null;
   preflight.value = null;
-  todos.value = [];
-  todoModalOpen.value = false;
-  editingTodo.value = null;
-  todoError.value = '';
-  todoReadError.value = '';
   lightboxSrc.value = null;
   pendingConfirmation.value = null;
   lastErrorCount = null;
@@ -237,7 +240,7 @@ const INTEGRATION_SWITCHES: Array<{ key: keyof typeof DEFAULT_AGENT_BUNDLE_OPTIO
   { key: 'enableIpcAndImpact', label: 'IPC 桥与影响面分析', desc: '静态校验 Electron / Tauri 调用与反向引用', tag: '静态' },
   { key: 'enableWorkspaceTodos', label: '工作区待办队列', desc: '人类待办富文本/贴图 + 0 报错被动提醒', tag: '协作' },
   { key: 'enableGitSnapshots', label: '零侵入 Git 快照', desc: 'refs/quiteer-snapshots/* 无污染安全回滚点', tag: '安全' },
-  { key: 'enablePluginsHub', label: '插件', desc: '飞书表格 / MasterGo 等外部插件', tag: '扩展' },
+  { key: 'enablePluginsHub', label: '插件', desc: '飞书 CLI / 蓝湖原型等插件', tag: '扩展' },
   { key: 'includeChromeDevTools', label: 'Chrome DevTools MCP', desc: '让 Agent 直接读取控制台、DOM 与网络请求', tag: '推荐' },
   { key: 'includeModernWebGuidance', label: 'Modern Web Guidance', desc: 'Chrome 官方现代 Web 平台最佳实践 Skill', tag: 'Skill' },
   { key: 'includeWindowsMcp', label: 'Windows 桌面操控 (Windows-MCP)', desc: 'CursorTouch/Windows-MCP · 基于 UIA 无障碍树精准操作 Win 窗口', tag: 'Win' },
@@ -296,7 +299,7 @@ const dshError = ref('');
 const dshBusy = ref(false);
 watch([projectRoot, disabledCapabilities, dshExternalMcp], () => { dshCommand.value = ''; dshError.value = ''; });
 async function generateDshSetup() {
-  const project = projectRoot.value.trim();
+  const project = projectRoot.value;
   const disabled = disabledCapabilities.value;
   const externalMcp = dshExternalMcp.value;
   if (!project || dshBusy.value) return;
@@ -305,11 +308,11 @@ async function generateDshSetup() {
   dshError.value = '';
   try {
     const command = await configureDeepSeek(project, disabled, externalMcp);
-    if (project === projectRoot.value.trim() && disabled === disabledCapabilities.value && externalMcp === dshExternalMcp.value) {
+    if (project === projectRoot.value && disabled === disabledCapabilities.value && externalMcp === dshExternalMcp.value) {
       dshCommand.value = command;
     }
   } catch (error) {
-    if (project === projectRoot.value.trim() && disabled === disabledCapabilities.value && externalMcp === dshExternalMcp.value) {
+    if (project === projectRoot.value && disabled === disabledCapabilities.value && externalMcp === dshExternalMcp.value) {
       dshError.value = String(error);
     }
   } finally { dshBusy.value = false; }
@@ -335,24 +338,25 @@ const agentGuides = computed(() =>
     mcpPrefixArgs: runtimePrereqs.value.mcpServerPath ? [runtimePrereqs.value.mcpServerPath] : undefined,
   }),
 );
-const skillBudget = computed(() => {
-  const alwaysOn = installedSkills.value.reduce((sum, s) => sum + s.alwaysOnTokens, 0);
-  const peakTrigger = installedSkills.value.reduce((max, s) => Math.max(max, s.triggerTokens), 0);
-  const totalTrigger = installedSkills.value.reduce((sum, s) => sum + s.triggerTokens, 0);
-  const pct = Math.min(100, Math.round((alwaysOn / 1200) * 100));
-  const heavy = alwaysOn > 900 || totalTrigger > 10000;
-  return { alwaysOn, peakTrigger, totalTrigger, pct, heavy };
-});
-
-function findInstalledSkill(id: string, flag?: string): InstalledSkillInfo | undefined {
-  return installedSkills.value.find((s) => s.name === id || (flag && s.name === flag));
-}
-
 const currentAgentGuide = computed(
   () => agentGuides.value.find((g) => g.id === activeAgent.value) ?? agentGuides.value[0],
 );
-const clientGuides = computed(() => (['codex', 'claude-code', 'cursor', 'antigravity'] as const)
-  .flatMap(id => agentGuides.value.filter(guide => guide.id === id)));
+const clientGuides = computed(() => (['codex', 'claude-code', 'cursor', 'antigravity', 'deepseek', 'workbuddy'] as const)
+  .flatMap(id => agentGuides.value.filter(guide => guide.id === id))
+  .map(guide => ({
+    ...guide,
+    configPath: guide.id === 'deepseek' ? '~/.dsh/cordis.patch.yml'
+      : guide.blocks.find(block => block.format === 'JSON' || block.format === 'TOML')?.targetPath,
+  })));
+
+async function refreshClients() {
+  autoHarness.run('sync');
+  try {
+    installedAgents.value = await detectInstalledAgents();
+  } catch (error) {
+    showToast(String(error));
+  }
+}
 
 async function showClientConfig(id: AgentAdapterId) {
   activeAgent.value = id;
@@ -378,61 +382,71 @@ function showToast(msg: string): void {
   toast(msg, { id: 'desktop-feedback', duration: 2600 });
 }
 
-async function handlePickTopbarDir(): Promise<void> {
-  if (!registryReady.value) { await initWorkspaces(); if (!registryReady.value) return; }
-  const picked = await pickWorkspaceDirectory(projectRoot.value).catch(error => { showToast(String(error)); return null; });
-  if (!picked || picked.cancelled || !picked.path) return;
-  projectRoot.value = picked.path;
-  localStorage.setItem('quiteer_last_project', picked.path);
-  const existing = workspaces.value.find((w) => workspaceFolders(w).includes(picked.path!));
-  if (existing) {
-    selectedWorkspacePath.value = existing.path;
-  } else {
-    const ws: RegisteredWorkspace = {
-      id: `ws-${Date.now().toString(36)}`,
-      name: picked.name || folderBasename(picked.path),
-      path: picked.path,
-      folders: [picked.path],
-      sources: [],
-    };
-    workspaces.value.unshift(ws);
-    selectedWorkspacePath.value = ws.path;
-    await persistWorkspaces();
+const startingFolders = ref(new Set<string>());
+const folderFailures = ref<Record<string, string>>({});
+const probingFolders = new Map<string, symbol>();
+
+async function startFolder(folder: string, background = false): Promise<void> {
+  if (startingFolders.value.has(folder)) return;
+  if (folder === projectRoot.value) return connectAndStart();
+  probingFolders.delete(folder);
+  startingFolders.value.add(folder);
+  delete folderFailures.value[folder];
+  try {
+    await startManagedDaemon(folder, background);
+    folderHealthMap.value[folder] = await queryDaemonHealth(folder);
+  } catch (err) {
+    folderHealthMap.value[folder] = null;
+    folderFailures.value[folder] = String(err);
+  } finally {
+    startingFolders.value.delete(folder);
   }
-  await connectAndStart();
-  void refreshTodos();
-  void refreshShieldState();
 }
 
-async function refreshWorkspaceFoldersHealth(ws?: RegisteredWorkspace): Promise<void> {
-  if (!ws) return;
-  const folders = workspaceFolders(ws);
-  const next: Record<string, DaemonHealthResult | null> = { ...folderHealthMap.value };
-  await Promise.all(
-    folders.map(async (folder) => {
-      try {
-        next[folder] = await queryDaemonHealth(folder);
-      } catch {
-        next[folder] = null;
-      }
-    }),
-  );
-  folderHealthMap.value = next;
+function refreshWorkspaceFoldersHealth(ws?: RegisteredWorkspace): void {
+  if (!ws || activeTab.value !== 'workspaces' || document.hidden) return;
+  for (const folder of workspaceFolders(ws)) {
+    if (startingFolders.value.has(folder) || probingFolders.has(folder) || (folder === projectRoot.value && loading.value)) continue;
+    const probe = Symbol();
+    probingFolders.set(folder, probe);
+    void queryDaemonHealth(folder).then(result => {
+      if (probingFolders.get(folder) !== probe) return;
+      folderHealthMap.value[folder] = result;
+      delete folderFailures.value[folder];
+    }, err => {
+      if (probingFolders.get(folder) !== probe) return;
+      folderHealthMap.value[folder] = null;
+      if (String(err).includes('不兼容')) folderFailures.value[folder] = String(err);
+    }).finally(() => {
+      if (probingFolders.get(folder) === probe) probingFolders.delete(folder);
+    });
+  }
 }
 
 async function connectAndStart(): Promise<void> {
-  const targetRoot = projectRoot.value.trim();
+  const targetRoot = projectRoot.value;
   if (!targetRoot) {
-    showToast('请点击顶部「选择仓库」，选择一个存在的本地目录');
+    showToast('请在「工作区管理」中选择工作区');
     return;
   }
-  localStorage.setItem('quiteer_last_project', targetRoot);
   observingDaemon = true;
+  probingFolders.delete(targetRoot);
+  delete folderFailures.value[targetRoot];
   lintError.value = '';
   loading.value = true;
   errorMsg.value = null;
   try {
-    await startManagedDaemon(targetRoot);
+    try {
+      await startManagedDaemon(targetRoot);
+    } finally {
+      const owner = activeWorkspace.value;
+      if (targetRoot === projectRoot.value && owner) {
+        for (const folder of workspaceFolders(owner)) {
+          if (folder !== targetRoot) void startFolder(folder, true);
+        }
+      }
+    }
+    if (targetRoot !== projectRoot.value) return;
     if (targetRoot === projectRoot.value && !marketplace.result.value) void marketplace.refresh();
     const [h, d, pf, tel] = await Promise.all([
       measureDaemonHealth(targetRoot),
@@ -454,23 +468,15 @@ async function connectAndStart(): Promise<void> {
       diagnosticNotice.value || `${h.summary.errorCount} 错误 · ${h.summary.warningCount} 警告 (${h.projectHash})`,
     );
 
-    const ws = activeWorkspace.value;
-    const siblingFolders = ws ? workspaceFolders(ws).filter((f) => f !== targetRoot) : [];
-    if (siblingFolders.length > 0) {
-      void Promise.allSettled(siblingFolders.map((f) => startManagedDaemon(f))).then(() =>
-        refreshWorkspaceFoldersHealth(ws),
-      );
-      showToast(`守护进程已就绪，并同步拉起工作区其余 ${siblingFolders.length} 个子仓`);
-    } else {
-      showToast(h.engines.lint.status === 'disabled' && h.engines.typecheck.status === 'disabled'
-        ? '守护进程已就绪' : '守护进程已就绪并同步诊断');
-    }
+    showToast(h.engines.lint.status === 'disabled' && h.engines.typecheck.status === 'disabled'
+      ? '守护进程已就绪' : '守护进程已就绪并同步诊断');
   } catch (err) {
     if (targetRoot !== projectRoot.value) return;
     health.value = null;
     diagResult.value = null;
     folderHealthMap.value = { ...folderHealthMap.value, [targetRoot]: null };
     errorMsg.value = err instanceof Error ? err.message : String(err);
+    folderFailures.value[targetRoot] = errorMsg.value;
     await updateTrayStatus('未连接守护进程');
   } finally {
     if (targetRoot === projectRoot.value) loading.value = false;
@@ -479,9 +485,9 @@ async function connectAndStart(): Promise<void> {
 
 async function stopCurrentDaemon(): Promise<void> {
   observingDaemon = false;
+  probingFolders.delete(projectRoot.value);
   try {
-    const ws = activeWorkspace.value;
-    const targets = ws ? workspaceFolders(ws) : [projectRoot.value];
+    const targets = [projectRoot.value];
     const stopped = await Promise.allSettled(targets.map(f => stopManagedDaemon(f)));
     const failures = stopped.flatMap((result, i) => result.status === 'rejected' ? [targets[i] + '：' + String(result.reason)] : []);
     if (failures.length) {
@@ -501,6 +507,7 @@ async function stopCurrentDaemon(): Promise<void> {
 }
 
 async function runLintNow(): Promise<void> {
+  if (!projectRoot.value) { showToast('检查代码前，请在「工作区管理」中选择工作区'); return; }
   if (!frontendDiagnosticsEnabled.value || !health.value || scanning.value || loading.value) return;
   const project = projectRoot.value;
   scanning.value = true;
@@ -585,30 +592,43 @@ const filteredPorts = computed(() => {
 });
 
 const portsRead = ref(false);
+const portsLoading = ref(false);
+const portsError = ref('');
+let portRequest = 0;
 async function refreshPorts(): Promise<void> {
-  if (!portRadarEnabled.value) return;
-  const project = projectRoot.value.trim();
+  if (!portRadarEnabled.value || portsLoading.value) return;
+  const project = projectRoot.value;
+  const request = ++portRequest;
+  portsLoading.value = true;
+  portsError.value = '';
   try {
     const result = await scanListeningPorts(project || undefined);
-    if (project === projectRoot.value.trim() && portRadarEnabled.value) {
-      ports.value = result;
-      portsRead.value = true;
-    }
+    if (request !== portRequest || project !== projectRoot.value || !portRadarEnabled.value) return;
+    ports.value = result;
+    portsRead.value = true;
   } catch (err) {
-    showToast(err instanceof Error ? err.message : String(err));
+    if (request !== portRequest || project !== projectRoot.value) return;
+    ports.value = [];
+    portsRead.value = false;
+    portsError.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    if (request === portRequest) portsLoading.value = false;
   }
 }
 
-watch([projectRoot, portRadarEnabled], ([root, available]) => {
+watch([projectRoot, portRadarEnabled], ([, available]) => {
+  portRequest++;
+  portsLoading.value = false;
+  portsError.value = '';
   portsRead.value = false;
-  if (!available) ports.value = [];
-  else if (root && isTauriRuntime()) void refreshPorts();
+  ports.value = [];
+  if (available && activeTab.value === 'port-radar' && isTauriRuntime()) void refreshPorts();
 });
 watch(() => enabled('quiteer-plugin-feishu-tables'), async on => {
   if (on && isTauriRuntime()) feishuSession.value = await getFeishuSessionStatus();
 });
 async function handleKillPid(pid: number, project: string): Promise<void> {
-  if (project !== projectRoot.value.trim() || !portRadarEnabled.value) return;
+  if (project !== projectRoot.value || !portRadarEnabled.value) return;
   try {
     await killProcessByPid(pid, project || undefined);
     showToast(`已终止进程 PID ${pid}`);
@@ -617,43 +637,6 @@ async function handleKillPid(pid: number, project: string): Promise<void> {
   } catch (err) {
     showToast(err instanceof Error ? err.message : String(err));
   }
-}
-
-async function refreshInstalledSkills(): Promise<void> {
-  installedSkills.value = await listInstalledSkills(projectRoot.value);
-}
-
-async function handleInstallSkill(skill: CuratedSkillEntry): Promise<void> {
-  if (isInstallingSkill(skill.id)) return;
-  installingSkillIds.value = [...installingSkillIds.value, skill.id];
-  try {
-    await installCuratedSkill(projectRoot.value, skill.source, skill.skillFlag, skillGlobalScope.value);
-    await refreshInstalledSkills();
-    showToast(`已安装 Skill：${skill.name}`);
-    pushNotify('精选 Skill 安装完成', `${skill.name} 已安装。`);
-  } catch (err) {
-    showToast(err instanceof Error ? err.message : String(err));
-  } finally {
-    installingSkillIds.value = installingSkillIds.value.filter((id) => id !== skill.id);
-  }
-}
-
-function handleUninstallSkill(skill: CuratedSkillEntry, installedName: string): void {
-  requestConfirm({
-    title: `卸载 Skill「${skill.name}」？`,
-    message: `将从本机及当前工作区 Skills 目录中移除 ${installedName}，后续可随时重新下载安装。`,
-    confirmLabel: '确认卸载',
-    danger: true,
-    onConfirm: async () => {
-      try {
-        await uninstallSkill(projectRoot.value, installedName);
-        await refreshInstalledSkills();
-        showToast(`已卸载 Skill：${skill.name}`);
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err));
-      }
-    },
-  });
 }
 
 const GOLDEN_RULES_TEMPLATE = `# Quiteer Loom 全局协作协议
@@ -673,7 +656,11 @@ function applyGoldenRulesTemplate(): void {
 }
 
 async function loadRules(): Promise<void> {
-  rulesState.value = await readProjectRules(projectRoot.value);
+  const root = projectRoot.value;
+  if (!root) return;
+  const result = await readProjectRules(root);
+  if (root !== projectRoot.value) return;
+  rulesState.value = result;
   if (!rulesState.value.content.trim()) {
     rulesState.value.content = GOLDEN_RULES_TEMPLATE;
   }
@@ -695,18 +682,18 @@ async function handleSyncRules(): Promise<void> {
 }
 
 async function refreshGitSafety(): Promise<void> {
-  const project = projectRoot.value.trim();
+  const project = projectRoot.value;
   if (!project) return;
   try {
     const [wt, snaps] = await Promise.all([
       listGitWorktrees(project),
       gitSafetyEnabled.value ? listSafetySnapshots(project) : Promise.resolve([]),
     ]);
-    if (project !== projectRoot.value.trim()) return;
+    if (project !== projectRoot.value) return;
     worktrees.value = wt;
     snapshots.value = gitSafetyEnabled.value ? snaps : [];
   } catch (err) {
-    if (project !== projectRoot.value.trim()) return;
+    if (project !== projectRoot.value) return;
     worktrees.value = [];
     snapshots.value = [];
     if (/not a git repository/i.test(String(err))) return;
@@ -719,10 +706,10 @@ async function handleCreateSnapshot(): Promise<void> {
     showToast('连接当前工作区的守护进程并启用 Git 安全后才能创建快照。');
     return;
   }
-  const project = projectRoot.value.trim();
+  const project = projectRoot.value;
   try {
     const snap = await createSafetySnapshot(project, snapshotLabel.value || 'snapshot');
-    if (project !== projectRoot.value.trim()) return;
+    if (project !== projectRoot.value) return;
     showToast(`快照已创建 (${snap.sha})` + (snap.untrackedOmitted ? '。未跟踪文件未备份。' : ''));
     pushNotify('Git 改前安全快照已创建', `标签 ${snap.label} (${snap.sha}) 已保存，未污染提交历史。`);
     await refreshGitSafety();
@@ -767,7 +754,23 @@ async function handleWriteConfig(targetPath: string, content: string): Promise<v
 }
 
 // 工作区人类待办队列（独立 Tiptap 富文本弹窗 + 剪贴板贴图 + 草稿自动保存）
-const todos = ref<WorkspaceTodoItem[]>([]);
+const globalOption = '__global__';
+const todoGroups = ref<TodoGroup[]>([]);
+const todoScope = ref(globalOption);
+const todoScopeFilter = ref('all');
+const todosLoaded = ref(false);
+const todos = computed<ScopedTodo[]>(() => todoGroups.value.flatMap(group =>
+  group.todos.map(todo => ({ ...todo, projectRoot: group.projectRoot, workspace: group.workspace }))));
+const todoScopeItems = computed(() => {
+  const items = [{ value: globalOption, label: '全局' }];
+  const owners = todoGroups.value.length ? todoGroups.value.filter(g => !g.error && g.projectRoot)
+    .map(g => ({ value: g.projectRoot, label: g.workspace })) : workspaces.value.map(w => ({ value: w.path, label: w.name }));
+  for (const owner of owners) {
+    const duplicate = owner.label === '全局' || owners.some(o => o.label === owner.label && o.value !== owner.value);
+    items.push(duplicate ? { ...owner, label: owner.label + ' / ' + owner.value } : owner);
+  }
+  return items;
+});
 const todoFilter = ref<'all' | 'pending' | 'in-progress' | 'done'>('all');
 const todoPriority = ref<'all' | 'high' | 'normal'>('all');
 const todoSearch = ref('');
@@ -775,17 +778,19 @@ const todoViewKey = 'quiteer-loom:todo-view';
 const todoView = ref<TodoViewMode>(localStorage.getItem(todoViewKey) === 'grid' ? 'grid' : 'table');
 watch(todoView, view => localStorage.setItem(todoViewKey, view));
 const todoModalOpen = ref(false);
-const editingTodo = ref<WorkspaceTodoItem | null>(null);
+const editingTodo = ref<ScopedTodo | null>(null);
 const hasTodoDraft = ref(false);
 const lightboxSrc = ref<string | null>(null);
-const todoDraftKey = computed(() => `quiteer-loom:todo-draft:${projectRoot.value || 'default'}`);
+const todoDraftKey = 'quiteer-loom:todo-draft:default';
 
 const filteredTodos = computed(() => {
   const q = todoSearch.value.trim().toLowerCase();
   return todos.value.filter((t) => {
+    if (todoScopeFilter.value !== 'all' && (t.projectRoot || globalOption) !== todoScopeFilter.value) return false;
     const okSt = todoFilter.value === 'all' || t.status === todoFilter.value;
     const okQ =
       !q ||
+      t.workspace.toLowerCase().includes(q) ||
       t.title.toLowerCase().includes(q) ||
       (t.note ?? '').toLowerCase().includes(q) ||
       t.id.toLowerCase().includes(q);
@@ -804,17 +809,34 @@ const feishuSession = ref<FeishuSessionState>({ loggedIn: false });
 const fileLocks = ref<FileLockEntry[]>([]);
 const branchOverlaps = ref<BranchOverlapEntry[]>([]);
 const overlapWarnings = ref<string[]>([]);
+const lockReadError = ref('');
+let shieldRefresh: Promise<void> | undefined;
 async function refreshShieldState(): Promise<void> {
   const project = projectRoot.value;
   if (!project || !gitSafetyEnabled.value) return;
-  const [locks, overlaps] = await Promise.all([
-    queryFileLocks(project),
-    queryBranchOverlaps(project),
-  ]);
-  if (project !== projectRoot.value || !gitSafetyEnabled.value) return;
-  fileLocks.value = locks;
-  branchOverlaps.value = overlaps.files;
-  overlapWarnings.value = overlaps.warnings;
+  if (shieldRefresh) return shieldRefresh;
+  // Both reads use the same single-flight Git adapter. A parallel request is rejected as busy.
+  const current = () => shieldRefresh === task && project === projectRoot.value && gitSafetyEnabled.value;
+  const refresh = async () => {
+    try {
+      const locks = await queryFileLocks(project);
+      if (!current()) return;
+      fileLocks.value = locks;
+      lockReadError.value = '';
+    } catch (error) {
+      if (!current()) return;
+      fileLocks.value = [];
+      lockReadError.value = String(error);
+    }
+    const overlaps = await queryBranchOverlaps(project);
+    if (!current()) return;
+    branchOverlaps.value = overlaps.files;
+    overlapWarnings.value = overlaps.warnings;
+  };
+  const task = refresh();
+  shieldRefresh = task;
+  try { await task; }
+  finally { if (shieldRefresh === task) shieldRefresh = undefined; }
 }
 function handleForceUnlock(file?: string, all = false): void {
   const project = projectRoot.value;
@@ -900,28 +922,34 @@ function handleLogoutFeishu(): void {
 const selectedWorkspace = computed(
   () => workspaces.value.find((w) => w.path === selectedWorkspacePath.value) ?? workspaces.value[0],
 );
-const workspaceSelectItems = computed(() =>
-  workspaces.value.map((ws) => ({
-    value: ws.path,
-    label: `${ws.name} (${workspaceFolders(ws).length})`,
-  })),
-);
-const activeFolderSelectItems = computed(() =>
-  activeWorkspace.value
-    ? workspaceFolders(activeWorkspace.value).map((folder) => ({
-        value: folder,
-        label: `${folderBasename(folder)}${folder === activeWorkspace.value?.path ? ' · 主' : ''}`,
-      }))
-    : [],
-);
+const workspaceSelectItems = computed(() => {
+  const items = [{ value: globalOption, label: '全局' }];
+  const seen = new Set<string>();
+  for (const ws of workspaces.value) {
+    const folders = workspaceFolders(ws);
+    for (const value of folders) {
+      if (seen.has(value)) continue;
+      seen.add(value);
+      const leaf = folderBasename(value);
+      const unique = folders.filter(folder => folderBasename(folder) === leaf).length === 1;
+      const label = folders.length === 1 ? ws.name : ws.name + ' / ' + (unique ? leaf : value);
+      items.push({ value, label });
+    }
+  }
+  if (projectRoot.value && !activeWorkspace.value) items.push({ value: projectRoot.value, label: folderBasename(projectRoot.value) });
+  return items;
+});
 const activeWorkspace = computed(() =>
-  workspaces.value.find((w) => workspaceFolders(w).includes(projectRoot.value.trim())),
+  workspaces.value.find((w) => workspaceFolders(w).includes(projectRoot.value)),
 );
+const currentScopeLabel = computed(() =>
+  workspaceSelectItems.value.find(item => item.value === (projectRoot.value || globalOption))?.label ?? '全局');
 const workspaceNameDraft = ref('');
 watch(
   selectedWorkspace,
   (ws) => {
     workspaceNameDraft.value = ws?.name ?? '';
+    refreshWorkspaceFoldersHealth(ws);
   },
   { immediate: true },
 );
@@ -932,12 +960,13 @@ function workspaceFolders(ws: RegisteredWorkspace): string[] {
 }
 
 function isWorkspaceActive(ws: RegisteredWorkspace): boolean {
-  const cur = projectRoot.value.trim();
+  const cur = projectRoot.value;
   return Boolean(cur) && workspaceFolders(ws).includes(cur);
 }
 
 function folderBasename(p: string): string {
-  return p.split(/[\\/]/).filter(Boolean).pop() || p;
+  const windows = /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\');
+  return p.split(windows ? /[\\/]/ : '/').filter(Boolean).pop() || p;
 }
 
 function initWorkspaces(): Promise<void> {
@@ -953,17 +982,12 @@ async function readWorkspaces(): Promise<void> {
   workspaces.value = saved;
   registryReady.value = true;
   if (!saved.some(ws => ws.path === selectedWorkspacePath.value)) {
-    selectedWorkspacePath.value = saved.find(ws => ws.id === selectedWorkspacePath.value)?.path ?? saved.find(isWorkspaceActive)?.path ?? saved[0]?.path ?? '';
-  }
-  if (saved.length === 0) {
-    projectRoot.value = '';
-    localStorage.removeItem('quiteer_last_project');
-    health.value = null;
+    selectedWorkspacePath.value = saved.find(isWorkspaceActive)?.path ?? saved.find(ws => ws.id === selectedWorkspacePath.value)?.path ?? saved[0]?.path ?? '';
   }
 }
 
 async function persistWorkspaces(): Promise<void> {
-  try { workspaces.value = await saveWorkspacesRegistry(workspaces.value); }
+  try { workspaces.value = await saveWorkspacesRegistry(workspaces.value); void refreshTodos(); }
   catch (err) { await initWorkspaces(); showToast(`工作区保存失败，${String(err)}`); throw err; }
 }
 
@@ -1014,6 +1038,8 @@ async function handleAddWorkspaceFolder(): Promise<void> {
   }
   ws.folders = [...folders, picked.path];
   await persistWorkspaces();
+  if (isWorkspaceActive(ws) && observingDaemon) void startFolder(picked.path, true);
+  else refreshWorkspaceFoldersHealth(ws);
   showToast(`已添加源文件夹：${folderBasename(picked.path)}`);
 }
 
@@ -1024,13 +1050,7 @@ async function handleSetPrimaryFolder(folderPath: string): Promise<void> {
   ws.path = folderPath;
   ws.folders = folders.includes(folderPath) ? folders : [folderPath, ...folders];
   await persistWorkspaces();
-  if (isWorkspaceActive(ws)) {
-    projectRoot.value = folderPath;
-    localStorage.setItem('quiteer_last_project', folderPath);
-    void connectAndStart();
-    void refreshTodos();
-    void refreshShieldState();
-  }
+  selectedWorkspacePath.value = folderPath;
   showToast(`已将「${folderBasename(folderPath)}」设为主要文件夹`);
 }
 
@@ -1053,40 +1073,38 @@ function handleRemoveWorkspaceFolder(folderPath: string): void {
       if (ws.path === folderPath) {
         ws.path = remaining[0];
       }
-      if (projectRoot.value.trim() === folderPath) {
-        projectRoot.value = ws.path;
-        localStorage.setItem('quiteer_last_project', ws.path);
-        void connectAndStart();
-      }
       await persistWorkspaces();
+      if (projectRoot.value === folderPath) selectWorkspaceFolder('');
       showToast(`已移除源文件夹：${folderBasename(folderPath)}`);
     },
   });
 }
 
-function switchTopbarWorkspace(path: string): void {
-  const ws = workspaces.value.find((w) => w.path === path);
-  if (ws) activateWorkspace(ws);
-}
-
-function switchTopbarFolder(folderPath: string): void {
-  if (!folderPath.trim()) return;
-  projectRoot.value = folderPath;
-  const owner = workspaces.value.find(ws => workspaceFolders(ws).includes(folderPath));
+function selectWorkspaceFolder(folderPath: string, rememberSelection = true): void {
+  const target = folderPath === globalOption ? '' : folderPath;
+  if (rememberSelection) {
+    if (target) localStorage.setItem(currentWorkspaceKey, target);
+    else localStorage.removeItem(currentWorkspaceKey);
+  }
+  if (projectRoot.value === target) return;
+  projectRoot.value = target;
+  detailId.value = '';
+  onboardingOpen.value = false;
+  errorMsg.value = '';
+  const owner = activeWorkspace.value;
   if (owner) selectedWorkspacePath.value = owner.path;
-  localStorage.setItem('quiteer_last_project', folderPath);
+  if (!availableSection(activeTab.value) || activeTab.value.startsWith('plugin/')) switchTab('overview');
+  if (!target) {
+    void updateTrayStatus('全局');
+    return;
+  }
   void connectAndStart();
-  void refreshTodos();
   void refreshShieldState();
+  if (activeTab.value === 'setup') void loadRules();
 }
 
 function activateWorkspace(ws: RegisteredWorkspace): void {
-  projectRoot.value = ws.path;
-  localStorage.setItem('quiteer_last_project', ws.path);
-  selectedWorkspacePath.value = ws.path;
-  void connectAndStart();
-  void refreshTodos();
-  void refreshShieldState();
+  selectWorkspaceFolder(ws.path);
 }
 
 async function handleDeleteWorkspace(target: RegisteredWorkspace): Promise<void> {
@@ -1100,12 +1118,8 @@ async function handleDeleteWorkspace(target: RegisteredWorkspace): Promise<void>
       if (selectedWorkspacePath.value === target.path) {
         selectedWorkspacePath.value = workspaces.value[0]?.path ?? '';
       }
-      if (target && isWorkspaceActive(target)) {
-        projectRoot.value = workspaces.value[0]?.path ?? '';
-        if (projectRoot.value) localStorage.setItem('quiteer_last_project', projectRoot.value);
-        else localStorage.removeItem('quiteer_last_project');
-      }
       await persistWorkspaces();
+      if (isWorkspaceActive(target)) selectWorkspaceFolder('');
       showToast('已移除该工作区配置');
     },
   });
@@ -1134,145 +1148,169 @@ const todoError = ref('');
 const todoReadError = ref('');
 let todoReadGeneration = 0;
 async function refreshTodos(): Promise<void> {
-  hasTodoDraft.value = Boolean(localStorage.getItem(todoDraftKey.value));
-  if (!projectRoot.value.trim()) {
-    todos.value = [];
-    return;
-  }
-  const target = projectRoot.value;
+  hasTodoDraft.value = Boolean(localStorage.getItem(todoDraftKey));
   const generation = ++todoReadGeneration;
-  let list;
-  try { list = await queryWorkspaceTodos(target); }
-  catch (err) { if (target === projectRoot.value && generation === todoReadGeneration) todoReadError.value = `待办读取失败，${String(err)}`; return; }
-  if (target !== projectRoot.value || generation !== todoReadGeneration) return;
-  todoReadError.value = '';
-  todos.value = list;
-  void dbSyncTodos(projectRoot.value, list);
+  try {
+    const result = await queryAllTodos();
+    if (generation !== todoReadGeneration) return;
+    todoGroups.value = result.groups;
+    todoReadError.value = [result.error, ...result.groups.filter(g => g.error).map(g => g.workspace + ' · ' + g.error)].filter(Boolean).join(' / ');
+    if (!availableTodoScope(todoScopeFilter.value, todoScopeItems.value)) todoScopeFilter.value = 'all';
+    for (const group of result.groups) {
+      if (!group.error && group.projectRoot) void dbSyncTodos(group.projectRoot, group.todos);
+    }
+  } catch (err) {
+    if (generation !== todoReadGeneration) return;
+    todoGroups.value = [];
+    todoReadError.value = '待办读取失败，' + String(err);
+  } finally {
+    if (generation === todoReadGeneration) todosLoaded.value = true;
+  }
 }
 
 function openCreateTodoModal(): void {
   todoError.value = '';
   editingTodo.value = null;
+  todoScope.value = globalOption;
   todoModalOpen.value = true;
 }
 
-function openEditTodoModal(todo: WorkspaceTodoItem): void {
+function openEditTodoModal(todo: ScopedTodo): void {
   todoError.value = '';
   editingTodo.value = todo;
+  todoScope.value = todo.projectRoot || globalOption;
   todoModalOpen.value = true;
 }
 
 async function handleTodoModalSubmit(payload: TodoSubmission): Promise<boolean> {
-  const project = projectRoot.value;
-  if (!project.trim()) {
-    showToast('请先选择或新建一个工作区目录');
+  const previous = editingTodo.value;
+  if ((payload.id && payload.id !== previous?.id) || !availableTodoScope(todoScope.value, todoScopeItems.value)) {
+    todoError.value = '待办归属已改变，请重新选择。';
     return false;
   }
+  const project = previous?.projectRoot ?? (todoScope.value === globalOption ? '' : todoScope.value);
   try {
     if (payload.id) {
       await editWorkspaceTodoItem(project, { ...payload, id: payload.id });
-      showToast(`已更新待办 ${payload.id}`);
+      showToast('已更新待办 ' + payload.id);
     } else {
       await createWorkspaceTodo(project, payload);
-      showToast('已创建工作区待办，Harness 空闲时将自动感知');
+      showToast('已创建待办 · ' + todoScopeItems.value.find(item => item.value === todoScope.value)?.label);
     }
-    if (project === projectRoot.value) await refreshTodos();
+    await refreshTodos();
     return true;
   } catch (err) {
-    if (project === projectRoot.value) todoError.value = `待办保存失败，${err instanceof Error ? err.message : String(err)}`;
+    todoError.value = '待办保存失败，' + String(err);
     return false;
   }
 }
 
-async function handleToggleTodoStatus(todo: WorkspaceTodoItem): Promise<void> {
-  const nextStatus = todo.status === 'done' ? 'pending' : 'done';
-  const project = projectRoot.value;
+async function handleToggleTodoStatus(todo: ScopedTodo): Promise<void> {
+  const status = todo.status === 'done' ? 'pending' : 'done';
   try {
-    await editWorkspaceTodoItem(project, { id: todo.id, expectedRevision: todo.revision, status: nextStatus });
-    if (project === projectRoot.value) await refreshTodos();
+    await editWorkspaceTodoItem(todo.projectRoot, { id: todo.id, expectedRevision: todo.revision, status });
+    await refreshTodos();
   } catch (err) { showToast(String(err)); }
 }
 
-async function handleDeleteTodo(id: string): Promise<void> {
-  const project = projectRoot.value;
+function handleDeleteTodo(todo: ScopedTodo): void {
   requestConfirm({
-    title: `删除待办 ${id}？`,
-    message: '将从当前工作区移除该待办，可以在「操作记录」中恢复。',
+    title: '删除 ' + todo.workspace + ' 的待办 ' + todo.id + '？',
+    message: '将移除「' + todo.title + '」，可以在操作记录中恢复。',
     confirmLabel: '确认删除',
     danger: true,
     onConfirm: async () => {
-      if (project !== projectRoot.value) return;
-      await removeWorkspaceTodoItem(project, id);
-      if (project !== projectRoot.value) return;
-      todos.value = todos.value.filter((t) => t.id !== id);
-      showToast(`已删除待办 ${id}`);
+      await removeWorkspaceTodoItem(todo.projectRoot, todo.id);
+      await refreshTodos();
+      showToast('已删除待办 ' + todo.id);
     },
   });
 }
 
-const sourcePage = computed(() => visibleSourcePages.value.find(page => page.id === activeTab.value));
+const sourcePage = computed(() => sourcePages.find(page => page.id === activeTab.value));
 const pageDetails: Record<string, { title: string; description: string }> = {
   ...Object.fromEntries(sourcePages.map(page => [page.id, { title: page.label, description: page.description }])),
   cockpit: { title: '托管驾驶舱', description: 'Agent 调用、诊断趋势和跨会话文件锁' },
   toolchain: { title: '项目诊断', description: '守护进程与当前仓库的诊断结果' },
-  workspaces: { title: '工作区配置', description: '按项目组织仓库与主要目录' },
+  workspaces: { title: '工作区配置', description: '当前工作区用于代码诊断、Git 和项目工具。资料库与待办独立筛选。' },
   runtime: { title: '运行时监控', description: '查询插件运行状态与 AI 工具调用' },
   history: { title: '操作记录', description: '查看本机操作，导出记录或恢复历史数据' },
-  todos: { title: '工作区待办', description: '任务、截图与处理进度' },
+  todos: { title: '待办队列', description: '任务、截图与处理进度' },
   'plugins-hub': { title: '插件', description: '发现插件、体检依赖并查看运行状态' },
   'port-radar': { title: '端口与进程', description: '查看本机监听端口和占用端口的进程' },
-  'skills-hub': { title: '精选 Skills', description: '管理技能安装范围与上下文占用' },
+  'feishu-cli': { title: '飞书 CLI', description: '账号授权、CLI 安装和任务同步' },
+  library: { title: '资料库', description: '登记和查找链接' },
+  'skills-hub': { title: '技能库', description: '管理技能安装范围与上下文占用' },
   'git-safety': { title: 'Git 安全', description: '创建并查看当前仓库的安全快照' },
   setup: { title: '接入 AI 工具', description: '选择集成能力，写入时会备份原配置' },
   settings: { title: '设置', description: '外观、通知与本机存储' },
 };
-const settingsPages = [
-  { id: 'settings', label: '通用设置' },
-  { id: 'workspaces', label: '工作区' },
-  { id: 'git-safety', label: 'Git 安全' },
-  { id: 'skills-hub', label: 'Skills' },
-  { id: 'sources-api', label: '接口文档' },
-  { id: 'sources-other', label: '其他资料源' },
+const systemTabs = [
+  { id: 'workspaces', label: '工作区管理' },
+  { id: 'settings', label: '设置' },
 ];
-const navigationGroups = [
-  [{ id: 'overview', label: '概览' }, { id: 'cockpit', label: '驾驶舱' }, { id: 'todos', label: '待办队列' }],
-  [{ id: 'runtime', label: '运行时监控' }, { id: 'history', label: '操作记录' }],
-  settingsPages,
+const toolShortcuts = [
+  { id: 'git-safety', label: 'Git 安全' },
 ];
 const hasCockpit = computed(() => enabledPlugins.value.some(p => {
   const group = p.category;
   return group === 'dev-diagnostics' || group === 'dev-ops' || p.id === 'ai-harness';
 }));
 function availableSection(id: string) {
+  if (!projectRoot.value && ['cockpit', 'toolchain', 'git-safety', 'setup'].includes(id)) return false;
   if (id === 'cockpit') return hasCockpit.value;
-  if (id === 'skills-hub') return enabled('ai-harness');
   if (id === 'git-safety') return enabled('git-safety');
   return true;
 }
-const secondaryNavigation = computed(() => navigationGroups.find(group => group.some(item => item.id === activeTab.value))
-  ?.filter(item => availableSection(item.id)));
+const primaryTabs = computed(() => baseTabs.filter(tab => availableSection(tab.id)).map(tab =>
+  tab.id === 'todos' && todosLoaded.value ? { ...tab, count: todos.value.filter(todo => todo.status !== 'done').length } : tab,
+));
+const visibleTools = computed(() => toolShortcuts.filter(tab => availableSection(tab.id)).map(tab => {
+  const owner = enabledPlugins.value.find(plugin => plugin.id === tab.id);
+  const state = owner && marketState(owner);
+  return state?.attention ? { ...tab, notice: state.label } : tab;
+}));
+const storageIssue = computed(() => activePlugin.value && lanhuStorageError(activePlugin.value));
 const activeSlot = computed(() => activePlugin.value?.enabled && activePlugin.value.navSlot &&
   activeTab.value === 'plugin/' + activePlugin.value.navSlot.route ? activePlugin.value : undefined);
-const destinations = computed(() => [...baseTabs, { id: 'history', label: '操作记录' }]);
-const activeNav = computed(() => secondaryNavigation.value?.[0].id ?? activeTab.value);
+const pluginBlocked = computed(() => {
+  const plugin = activePlugin.value;
+  if (activeTab.value === 'sources-lanhu' && plugin && lanhuLocalOnly(plugin)) return false;
+  return storageIssue.value || plugin?.status === 'circuit_open' || plugin?.conflictNotice;
+});
+const destinations = computed(() => [
+  ...primaryTabs.value, ...sourceTabs.value, ...systemTabs,
+  ...visibleTools.value.filter(tab => tab.id !== 'git-safety'),
+]);
 const currentWorktree = computed(() => worktrees.value.find(tree => normalizeWorkspacePath(tree.path) === normalizeWorkspacePath(projectRoot.value)));
 const runtimeSnapshot = computed(() => marketplace.result.value?.source === 'ipc' ? marketplace.result.value.snapshot : undefined);
 const syncedTools = computed(() => autoHarness.report.value?.enabled && !autoHarness.report.value.errors.length ? autoHarness.report.value.agents : []);
 const daemonLatency = ref<number | null>(null);
 
 const paletteCommands = computed<PaletteCommand[]>(() => [
-  { id: 'new-todo', group: '快捷操作', label: '新建工作区待办', icon: 'lucide:plus' },
+  { id: 'new-todo', group: '快捷操作', label: '新建待办', icon: 'lucide:plus' },
   { id: 'doctor', group: '快捷操作', label: '一键体检全部插件', icon: 'lucide:shield-check' },
   { id: 'theme', group: '快捷操作', label: '切换主题', icon: 'lucide:sun' },
-  { id: 'presets', group: '快捷操作', label: '切换岗位预设', icon: 'lucide:layers' },
+  ...(projectRoot.value ? [{ id: 'presets', group: '快捷操作' as const, label: '切换岗位预设', icon: 'lucide:layers' }] : []),
   ...(snapshotReady.value ? [{
     id: 'snapshot', group: '快捷操作' as const, label: '创建 Git 快照', icon: 'lucide:git-branch', keywords: '创建快照',
   }] : []),
-  ...pluginPaletteCommands(marketplace.plugins.value),
+  ...pluginPaletteCommands(marketplace.runtimePlugins.value),
 ]);
 
+function changeMarketScope(value: string) {
+  if (!workspaceSelectItems.value.some(item => item.value === value) || displayedMarket.value.busy.value) return;
+  detailId.value = '';
+  marketRoot.value = value === globalOption ? '' : value;
+}
+
+function openCurrentPlugins() {
+  marketRoot.value = projectRoot.value;
+  switchTab('plugins-hub', true);
+}
+
 function showPlugin(id: string) {
-  switchTab('plugins-hub');
+  openCurrentPlugins();
   detailId.value = id;
 }
 
@@ -1284,7 +1322,7 @@ async function executePaletteCommand(id: string) {
   }
   if (id.startsWith('detail:')) return showPlugin(id.slice(7));
   switch (id) {
-    case 'presets': return switchTab('plugins-hub');
+    case 'presets': return openCurrentPlugins();
     case 'diagnose': switchTab('toolchain'); return runLintNow();
     case 'snapshot': return handleCreateSnapshot();
     case 'new-todo': switchTab('todos'); openCreateTodoModal(); return;
@@ -1296,10 +1334,15 @@ async function executePaletteCommand(id: string) {
   }
 }
 
-function switchTab(id: string): void {
+function switchTab(id: string, keepPluginScope = false): void {
+  if (id === 'plugins-hub' && !keepPluginScope) marketRoot.value = '';
   if (id !== 'overview' && !Object.hasOwn(pageDetails, id) && !marketplace.workspaceTabs.value.some(tab => tab.id === id)) return;
   detailId.value = '';
-  const owner = marketplace.plugins.value.find(p => metaFor(p.id)?.page === id);
+  const owner = pluginForPage(id);
+  if (!projectRoot.value && ['toolchain', 'git-safety', 'setup', 'cockpit'].includes(id)) {
+    showToast('使用此功能前，请在「工作区管理」中选择工作区');
+    id = 'overview';
+  }
   if (!availableSection(id) || (owner && !owner.enabled)) id = 'overview';
   activeTab.value = id;
   if (owner?.status === 'circuit_open') return;
@@ -1307,15 +1350,16 @@ function switchTab(id: string): void {
   if (id === 'cockpit') void refreshShieldState();
   if (id === 'workspaces') void initWorkspaces().then(() => refreshWorkspaceFoldersHealth(selectedWorkspace.value));
   if (id === 'port-radar') void refreshPorts();
-  if (id === 'skills-hub') void refreshInstalledSkills();
   if (id === 'setup') void loadRules();
   if (id === 'git-safety' || id === 'overview') void refreshGitSafety();
 }
 
-watch(gitSafetyEnabled, enabled => {
-  if (!enabled) {
+watch(gitSafetyEnabled, available => {
+  if (!available) {
     snapshots.value = [];
     fileLocks.value = [];
+    lockReadError.value = '';
+    shieldRefresh = undefined;
     branchOverlaps.value = [];
     overlapWarnings.value = [];
     return;
@@ -1325,7 +1369,7 @@ watch(gitSafetyEnabled, enabled => {
 });
 
 function confirmKillPid(port: ListeningPortEntry) {
-  const project = projectRoot.value.trim();
+  const project = projectRoot.value;
   if (!portRadarEnabled.value) return;
   requestConfirm({
     title: `终止进程 ${port.command} (PID ${port.pid})？`,
@@ -1336,10 +1380,16 @@ function confirmKillPid(port: ListeningPortEntry) {
 
 watchDisabledPlugin(() => activePlugin.value, () => {
   switchTab('overview');
-  showToast('插件已禁用，已返回概览');
+  showToast('插件已禁用，已返回工作台');
 });
 let marketPoll: number;
-onMounted(() => { marketPoll = window.setInterval(() => { if (!document.hidden) void marketplace.poll(); }, 5000); });
+onMounted(() => {
+  marketPoll = window.setInterval(() => {
+    if (document.hidden) return;
+    void marketplace.poll();
+    if (separateMarket.value) void otherMarket.poll();
+  }, 5000);
+});
 onUnmounted(() => window.clearInterval(marketPoll));
 
 const startupReady = ref(false);
@@ -1372,7 +1422,7 @@ function enterMinimalWorkspace() {
   } else switchTab('overview');
 }
 watch([startupReady, marketplace.result, marketplace.busy], () => {
-  if (!startupReady.value || marketplace.busy.value || onboardingCompleted.value || onboardingOpen.value) return;
+  if (!projectRoot.value || !startupReady.value || marketplace.busy.value || onboardingCompleted.value || onboardingOpen.value) return;
   if (startup.hadPreferences || workspaces.value.length || enabledPlugins.value.length) onboardingCompleted.value = true;
   else if (marketplace.result.value || marketplace.needsProject.value) onboardingOpen.value = true;
 });
@@ -1401,13 +1451,9 @@ remember('todoView', todoView, value => ['table','grid'].includes(value));
 remember('todoFilter', todoFilter);
 remember('shortcutsEnabled', shortcutsEnabled, value => typeof value === 'boolean');
 remember('aiView', aiView, value => ['clients', 'skills', 'mcp'].includes(value));
-remember('skillGlobal', skillGlobalScope);
 remember('portFilter', portFilterMode);
 remember('integrationToggles', integrationToggles, value => value && typeof value === 'object');
 remember('ruleTargets', selectedRuleTargets, Array.isArray);
-watch(projectRoot, value => {
-  if (preferencesReady) void dbSetSetting('last_project', value).catch(err => showToast(String(err)));
-}, { flush: 'sync' });
 
 const themeRevision = ref(0);
 async function loadPreferences(restoreTheme = false) {
@@ -1417,9 +1463,6 @@ async function loadPreferences(restoreTheme = false) {
   if (restoreTheme || dbSettings.notify === '0' || dbSettings.notify === '1') {
     notificationsEnabled.value = dbSettings.notify !== '0';
     localStorage.setItem('quiteer_notify', notificationsEnabled.value ? '1' : '0');
-  }
-  if (!urlParams.has('project') && (restoreTheme || typeof dbSettings.last_project === 'string')) {
-    projectRoot.value = dbSettings.last_project === '/path/to/your-vue-desktop-app' ? '' : dbSettings.last_project || '';
   }
   if (restoreTheme) {
     const theme = storedDesktopTheme(dbSettings.desktopTheme) || defaultDesktopTheme(dbSettings.theme);
@@ -1433,28 +1476,34 @@ async function loadPreferences(restoreTheme = false) {
 async function refreshRestoredData(kind: string) {
   if (kind === 'preferences') { await loadPreferences(true); switchTab(activeTab.value); }
   if (kind === 'workspaces' || kind === 'sources') await initWorkspaces();
-  if (kind === 'todos') await refreshTodos();
+  if (kind === 'todos' || kind === 'workspaces') await refreshTodos();
 }
 onMounted(async () => {
   try { await loadPreferences(); } catch (err) { showToast(`读取工作台设置失败，${String(err)}`); preferencesReady = true; }
   await initWorkspaces();
-  if (!projectRoot.value.trim() && workspaces.value.length > 0) {
-    projectRoot.value = workspaces.value[0].path;
-    localStorage.setItem('quiteer_last_project', projectRoot.value);
+  const savedFolder = localStorage.getItem(currentWorkspaceKey);
+  if (!urlParams.has('project') && registryReady.value && savedFolder) {
+    const owner = workspaces.value.find(ws => workspaceFolders(ws).includes(savedFolder));
+    if (owner) {
+      projectRoot.value = savedFolder;
+      selectedWorkspacePath.value = owner.path;
+    } else localStorage.removeItem(currentWorkspaceKey);
   }
   startupReady.value = true;
+  void refreshTodos();
   watch(() => enabledPlugins.value.some(p => p.id === 'ai-harness' && p.status !== 'circuit_open'),
     on => { if (on) autoHarness.start(); else autoHarness.stop(); }, { immediate: true });
   if (activeTab.value !== 'overview') switchTab(activeTab.value);
+  if (!projectRoot.value) void updateTrayStatus('全局');
   unlistenTray = await listenTrayEvents({
     onConfirmHide: () => requestConfirm({
       title: '收进系统托盘？', message: '点击托盘菜单的「打开主工作台」可返回，选择「退出 Quiteer Loom」可关闭应用。',
       confirmLabel: '收进托盘', cancelLabel: '留在工作台', onConfirm: hideMainToTray,
     }),
     onQuickScan: () => void runLintNow(),
-    onQuickSnapshot: () => void handleCreateSnapshot(),
+    onQuickSnapshot: () => projectRoot.value ? void handleCreateSnapshot() : showToast('创建 Git 快照前，请在「工作区管理」中选择工作区'),
     onNavigate: (tab, project) => {
-      if (project && project !== projectRoot.value) switchTopbarFolder(project);
+      if (project && project !== projectRoot.value) selectWorkspaceFolder(project, false);
       if (tab === 'updates') desktopUpdater.value?.show();
       else if (tab) switchTab(tab);
     },
@@ -1463,9 +1512,7 @@ onMounted(async () => {
   runtimePrereqs.value = await detectRuntimePrereqs();
   void triggerSelfCheck(false);
   void runFeishuAction('check');
-  if (projectRoot.value.trim()) {
-    installedSkills.value = await listInstalledSkills(projectRoot.value);
-    void refreshTodos();
+  if (projectRoot.value) {
     void refreshGitSafety();
     const historyProject = projectRoot.value;
     const historyEvents = await dbQueryTelemetryHistory(historyProject, 60);
@@ -1486,10 +1533,13 @@ onMounted(async () => {
       };
     }
   }
-  if (projectRoot.value.trim()) {
+  if (projectRoot.value) {
     await connectAndStart();
   }
-  pollTimer = window.setInterval(() => void pollLiveCockpit(), 4000);
+  pollTimer = window.setInterval(() => {
+    refreshWorkspaceFoldersHealth(selectedWorkspace.value);
+    void pollLiveCockpit();
+  }, 4000);
 });
 
 async function pollLiveCockpit(): Promise<void> {
@@ -1578,28 +1628,18 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
 
 <template>
   <SConfigProvider :key="themeRevision" persist-theme :toast="{ position: 'bottom-right' }">
-  <DesktopShell :tabs="baseTabs" :dynamic-tabs="marketplace.sortedTabs.value" :pins="marketplace.pins.value" :empty="(marketplace.needsProject.value || Boolean(marketplace.result.value)) && !enabledPlugins.length" @arrange="marketplace.arrange" :active="activeNav" :destinations="destinations" :version="desktopVersion"
+  <DesktopShell :tabs="primaryTabs" :tools="visibleTools" :system="systemTabs" :dynamic-tabs="toolTabs" :source-tabs="sourceTabs"
+    :pins="marketplace.pins.value" @arrange="marketplace.arrange" :active="activeTab"
+    :destinations="destinations" :version="desktopVersion"
     :shortcuts-enabled="shortcutsEnabled" :commands="paletteCommands" @navigate="switchTab" @execute="executePaletteCommand">
-    <template #workspace>
-      <SSelect v-if="workspaces.length" :key="activeWorkspace?.name" :model-value="activeWorkspace?.path ?? ''"
-        :items="workspaceSelectItems" size="sm" placeholder="选择工作区" :trigger-props="{ 'aria-label': '选择工作区' }"
-        @update:model-value="value => value && switchTopbarWorkspace(String(value))" />
-      <SButton v-else variant="ghost" size="sm" :disabled="!registryReady && !registryError"
-        @click="registryError ? initWorkspaces() : handlePickTopbarDir()">
-        {{ registryError ? '重试读取工作区' : registryReady ? '选择工作区' : '读取工作区…' }}
-      </SButton>
-      <SSelect v-if="activeWorkspace && activeFolderSelectItems.length > 1" :model-value="projectRoot"
-        :items="activeFolderSelectItems" size="sm" class="repository-select" :title="projectRoot" placeholder="选择仓库"
-        :trigger-props="{ 'aria-label': '选择仓库' }" @update:model-value="value => value && switchTopbarFolder(String(value))" />
-      <STag v-if="!isTauriRuntime()" size="sm" variant="soft">浏览器预览</STag>
-      <span v-if="currentWorktree" class="loom-branch" :title="projectRoot">
-        <SIcon :icon="pluginIcon('lucide:git-branch')" aria-hidden="true" /> {{ currentWorktree.branch || '分离 HEAD' }}
-      </span>
+    <template #update>
+      <DesktopUpdater v-if="isTauriRuntime()" ref="desktopUpdater" />
     </template>
     <template #actions>
-      <SButton v-if="projectRoot" class="loom-sync" size="sm" variant="ghost" :aria-busy="loading" :disabled="loading" @click="connectAndStart">
+      <SButton v-if="projectRoot && !sourcePage && !['library', 'todos', 'feishu-cli'].includes(activeTab)" class="loom-sync" :data-online="Boolean(health) && !loading"
+        :title="loading ? '正在连接本地守护进程' : health ? '本地守护进程在线，点击重新连接' : '连接本地守护进程'" size="sm" variant="ghost" :aria-busy="loading" :disabled="loading" @click="connectAndStart">
         <span class="loom-status-dot" :data-active="Boolean(health)" aria-hidden="true" />
-        {{ loading ? '连接中' : health ? '已连接' : '连接' }}
+        {{ loading ? '连接中' : health ? '已连接' : '连接项目' }}
       </SButton>
       <DesktopThemeControls />
       <SPopover placement="bottom-end">
@@ -1612,48 +1652,62 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
             size="sm" @update:model-value="toggleNotifications" />
         </div>
       </SPopover>
-      <DesktopUpdater v-if="isTauriRuntime()" ref="desktopUpdater" />
     </template>
     <template #status>
-      <span><i class="loom-status-dot" :data-active="runtimeSnapshot?.isolationProtected === true" aria-hidden="true" />
-        {{ runtimeSnapshot?.isolationProtected ? '微内核隔离保护中' : '微内核隔离状态待确认' }}
+      <span v-if="!isTauriRuntime()">浏览器预览</span>
+      <span v-if="runtimeSnapshot?.isolationProtected !== undefined"><i class="loom-status-dot" :data-active="runtimeSnapshot.isolationProtected" aria-hidden="true" />
+        {{ runtimeSnapshot?.isolationProtected ? '隔离保护中' : '隔离状态待确认' }}
       </span>
       <span v-if="enabled('ai-harness') && syncedTools.length" class="loom-status-summary">{{ syncedTools.join(' · ') }} 已同步</span>
       <span class="loom-status-spacer" />
-      <span>插件影子缓存 {{ runtimeSnapshot?.kpis ? formatBytes(runtimeSnapshot.kpis.cacheBytes) : '—' }}</span>
-      <span>Daemon {{ health && daemonLatency !== null ? daemonLatency + ' ms' : '—' }}</span>
-      <span>{{ desktopVersion }}</span>
+      <SButton size="xs" variant="ghost" class="current-scope" aria-label="当前工作区" :title="projectRoot || '全局'"
+        @click="switchTab('workspaces')">
+        <SIcon :icon="navigationIcon('workspaces')" aria-hidden="true" />
+        <span>{{ currentScopeLabel }}</span>
+      </SButton>
+      <span v-if="runtimeSnapshot?.kpis" class="loom-cache-size">插件缓存 {{ formatBytes(runtimeSnapshot.kpis.cacheBytes) }}</span>
+      <span v-if="health && daemonLatency !== null && !sourcePage && !['library', 'todos', 'feishu-cli'].includes(activeTab)" class="loom-latency">本地服务 {{ daemonLatency }} ms</span>
     </template>
 
-    <div v-if="secondaryNavigation" class="loom-section-nav" :class="{ 'loom-section-nav--overview': activeNav === 'overview' }" aria-label="页面视图">
-      <SButton v-for="item in secondaryNavigation" :key="item.id" size="sm" variant="ghost"
-        :aria-current="activeTab === item.id ? 'page' : undefined" @click="switchTab(item.id)">{{ item.label }}</SButton>
-    </div>
-    <div v-if="(sourcePage && !marketplacePages.has(sourcePage.id)) || ['cockpit', 'workspaces', 'skills-hub', 'git-safety'].includes(activeTab)" class="loom-legacy-heading">
+    <div v-if="!pluginBlocked && ['cockpit', 'workspaces', 'git-safety'].includes(activeTab)" class="loom-section-heading">
       <DesktopPageHeader :title="pageDetails[activeTab].title" :description="pageDetails[activeTab].description" />
     </div>
       <SAlert v-if="registryError" title="工作区读取失败" :description="registryError" color="warning" role="alert">
         <SButton size="sm" variant="outline" @click="initWorkspaces">重新读取</SButton>
       </SAlert>
-      <SAlert v-if="activePlugin?.status === 'circuit_open'" color="warning" title="此插件已隔离"><SButton size="sm" @click="showPlugin(activePlugin.id)">前往体检</SButton></SAlert>
-      <SAlert v-else-if="activePlugin?.conflictNotice" color="warning" title="插件冲突" :description="activePlugin.conflictNotice">
-        <SButton size="sm" @click="showPlugin(activePlugin.id)">查看详情</SButton>
-      </SAlert>
+      <section v-if="activePlugin && pluginBlocked"
+        class="page-content plugin-unavailable" role="alert">
+        <DesktopPageHeader :title="pageDetails[activeTab]?.title ?? activePlugin.name" />
+        <SCard :scrollable="false">
+          <div class="plugin-recovery">
+            <SIcon :icon="pluginIcon('lucide:circle-alert')" aria-hidden="true" />
+            <div>
+              <h2 class="panel-title">{{ storageIssue ? '蓝湖缓存异常' : activePlugin.status === 'circuit_open' ? '插件已隔离' : '插件冲突' }}</h2>
+              <p>{{ storageIssue?.message || activePlugin.conflictNotice || '插件已暂停运行，请查看运行日志，排查后再解除熔断。' }}</p>
+            </div>
+            <SButton color="primary" size="sm" @click="showPlugin(activePlugin.id)">查看插件详情</SButton>
+          </div>
+        </SCard>
+      </section>
+      <GlobalOverview v-else-if="activeTab === 'overview' && !projectRoot" :todos="todos" :todo-error="todoReadError"
+        :plugins="enabledPlugins" :plugin-error="marketplace.error.value" :loading="marketplace.busy.value"
+        @navigate="switchTab" @detail="showPlugin" @toggle-todo="handleToggleTodoStatus" @add-todo="openCreateTodoModal"
+        @retry-todos="refreshTodos" @retry-plugins="marketplace.refresh" />
       <WorkspaceOverview v-else-if="activeTab === 'overview'"
-        :project="folderBasename(projectRoot)" :workspace="activeWorkspace?.name"
+        :todo-read-error="todoReadError" :project="folderBasename(projectRoot)" :workspace="activeWorkspace?.name"
         :snapshots="snapshots" :diagnostics="diagResult" :is-git="Boolean(currentWorktree)"
         :plugins="marketplace.plugins.value" :sources="activeWorkspace?.sources ?? []" :root="projectRoot"
         :feishu-session="feishuSession" :port-count="portsRead ? ports.length : undefined" :ai-agents="syncedTools"
         @preset="onboardingOpen = true" @detail="showPlugin" :snapshot-ready="snapshotReady" @snapshot="handleCreateSnapshot"
         @scan="runLintNow" @toggle-todo="handleToggleTodoStatus" @add-todo="openCreateTodoModal"
         :diagnostic-notice="diagnosticNotice" :check-error="selfCheckError" :health="health" :telemetry="telemetry" :todos="todos" :checks="selfCheck" :connecting="loading"
-        @pick="handlePickTopbarDir" @connect="connectAndStart" @recheck="triggerSelfCheck(true)"
+        @pick="switchTab('workspaces')" @connect="connectAndStart" @recheck="triggerSelfCheck(true)"
         @navigate="switchTab"
       />
 
       <!-- 0. AI 托管驾驶舱详情页 -->
       <CockpitPanel v-else-if="activeTab === 'cockpit'" :telemetry="telemetry" :project-root="projectRoot"
-        :file-locks="fileLocks" :branch-overlaps="branchOverlaps" :overlap-warnings="overlapWarnings"
+        :file-locks="fileLocks" :lock-read-error="gitSafetyEnabled ? lockReadError : 'Git 安全未启用或已隔离，无法读取文件锁。'" :branch-overlaps="branchOverlaps" :overlap-warnings="overlapWarnings"
         @refresh-activity="pollLiveCockpit" @refresh-locks="refreshShieldState" @unlock="handleForceUnlock"
       />
 
@@ -1663,15 +1717,25 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
         :project="projectRoot" :scanning="scanning" :loading="loading"
         @connect="connectAndStart" @scan="runLintNow"
         @copy="(value, label) => copyText('diagnostic', value, label)"
-        @stop="requestConfirm({ title: '停止守护进程？', message: '将停止当前项目或工作区的后台守护进程。', confirmLabel: '停止', danger: true, onConfirm: stopCurrentDaemon })"
+        @stop="requestConfirm({ title: '停止守护进程？', message: '仅停止当前仓库的守护进程。', confirmLabel: '停止', danger: true, onConfirm: stopCurrentDaemon })"
       />
 
-      <DesktopSettings @presets="switchTab('plugins-hub')" @onboard="onboardingOpen = true" v-else-if="activeTab === 'settings'" :project-root="projectRoot" :version="desktopVersion"
+      <DesktopSettings @presets="openCurrentPlugins" @onboard="onboardingOpen = true" v-else-if="activeTab === 'settings'" :project-root="projectRoot" :version="desktopVersion"
         :notifications-enabled="notificationsEnabled" :shortcuts-enabled="shortcutsEnabled" :native="isTauriRuntime()"
         :cache-bytes="runtimeSnapshot?.kpis?.cacheBytes" @notifications="toggleNotifications"
         @shortcuts="shortcutsEnabled = $event" @workspaces="switchTab('workspaces')" @update="desktopUpdater?.show()"
         @copy="(value, label) => copyText('settings-path', value, label)" />
       <section v-else-if="activeTab === 'workspaces'" class="page-content">
+        <div class="inline-group workspace-selection">
+          <strong>当前工作区</strong>
+          <SSelect :key="currentScopeLabel" :model-value="projectRoot || globalOption" :title="projectRoot || '全局'"
+            :items="workspaceSelectItems" size="sm" placeholder="全局" :trigger-props="{ 'aria-label': '选择工作区' }"
+            @update:model-value="value => selectWorkspaceFolder(String(value ?? ''))" />
+          <span v-if="currentWorktree" class="loom-branch">
+            <SIcon :icon="pluginIcon('lucide:git-branch')" aria-hidden="true" />{{ currentWorktree.branch || '分离 HEAD' }}
+          </span>
+          <SButton v-if="projectRoot" size="sm" variant="ghost" @click="selectWorkspaceFolder('')">切回全局</SButton>
+        </div>
         <div class="split-workbench">
           <SCard :scrollable="false" :header-props="{ class: 'panel-heading' }">
             <template #header>
@@ -1746,14 +1810,23 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
                         <div class="inline-group">
                           <strong>{{ folderBasename(folder) }}</strong>
                           <STag v-if="folder === selectedWorkspace.path" color="primary" variant="soft" size="sm">主要</STag>
-                          <STag v-if="projectRoot.trim() === folder" color="accent" variant="soft" size="sm">当前连接</STag>
-                          <STag :color="folderHealthMap[folder] ? 'primary' : 'accent'" variant="soft" size="sm">
-                            {{ folderHealthMap[folder] ? `守护中 · PID ${folderHealthMap[folder]!.pid}` : '未启动' }}
+                          <STag v-if="projectRoot === folder" color="accent" variant="soft" size="sm">当前选中</STag>
+                          <STag v-if="startingFolders.has(folder) || (projectRoot === folder && loading)" variant="soft" size="sm">连接中…</STag>
+                          <STag v-else-if="folderHealthMap[folder]" color="primary" variant="soft" size="sm">
+                            守护中 · PID {{ folderHealthMap[folder]!.pid }}
+                          </STag>
+                          <STag v-else variant="soft" size="sm">
+                            {{ folderFailures[folder] ? '未连接' : folderHealthMap[folder] === undefined ? '检测中…' : '离线' }}
                           </STag>
                         </div>
                         <div class="muted mono">{{ folder }}</div>
+                        <div v-if="folderFailures[folder]" class="muted">{{ folderFailures[folder] }}</div>
                       </div>
                       <div class="inline-group">
+                        <SButton v-if="folderHealthMap[folder] === null && !startingFolders.has(folder) && !(projectRoot === folder && loading)"
+                          variant="pure" size="sm" @click="startFolder(folder)">
+                          {{ folderFailures[folder] ? '重新连接' : '启动守护' }}
+                        </SButton>
                         <SButton
                           v-if="folder !== selectedWorkspace.path"
                           variant="pure"
@@ -1784,69 +1857,93 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
             </template>
             <SEmpty
               size="sm"
-              description="请先通过顶部工作区入口添加本地项目目录；支持为同一工作区绑定多个仓库目录，零污染宿主仓库。"
+              description="点击「新建工作区」添加本地目录。可为同一工作区添加多个仓库。"
             />
           </SCard>
         </div>
       </section>
 
       <section v-else-if="activeTab === 'todos'" class="page-content loom-todos">
-          <header class="loom-workspace-heading">
-            <div class="inline-group">
-              <h1>待办队列</h1><STag size="sm" variant="soft">{{ todos.length }} 项</STag>
-              <SSegment v-model="todoFilter" size="sm" :list-props="{ 'aria-label': '筛选待办状态' }"
-                :items="[{ value: 'all', label: '全部' }, { value: 'pending', label: '待处理' }, { value: 'in-progress', label: '进行中' }, { value: 'done', label: '已完成' }]" />
-            </div>
-            <div class="inline-group">
-              <SInput v-model="todoSearch" size="sm" class="search-field" placeholder="搜索待办…" :control-props="{ 'aria-label': '搜索待办' }" clearable />
-              <SSelect v-model="todoPriority" size="sm" :trigger-props="{ 'aria-label': '筛选优先级' }"
-                :items="[{ value: 'all', label: '所有优先级' }, { value: 'high', label: 'P1 高优' }, { value: 'normal', label: 'P2 普通' }]" />
-              <SSegment v-model="todoView" size="sm" :list-props="{ 'aria-label': '待办视图' }"
-                :items="[{ value: 'grid', label: '卡片' }, { value: 'table', label: '表格' }]" />
-              <SButton v-if="hasTodoDraft" variant="outline" size="sm" @click="openCreateTodoModal">继续草稿</SButton>
-              <SButton class="loom-primary-action" size="sm" @click="openCreateTodoModal">+ 新建待办</SButton>
-            </div>
-          </header>
+        <header class="loom-workspace-heading">
+          <div class="inline-group">
+            <h1>待办队列</h1>
+            <span v-if="todosLoaded" class="muted">{{ filteredTodos.length }} 项</span>
+          </div>
+          <div class="inline-group">
+            <SButton size="sm" variant="ghost" @click="refreshTodos">刷新</SButton>
+            <SButton v-if="hasTodoDraft" variant="outline" size="sm" @click="openCreateTodoModal">继续草稿</SButton>
+            <SButton color="primary" size="sm" @click="openCreateTodoModal">
+              <SIcon :icon="pluginIcon('lucide:plus')" aria-hidden="true" /> 新建待办
+            </SButton>
+          </div>
+        </header>
+        <div class="todo-filters">
+          <SSegment v-model="todoFilter" size="sm" :list-props="{ 'aria-label': '筛选待办状态' }"
+            :items="[{ value: 'all', label: '全部' }, { value: 'pending', label: '待处理' }, { value: 'in-progress', label: '进行中' }, { value: 'done', label: '已完成' }]" />
+          <div class="inline-group">
+            <SSelect v-model="todoScopeFilter" size="sm" :trigger-props="{ 'aria-label': '筛选待办工作区' }"
+              :items="[{ value: 'all', label: '全部工作区' }, ...todoScopeItems]" />
+            <SInput v-model="todoSearch" size="sm" class="search-field" placeholder="搜索待办…" :control-props="{ 'aria-label': '搜索待办' }" clearable>
+              <template #leading><SIcon :icon="pluginIcon('lucide:search')" aria-hidden="true" /></template>
+            </SInput>
+            <SSelect v-model="todoPriority" size="sm" :trigger-props="{ 'aria-label': '筛选优先级' }"
+              :items="[{ value: 'all', label: '所有优先级' }, { value: 'high', label: 'P1 高优' }, { value: 'normal', label: 'P2 普通' }]" />
+            <SSegment v-model="todoView" size="sm" :list-props="{ 'aria-label': '待办视图' }"
+              :items="[{ value: 'grid', label: '卡片' }, { value: 'table', label: '表格' }]" />
+          </div>
+        </div>
 
-          <p v-if="todoReadError" role="alert">{{ todoReadError }}</p>
-          <WorkspaceTodoList v-else :todos="filteredTodos" :mode="todoView" :is-filtered="todoFilter !== 'all' || todoPriority !== 'all' || Boolean(todoSearch.trim())"
+        <SAlert v-if="todoReadError" role="alert" color="warning" variant="soft" :description="todoReadError">
+          <SButton variant="outline" size="sm" @click="refreshTodos">重新读取</SButton>
+        </SAlert>
+        <WorkspaceTodoList v-if="todosLoaded && (todos.length || !todoReadError)" :todos="filteredTodos" :mode="todoView" :is-filtered="todoScopeFilter !== 'all' || todoFilter !== 'all' || todoPriority !== 'all' || Boolean(todoSearch.trim())"
             @toggle="handleToggleTodoStatus" @edit="openEditTodoModal" @remove="handleDeleteTodo" @preview="lightboxSrc = $event" />
 
       </section>
 
-      <SourceLibraryPage v-else-if="sourcePage" :key="sourcePage.id + ':' + (activeWorkspace?.path ?? '')"
-        :page="sourcePage" :workspace="activeWorkspace" :ready="registryReady" :error="registryError" :save-source="storeSource" :delete-source="deleteSource"
-        :show-sources="sourcePage.id !== 'sources-feishu' || feishuView === 'tables'"
+      <SourceLibraryPage v-else-if="sourcePage || activeTab === 'library'" :key="sourcePage?.id ?? 'library'"
+        :page="sourcePage" :workspaces="workspaces" :ready="registryReady" :error="registryError"
+        :save-source="storeSource" :delete-source="deleteSource"
         @notify="showToast" @request-confirm="requestConfirm">
-        <div v-if="sourcePage.id === 'sources-feishu'" class="loom-workspace-heading">
-          <h1>飞书表格与任务</h1>
-          <SSegment v-model="feishuView" size="sm" :list-props="{ 'aria-label': '飞书工作区' }"
-            :items="[{ value: 'tables', label: '多维表格' }, { value: 'tasks', label: '飞书任务 v2' }]" />
-        </div>
-        <FeishuConnection v-if="sourcePage.id === 'sources-feishu'" :session="feishuSession" :progress="feishuProgress" :action="feishuAction"
+        <SButton v-if="sourcePage?.id === 'sources-feishu'" variant="outline" size="sm"
+          @click="switchTab('feishu-cli')">打开飞书 CLI</SButton>
+      </SourceLibraryPage>
+
+      <section v-else-if="activeTab === 'feishu-cli'" class="page-content">
+        <header class="loom-workspace-heading">
+          <h1>飞书 CLI</h1>
+          <SButton variant="outline" size="sm" @click="switchTab('sources-feishu')">查看飞书资料</SButton>
+        </header>
+        <FeishuConnection :session="feishuSession" :progress="feishuProgress" :action="feishuAction"
           :error="feishuError || feishuSession.error || ''" @bind="handleStartFeishuQr" @logout="handleLogoutFeishu"
           @install="handleInstallFeishuCli" @uninstall="handleUninstallFeishuCli" @check="runFeishuAction('check')"
           @open="url => openWorkspaceSourceLink(url).catch(err => showToast(String(err)))"
           @copy="url => copyText('feishu-grant', url, '授权链接')" />
-        <FeishuTasksCard v-if="sourcePage.id === 'sources-feishu' && feishuView === 'tasks'" :session="feishuSession" />
-      </SourceLibraryPage>
+        <FeishuTasksCard :session="feishuSession" />
+      </section>
 
       <section v-else-if="activeSlot" class="page-content">
         <DesktopPageHeader :title="activeSlot.navSlot!.title" :description="activeSlot.description" />
         <STag>{{ activeSlot.status }}</STag>
         <SButton size="sm" @click="switchTab('plugins-hub')">管理插件</SButton>
       </section>
-      <PluginMarketplace v-else-if="['plugins-hub', 'runtime'].includes(activeTab)" :key="projectRoot + ':' + activeTab" :marketplace="marketplace" :detail-id="detailId" @closed="detailId = ''" :runtime="activeTab === 'runtime'"
+      <PluginMarketplace v-else-if="['plugins-hub', 'runtime'].includes(activeTab)"
+        :key="JSON.stringify([activeTab, projectRoot, marketRoot])" :marketplace="displayedMarket"
+        :project-market="activeTab === 'plugins-hub' && !marketRoot && projectRoot ? marketplace : undefined"
+        :project-label="currentScopeLabel"
+        :scope="(activeTab === 'runtime' ? projectRoot : marketRoot) || globalOption" :scope-items="workspaceSelectItems"
+        :current="!separateMarket" :local-overrides="localOverrides" @scope="changeMarketScope" @defaults-changed="projectRoot && marketplace.refresh()"
+        :detail-id="detailId" @closed="detailId = ''" :runtime="activeTab === 'runtime'"
         @workspace="switchTab" @confirm="requestConfirm" @notify="showToast"
         @copy="(value, label) => copyText('marketplace', value, label)" />
 
       <section v-else-if="activeTab === 'port-radar'" class="page-content">
         <header class="loom-page-heading">
           <div><h1>端口与进程雷达</h1><p>本机 TCP 监听端点</p></div>
-          <div class="inline-group">
+          <div class="inline-group port-filters">
             <SSegment
               :model-value="portFilterMode"
-              :items="[{ value: 'dev', label: '仅开发进程' }, { value: 'all', label: `全部 (${ports.length})` }]"
+              :items="[{ value: 'dev', label: '仅开发进程' }, { value: 'all', label: portsRead ? `全部 (${ports.length})` : '全部' }]"
               size="sm"
               @update:model-value="(val) => (portFilterMode = val as 'dev' | 'all')"
             />
@@ -1857,11 +1954,13 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
               placeholder="搜索地址、端口、PID 或进程…" :control-props="{ 'aria-label': '搜索监听端口' }"
               clearable
             />
-            <SButton color="primary" size="sm" :disabled="!portRadarEnabled" @click="refreshPorts"><SIcon :icon="pluginIcon('lucide:refresh-cw')" /> 刷新扫描</SButton>
+            <SButton color="primary" size="sm" :disabled="!portRadarEnabled || portsLoading" @click="refreshPorts"><SIcon :icon="pluginIcon('lucide:refresh-cw')" /> 刷新扫描</SButton>
           </div>
         </header>
-        <DesktopMetrics label="监听端口指标" :items="portMetrics" />
-        <SCard :scrollable="false" class="port-results">
+        <SAlert v-if="portsError" title="端口扫描未完成" :description="portsError" color="warning" role="alert" />
+        <p v-else-if="portsLoading" role="status">正在扫描本机监听端口…</p>
+        <DesktopMetrics v-else-if="portsRead" label="监听端口指标" :items="portMetrics" />
+        <SCard v-if="!portsLoading && !portsError" :scrollable="false" class="port-results">
           <SEmpty
             v-if="filteredPorts.length === 0"
             size="sm"
@@ -1909,89 +2008,8 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
         </SCard>
       </section>
 
-      <section v-else-if="activeTab === 'skills-hub'" class="page-content">
-        <SCard :scrollable="false" :header-props="{ class: 'panel-heading' }">
-          <template #header>
-            <div>
-              <h2 class="panel-title">安装范围与用量</h2>
-              <div class="muted">
-                常驻上下文估算：<strong>{{ skillBudget.alwaysOn }} Tokens</strong>（建议 ≤ 900） · 峰值触发：{{ skillBudget.peakTrigger }} Tokens
-              </div>
-            </div>
-            <div class="inline-group">
-              <SSegment :model-value="skillGlobalScope ? 'global' : 'project'" size="sm"
-                :items="[{ value: 'global', label: '全局安装' }, { value: 'project', label: '项目影子目录' }]"
-                :list-props="{ 'aria-label': '安装范围' }" @update:model-value="value => skillGlobalScope = value === 'global'" />
-              <SButton variant="pure" size="sm" @click="refreshInstalledSkills">刷新已装</SButton>
-            </div>
-          </template>
-        </SCard>
-
-        <div class="tiles-grid">
-          <SCard v-for="skill in CURATED_SKILLS" :key="skill.id" :scrollable="false"
-            :header-props="{ class: 'skill-card-heading' }">
-            <template #header>
-              <div>
-                <h2 class="panel-title">{{ skill.name }}</h2>
-                <div class="muted mono" :title="skill.source">{{ skill.source }}</div>
-              </div>
-              <SButton
-                v-if="findInstalledSkill(skill.id, skill.skillFlag)"
-                color="destructive"
-                variant="outline"
-                size="xs"
-                shape="square"
-                title="卸载此 Skill"
-                aria-label="卸载此 Skill"
-                @click="handleUninstallSkill(skill, findInstalledSkill(skill.id, skill.skillFlag)!.name)"
-              >
-                <SIcon icon="lucide:trash-2" />
-              </SButton>
-              <SButton
-                v-else
-                color="info"
-                variant="outline"
-                size="xs"
-                shape="square"
-                :disabled="isInstallingSkill(skill.id)"
-                :title="isInstallingSkill(skill.id) ? '安装中...' : '安装此 Skill'"
-                aria-label="安装此 Skill"
-                @click="handleInstallSkill(skill)"
-              >
-                <SIcon v-if="!isInstallingSkill(skill.id)" icon="lucide:download" />
-                <span v-else>…</span>
-              </SButton>
-            </template>
-            <p class="summary">{{ skill.description }}</p>
-            <div class="inline-group muted">
-              <span>{{ skill.author }} · 占用 {{ skill.tokenFootprint }}</span>
-              <STag :color="findInstalledSkill(skill.id, skill.skillFlag) ? 'primary' : 'accent'" variant="soft" size="sm">
-                {{ findInstalledSkill(skill.id, skill.skillFlag) ? '已安装' : skill.trustBadge }}
-              </STag>
-            </div>
-          </SCard>
-        </div>
-
-        <SCard :scrollable="false" :header-props="{ class: 'panel-heading' }">
-          <template #header>
-            <h2 class="panel-title">本机已安装 Skills ({{ installedSkills.length }})</h2>
-          </template>
-          <SEmpty v-if="installedSkills.length === 0" size="sm" description="暂未检测到已安装的 Skills，可从上方白名单一键安装" />
-          <SList size="sm" class="record-list">
-            <SListItem v-for="s in installedSkills" :key="s.name">
-              <div class="record-row">
-                <div class="grow-field">
-                  <div class="inline-group">
-                    <strong>{{ s.name }}</strong>
-                    <STag color="primary" variant="soft" size="sm">常驻 ~{{ s.alwaysOnTokens }}t</STag>
-                    <STag color="accent" variant="soft" size="sm">触发 ~{{ s.triggerTokens }}t</STag>
-                  </div>
-                </div>
-              </div>
-            </SListItem>
-          </SList>
-        </SCard>
-      </section>
+      <SkillsLibrary v-else-if="activeTab === 'skills-hub'" :project-root="projectRoot" :key="projectRoot"
+        @notify="showToast" @request-confirm="requestConfirm" />
 
       <section v-else-if="activeTab === 'git-safety'" class="page-content">
         <SCard :scrollable="false" :header-props="{ class: 'panel-heading' }">
@@ -2027,40 +2045,32 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
 
       <section v-else-if="activeTab === 'setup'" class="page-content loom-ai">
         <header class="loom-workspace-heading loom-ai-heading">
-          <div class="inline-group"><h1>AI 接入与 Skills</h1><STag size="sm" variant="soft">{{ desktopVersion }}</STag></div>
+          <h1>AI 接入与 Skills</h1>
           <SSegment v-model="aiView" size="sm" :list-props="{ 'aria-label': 'AI 接入视图' }"
-            :items="[{ value: 'clients', label: 'AI 客户端 (4)' }, { value: 'skills', label: 'Skills' }, { value: 'mcp', label: 'MCP 端点' }]" />
+            :items="[{ value: 'clients', label: 'AI 客户端 (' + clientGuides.length + ')' }, { value: 'skills', label: 'Skills' }, { value: 'mcp', label: 'MCP 端点' }]" />
           <SButton v-if="isTauriRuntime()" class="loom-primary-action" size="sm"
-            :disabled="autoHarness.busy.value || !autoHarness.report.value?.enabled" @click="autoHarness.run('sync')">
+            :disabled="autoHarness.busy.value || !autoHarness.report.value?.enabled" @click="refreshClients">
             <SIcon :icon="pluginIcon('lucide:refresh-cw')" />一键同步全部
           </SButton>
         </header>
         <div v-if="aiView === 'clients'" class="loom-client-grid">
           <SCard v-for="guide in clientGuides" :key="guide.id" :scrollable="false" :content-props="{ class: 'loom-client-card' }">
             <div class="loom-client-heading">
-              <span class="loom-client-icon"><SIcon :icon="pluginIcon(guide.id === 'codex' ? 'lucide:terminal' : guide.id === 'claude-code' ? 'lucide:sparkles' : guide.id === 'cursor' ? 'lucide:code-xml' : 'lucide:network')" /></span>
+              <span class="loom-client-icon"><img :src="'/clients/' + guide.id + '.svg'" width="30" height="30" alt="" /></span>
               <div><h2>{{ guide.id === 'codex' ? 'Codex CLI' : guide.name }}</h2><small>{{ guide.tag }}</small></div>
               <STag :color="installedAgents[guide.id] ? 'success' : 'accent'" variant="soft" size="sm">
                 {{ installedAgents[guide.id] ? '已检测到' : '未检测到' }}
               </STag>
             </div>
-            <SClipboard v-if="guide.blocks.find(block => block.format === 'JSON' || block.format === 'TOML')"
-              class="loom-client-path" size="sm" variant="outline"
-              :value="guide.blocks.find(block => block.format === 'JSON' || block.format === 'TOML')!.targetPath"
-              :copy-text="guide.blocks.find(block => block.format === 'JSON' || block.format === 'TOML')!.targetPath"
+            <SClipboard v-if="guide.configPath" class="loom-client-path" size="sm" variant="outline"
+              :value="guide.configPath" :copy-text="guide.configPath"
               copied-text="已复制路径" />
             <p class="muted">{{ guide.tipTitle }}</p>
             <SButton size="sm" variant="outline" @click="showClientConfig(guide.id)">查看配置</SButton>
           </SCard>
         </div>
-        <SCard v-if="aiView !== 'mcp'" title="本地 Skills 清单" title-as="h2" :description="'已检测到 ' + installedSkills.length + ' 项'"
-          split :scrollable="false" :content-props="{ class: 'loom-skills-list' }">
-          <SEmpty v-if="!installedSkills.length" size="sm" description="当前没有检测到已安装的 Skills" />
-          <div v-for="skill in installedSkills" :key="skill.name" class="loom-settings-row">
-            <code>{{ skill.name }}</code><span class="muted">常驻 {{ skill.alwaysOnTokens }} · 按需 {{ skill.triggerTokens }} tokens</span>
-          </div>
-          <template #footer><SButton variant="outline" size="sm" @click="switchTab('skills-hub')">管理本地 Skills</SButton></template>
-        </SCard>
+        <SkillsLibrary embedded v-if="aiView === 'skills'" :project-root="projectRoot" :key="projectRoot"
+          @notify="showToast" @request-confirm="requestConfirm" />
         <SCard v-if="isTauriRuntime()" :scrollable="false">
           <div class="panel-heading">
             <SLabel for="auto-harness">启动时自动接入 Harness</SLabel>
@@ -2069,11 +2079,11 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
               @update:model-value="value => autoHarness.run(value ? 'on' : 'off')" />
           </div>
           <p class="muted" role="status" style="white-space: pre-line">{{ autoHarness.details.value }}</p>
-          <SButton size="sm" variant="pure" :disabled="autoHarness.busy.value" @click="autoHarness.run('sync')">重新检测</SButton>
+          <SButton size="sm" variant="pure" :disabled="autoHarness.busy.value" @click="refreshClients">重新检测</SButton>
         </SCard>
         <div v-if="aiView === 'mcp'" id="client-configuration" tabindex="-1" class="section-stack">
         <SSegment v-model="activeAgent" size="md" :list-props="{ 'aria-label': '选择 AI 工具' }"
-          :items="agentGuides.map(guide => ({ value: guide.id, label: guide.name + (installedAgents[guide.id] ? ' · 已安装' : '') }))" />
+          :items="clientGuides.map(guide => ({ value: guide.id, label: guide.id === 'deepseek' ? 'DSH' : guide.id === 'antigravity' ? 'Antigravity' : guide.name }))" />
 
         <SCard :scrollable="false" :header-props="{ class: 'panel-heading' }">
           <template #header>
@@ -2135,9 +2145,9 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
 
         <SCard v-if="activeAgent === 'deepseek'" :scrollable="false">
           <div class="section-stack">
-            <span class="muted">{{ projectRoot.trim() || '请先选择项目目录' }}</span>
+            <span class="muted">{{ projectRoot || '请先选择项目目录' }}</span>
             <div class="inline-group">
-              <SButton color="primary" size="sm" :disabled="!projectRoot.trim() || dshBusy" @click="generateDshSetup">
+              <SButton color="primary" size="sm" :disabled="!projectRoot || dshBusy" @click="generateDshSetup">
                 {{ dshBusy ? '正在生成…' : '生成 DSH 启动配置' }}
               </SButton>
               <SButton v-if="dshCommand" size="sm" variant="outline" @click="copyText('dsh-launch', dshCommand, '启动命令')">复制启动命令</SButton>
@@ -2206,9 +2216,9 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
     @dismiss="dismissOnboarding" @minimal="enterMinimalWorkspace" @enter="enterWorkspace" />
 
         <TodoComposerModal
-          v-if="todoModalOpen || activeTab === 'todos'"
+          v-if="todoModalOpen || activeTab === 'todos'" :key="todoDraftKey"
           :open="todoModalOpen"
-          :editing-todo="editingTodo"
+          :editing-todo="editingTodo" v-model:scope="todoScope" :scopes="todoScopeItems"
           :draft-key="todoDraftKey"
           @close="todoModalOpen = false"
           :save-error="todoError"

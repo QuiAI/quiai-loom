@@ -1,0 +1,45 @@
+{
+  "catalog": {
+    "format": 1,
+    "tag": "resources-20261212.1",
+    "assets": [
+      {
+        "id": "context7",
+        "version": "4.9.9",
+        "target": "win32-x64",
+        "file": "context7-4.9.9-win32-x64.qlr.gz",
+        "bytes": 7905936,
+        "unpacked": 43202944,
+        "sha256": "a9b9b6eea7a802cb7cd40ab18562777c4b4ad46557744152d4263a5c7698b1d1"
+      },
+      {
+        "id": "dbhub",
+        "version": "2.1.0",
+        "target": "win32-x64",
+        "file": "dbhub-2.1.0-win32-x64.qlr.gz",
+        "bytes": 19893085,
+        "unpacked": 97876505,
+        "sha256": "7eae3da4ad1952c3f0c15908c36248bcaf1d7935e3b593a026ca6a1bb72a1472"
+      },
+      {
+        "id": "graphify",
+        "version": "0.9.129",
+        "target": "win32-x64",
+        "file": "graphify-0.9.129-win32-x64.qlr.gz",
+        "bytes": 72585714,
+        "unpacked": 270361032,
+        "sha256": "45d6b3d63def07401d0d3443c58e6052b0762891916f2fa3c0edfd794490ebbc"
+      },
+      {
+        "id": "web-electron-verify",
+        "version": "0.1.26+1.16.0",
+        "target": "win32-x64",
+        "file": "web-electron-verify-0.1.26+1.16.0-win32-x64.qlr.gz",
+        "bytes": 7209976,
+        "unpacked": 31038943,
+        "sha256": "2fb9506dbb91cb48e0cce85aa8b6e8a58981d7c062ad56de9fbe11d06311177d"
+      }
+    ]
+  },
+  "signature": "5uP6g+20rWjRcWOajEWoVNsJ4rUasAnTARRba7l1uI+hheS9vIxiyKA4DJhEEXTqqZrEGYSwUZbsplkWzaveDg=="
+}

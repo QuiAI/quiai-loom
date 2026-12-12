@@ -10,13 +10,11 @@ description: 用 Graphify 在工作树外构建本地代码图谱，查询关联
 
 ## 依赖
 
-在「插件 → AI 接入与知识 → Graphify」打开「环境体检」。需要 Python 3.11.5 至 3.14，以及带 Leiden 后端的 Graphify 0.9.129。缺少依赖时，可用已安装的 `uv` 在项目外安装。
+在「插件市场」选择工作区，打开「AI 接入与知识 → Graphify」。体检会优先查找已有的 Python 3.11.5 至 3.14、Graphify 0.9.129 和 Leiden 后端。
 
-```sh
-uv tool install graphifyy==0.9.129 --with "graspologic-native>=1.3.1,<2"
-```
+缺少兼容环境时，Windows x64 用户可在「插件市场 → 下载组件」获取包含 Python、Graphify 和 Leiden 的运行组件。下载需要联网，后续可在「插件详情 → 运行组件」检查更新或回退。
 
-安装通常需要联网。建图读取当前工作树，使用 `--code-only` 模式，输出保存在工作区的外置插件缓存中。
+同一用户的工作区共享运行组件。建图读取当前工作树，使用 `--code-only` 模式，输出保存在工作区的外置插件缓存中。
 
 ## 一步验证
 

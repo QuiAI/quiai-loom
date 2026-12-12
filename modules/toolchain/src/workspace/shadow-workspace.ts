@@ -3,6 +3,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+// Private service identity, never a selected project or a fallback to cwd.
+const serviceDirectory = () => path.join(os.homedir(), '.config', 'quiteer-loom', 'global-service');
+
+export function globalServiceRoot(): string {
+  const dir = serviceDirectory();
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!fs.lstatSync(dir).isDirectory()) throw new Error('全局服务目录不可用');
+  return fs.realpathSync(dir);
+}
+
+export function isGlobalServiceRoot(root: string): boolean {
+  const dir = serviceDirectory();
+  const entry = fs.lstatSync(dir, { throwIfNoEntry: false });
+  return !!entry?.isDirectory() && path.relative(fs.realpathSync(dir), root) === '';
+}
+
 export interface ShadowWorkspacePaths {
   /** 宿主项目绝对路径（严格只读） */
   projectRoot: string;

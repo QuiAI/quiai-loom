@@ -23,6 +23,7 @@
     { "kind": "cli", "name": "ai-harness harness off" },
     { "kind": "cli", "name": "ai-harness harness sync" },
     { "kind": "cli", "name": "ai-harness setup deepseek" },
+    { "kind": "cli", "name": "ai-harness setup workbuddy" },
     "managed-mcp",
     { "kind": "hook", "name": "Loom managed hooks" }
   ]

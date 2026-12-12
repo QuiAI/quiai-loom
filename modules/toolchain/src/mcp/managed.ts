@@ -12,7 +12,7 @@ import { liveSourceRule } from '../tools/source-awareness.js';
 
 const { activeHarnessProject, harnessStateFile, readHarnessState } = await loadAiHarness();
 
-const server = new Server({ name: 'quiteer-loom', version: '0.3.9' }, {
+const server = new Server({ name: 'quiteer-loom', version: '0.4.0' }, {
   capabilities: { tools: { listChanged: true }, prompts: { listChanged: true } }, instructions: liveSourceRule,
 });
 // Some clients start stdio servers in their own installation directory. When they
@@ -62,7 +62,7 @@ const groups: Record<string, string[]> = {
   diagnostics: ['get_diagnostics', 'get_telemetry'], 'repo-map': ['get_repo_map', 'read_code_skeleton'],
   'ipc-impact': ['get_file_impact', 'check_ipc_bridge'], snapshots: ['git-safety_create_snapshot'],
   todos: ['list_todos', 'add_todo', 'update_todo', 'delete_todo', 'update_todo_status'],
-  plugins: ['sentry-observability_list_issues','sentry-observability_get_crash_packet','sentry-observability_release_regressions','dbhub_schema', 'list_sources', 'pull_source', 'report_back_source', 'get_task_packet', 'manage_task_version', 'summarize_feishu_table', ...Object.values(feishuTaskMethods).map(feishuTaskTool)],
+  plugins: ['dbhub_schema', 'list_sources', 'pull_source', 'report_back_source', 'get_task_packet', 'manage_task_version', 'summarize_feishu_table', ...Object.values(feishuTaskMethods).map(feishuTaskTool)],
 };
 function disabledNames() {
   const state = readHarnessState();
@@ -70,7 +70,7 @@ function disabledNames() {
   if (state.contributions) {
     const enabled = new Set(Object.values(state.contributions).flatMap(item => item.tools));
     for (const tool of groups.plugins) {
-      if ((tool.startsWith('sentry-observability_') || tool.startsWith('quiteer-plugin-feishu-tables_') ||
+      if ((tool.startsWith('quiteer-plugin-feishu-tables_') ||
         tool === 'dbhub_schema') && !enabled.has(tool)) excluded.add(tool);
     }
   }

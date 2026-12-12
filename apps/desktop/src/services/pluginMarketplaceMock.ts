@@ -1,4 +1,4 @@
-import { parseLoomPluginManifest, PLUGIN_SECRET_MASK } from '@shadow/protocol';
+import { globalPluginMode, parseLoomPluginManifest, PLUGIN_SECRET_MASK } from '@shadow/protocol';
 import type {
   MarketplacePlugin, MarketplaceRequest, MarketplaceSnapshot, MarketplaceMockTransport,
   PluginDetails, PluginEntry, PluginLog,
@@ -12,10 +12,12 @@ interface PreviewDescriptor {
   manifestVersion?: number; market?: Record<string, unknown>;
 }
 
-function previewCatalog(descriptors: PreviewDescriptor[]): PluginEntry[] {
-  return descriptors.filter(raw => raw.manifestVersion || raw.market).map(raw => {
+function previewCatalog(descriptors: PreviewDescriptor[]) {
+  const schemas = new Map<string, PluginDetails['configSchema']>();
+  const plugins = descriptors.filter(raw => raw.manifestVersion || raw.market).map((raw): PluginEntry => {
     const { id, name, description, version } = raw;
     const manifest = parseLoomPluginManifest(raw.market ? { ...raw.market, id, name, description, version } : raw);
+    if (manifest.configSchema) schemas.set(manifest.id, [...manifest.configSchema]);
     const enabled = ['quiteer-plugin-feishu-tables','lanhu-design','ai-harness','graphify'].includes(manifest.id);
     const plugin: MarketplacePlugin = {
       id: manifest.id, name: manifest.name, description: manifest.description, version: manifest.version,
@@ -29,11 +31,16 @@ function previewCatalog(descriptors: PreviewDescriptor[]): PluginEntry[] {
       plugin.cacheBytes = 5 * mib;
     }
     if (manifest.uiSurface !== 'workspace-page') return { ...plugin, uiSurface: manifest.uiSurface };
-    return { ...plugin, uiSurface: 'workspace-page', workspacePage: manifest.id === 'quiteer-plugin-feishu-tables' ? 'sources-feishu' : 'sources-lanhu' };
+    return { ...plugin, uiSurface: 'workspace-page', workspacePage: manifest.id === 'quiteer-plugin-feishu-tables' ? 'feishu-cli' : 'sources-lanhu' };
   });
+  return { plugins, schemas };
 }
 
-function sampleDetails(plugin: PluginEntry, cacheWorkspace: string): PluginDetails {
+function sampleDetails(plugin: PluginEntry, cacheWorkspace: string, schema?: PluginDetails['configSchema']): PluginDetails {
+  const cachePath = `~/.cache/shadow-toolchain/${cacheWorkspace}/plugins/${plugin.id}/`;
+  if (plugin.id !== 'graphify' && plugin.id !== 'dbhub') {
+    return { configSchema: schema ?? [], config: {}, cachePath, capabilities: [] };
+  }
   const configSchema: PluginDetails['configSchema'] = plugin.id === 'dbhub'
     ? [{ key: 'connection', label: '只读连接字符串', type: 'string', secret: true, required: true, description: '使用数据库管理员分配的只读账号。' }]
     : [
@@ -45,7 +52,7 @@ function sampleDetails(plugin: PluginEntry, cacheWorkspace: string): PluginDetai
   return {
     configSchema,
     config: plugin.id === 'dbhub' ? {} : { timeout: 45, token: PLUGIN_SECRET_MASK, localOnly: true },
-    cachePath: `~/.cache/shadow-toolchain/${cacheWorkspace}/plugins/${plugin.id}/`,
+    cachePath,
     aiTools: [
       { name: 'Codex', status: 'synced' },
       { name: 'Claude Code', status: 'synced' },
@@ -66,25 +73,31 @@ interface MockWorkspace {
   sequence: number;
 }
 
-function createWorkspace(projectRoot: string, catalog: PluginEntry[]): MockWorkspace {
-  const plugins = structuredClone(catalog);
-  if (!projectRoot) for (const plugin of plugins) {
-    plugin.enabled = false;
-    plugin.status = 'disabled';
+function createWorkspace(projectRoot: string, catalog: ReturnType<typeof previewCatalog>): MockWorkspace {
+  const plugins = structuredClone(catalog.plugins);
+  for (const plugin of plugins) {
+    const mode = globalPluginMode(plugin.id);
+    plugin.toggleScope = !projectRoot ? 'global' : mode === 'project' ? 'project' : 'inherited';
+    if (!projectRoot && mode === 'project') {
+      plugin.enabled = false;
+      plugin.status = 'disabled';
+      plugin.statusDetail = undefined;
+      plugin.cacheBytes = 0;
+    }
   }
   const stack = projectRoot ? ['Vue 3', 'TypeScript', 'Tauri'] : [];
   for (const plugin of plugins) plugin.recommended &&= stack.length > 0;
   const hash = Array.from(projectRoot).reduce((value, char) => Math.imul(value, 31) + char.charCodeAt(0), 0) >>> 0;
   return {
     snapshot: {
-      plugins, stack, isolationProtected: true,
-      calls: [
+      global: !projectRoot, plugins, stack, isolationProtected: true,
+      calls: !projectRoot ? [] : [
         { id: 'call-3', timestamp: sampleTime, caller: 'Codex', pluginName: '飞书套件', tool: 'read_feishu_table', durationMs: 182, status: 'success' },
         { id: 'call-2', timestamp: '2026-12-09T21:03:45+08:00', caller: 'Claude Code', pluginName: 'Context7', tool: 'query_docs', durationMs: 412, status: 'success' },
         { id: 'call-1', timestamp: '2026-12-09T21:02:18+08:00', caller: 'Cursor MCP', pluginName: 'Graphify 代码图谱', tool: 'graphify query', durationMs: 45000, status: 'failure' },
       ],
     },
-    details: new Map(plugins.map(entry => [entry.id, sampleDetails(entry, projectRoot ? hash.toString(16) : 'demo')])),
+    details: new Map(plugins.map(entry => [entry.id, sampleDetails(entry, projectRoot ? hash.toString(16) : 'demo', catalog.schemas.get(entry.id))])),
     logs: new Map(plugins.map(entry => [entry.id, [
       { id: 'initial', timestamp: sampleTime, level: entry.status === 'circuit_open' ? 'error' : entry.status === 'degraded' ? 'warning' : 'info',
         message: entry.statusDetail ?? (entry.enabled ? '插件运行环境已就绪。' : '插件尚未启用。') },
@@ -93,11 +106,17 @@ function createWorkspace(projectRoot: string, catalog: PluginEntry[]): MockWorks
   };
 }
 
+function setEnabled(plugin: PluginEntry, enabled: boolean) {
+  plugin.enabled = enabled;
+  plugin.status = !enabled ? 'disabled' : plugin.doctor.some(c => c.status === 'missing') ? 'degraded' : 'idle';
+}
+
 export function createMarketplaceMock(descriptors = Object.values(import.meta.glob<PreviewDescriptor>(
   ['../../../../modules/plugins/*/plugin.json', '../../../../plugins/*/plugin.json'], { eager: true, import: 'default' },
 ))): MarketplaceMockTransport {
   const catalog = previewCatalog(descriptors);
   const workspaces = new Map<string, MockWorkspace>();
+  const defaults = new Map(catalog.plugins.map(plugin => [plugin.id, plugin.enabled]));
 
   return async (request: MarketplaceRequest) => {
     const { projectRoot } = request;
@@ -105,6 +124,10 @@ export function createMarketplaceMock(descriptors = Object.values(import.meta.gl
     if (!state) {
       state = createWorkspace(projectRoot, catalog);
       workspaces.set(projectRoot, state);
+    }
+    for (const plugin of state.snapshot.plugins) {
+      const enabled = defaults.get(plugin.id) ?? false;
+      if (plugin.toggleScope === 'inherited' && plugin.enabled !== enabled) setEnabled(plugin, enabled);
     }
     const pluginId = 'pluginId' in request ? request.pluginId : undefined;
     const entry = state.snapshot.plugins.find(item => item.id === pluginId);
@@ -129,10 +152,18 @@ export function createMarketplaceMock(descriptors = Object.values(import.meta.gl
       case 'details':
         return success();
       case 'set-enabled':
-        entry.enabled = request.enabled;
-        entry.status = !entry.enabled ? 'disabled' : entry.doctor.some(c => c.status === 'missing') ? 'degraded' : 'idle';
-
+        if (!projectRoot) defaults.set(entry.id, request.enabled);
+        else if (entry.toggleScope === 'inherited') entry.toggleScope = 'override';
+        setEnabled(entry, request.enabled);
         log = request.enabled ? '已启用插件。' : '已停用插件。';
+        break;
+      case 'inherit':
+        if (!projectRoot || globalPluginMode(entry.id) === 'project') {
+          return { ok: false, code: 'INVALID_PLUGIN_STATE', message: '此插件无法继承全局开关。', incomplete: true };
+        }
+        entry.toggleScope = 'inherited';
+        setEnabled(entry, defaults.get(entry.id) ?? false);
+        log = '已恢复继承全局开关。';
         break;
       case 'doctor':
         log = '环境体检已完成。';

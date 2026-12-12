@@ -122,6 +122,25 @@ test('dev-ops plugins share market activation with Git snapshot and lock IPC', a
 
     const before = git('for-each-ref', '--format=%(refname)', 'refs/quiteer-snapshots');
     assert.equal(before, '');
+
+    // A refused snapshot must not take down the lock or overlap tools sharing this plugin.
+    const untracked = path.join(project, 'untracked.txt');
+    fs.writeFileSync(untracked, 'not in the index');
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(ipc.call('create_snapshot', { caller: 'codex', label: 'before-edit' }, 31_000),
+        /GIT_SNAPSHOT_UNTRACKED_ONLY.*未跟踪/);
+    }
+    const { plugins } = await command<{ plugins: PluginRuntimeState[] }>('status');
+    const safety = plugins.find(plugin => plugin.id === 'git-safety')!;
+    assert.equal(safety.status, 'idle');
+    assert.equal(safety.consecutiveFailures, 0);
+    assert.equal(fs.readFileSync(counter, 'utf8').trim(), '0');
+    assert.equal(git('for-each-ref', '--format=%(refname)', 'refs/quiteer-snapshots'), before);
+    assert.equal(fs.readFileSync(untracked, 'utf8'), 'not in the index');
+    const active = await ipc.call<{ locks: { sessionId: string }[] }>('list_file_locks', {});
+    assert.deepEqual(active.locks.map(item => item.sessionId), [lock.sessionId]);
+    fs.unlinkSync(untracked);
+
     await command('disable', 'git-safety');
     for (const method of ['create_snapshot', 'list_file_locks', 'check_file_locks',
       'acquire_file_locks', 'release_file_locks', 'scan_branch_overlaps'] as const) {
@@ -139,6 +158,15 @@ test('dev-ops plugins share market activation with Git snapshot and lock IPC', a
     assert.equal(snapshot.untrackedOmitted, false);
     assert.equal(git('rev-parse', snapshot.refName), head);
     assert.equal(git('status', '--porcelain', '--untracked-files=all', '--ignored'), '');
+
+    // Corruption is still an execution failure, not a normal repository precondition.
+    fs.writeFileSync(path.join(project, '.git', 'index'), 'damaged');
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(ipc.call('create_snapshot', { caller: 'codex', label: 'broken-index' }, 31_000),
+        /Plugin invocation failed/);
+    }
+    assert.equal(fs.readFileSync(counter, 'utf8').trim(), '3');
+    await assert.rejects(ipc.call('list_file_locks', {}), /circuit is open/);
   } finally {
     await daemon.stop();
   }

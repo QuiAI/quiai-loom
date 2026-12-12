@@ -19,7 +19,7 @@ Quiteer Loom v0.4.0 随包提供 **4 类、12 个市场插件**。CLI 与 Tauri 
 | `dev-diagnostics` | `web-electron-verify` | Web / Electron 验证 | `external-cli` | `drawer` |
 | `dev-ops` | `port-radar` | 端口雷达 | `in-process` | `toggle` |
 | `dev-ops` | `git-safety` | Git 安全 | `in-process` | `toggle` |
-| `dev-ops` | `sentry-observability` | Sentry Observability | `in-process` | `drawer` |
+| `dev-ops` | `sentry-observability` | Sentry Observability | `external-cli` | `drawer` |
 
 桌面对应「协作与资料源」2 个、「AI 接入与知识」3 个、「研发诊断与工具」4 个、「研发运维与安全」3 个。`plugins/antigravity` 是 Antigravity 接入包，不计入市场。旧分类 `requirements` 映射到 `collaboration`，`code-intel` 和 `docs` 映射到 `ai-knowledge`，`security-ops` 映射到 `dev-ops`。`database`、`verify`、`diagnostics` 以及缺省或未识别的值都归入 `dev-diagnostics`。
 

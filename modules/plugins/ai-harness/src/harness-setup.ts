@@ -53,6 +53,9 @@ function clientConfigs(includeMissing = false) {
     add('antigravity', path.join(home, '.gemini/config/mcp_config.json'), 'json');
     add('antigravity', path.join(home, '.gemini/config/hooks.json'), 'hooks');
   }
+  if (includeMissing || fs.statSync(path.join(home, '.workbuddy'), { throwIfNoEntry: false })?.isDirectory()) {
+    add('workbuddy', path.join(home, '.workbuddy/mcp.json'), 'json');
+  }
   if (includeMissing || fs.existsSync(dsh)) add('deepseek', path.join(dsh, 'cordis.patch.yml'), 'dsh');
   return files;
 }
@@ -179,6 +182,7 @@ const clients = [
   { id: 'cursor', name: 'Cursor', commands: ['cursor', 'cursor-agent'] },
   { id: 'antigravity', name: 'Antigravity', commands: ['antigravity', 'agy'] },
   { id: 'deepseek', name: 'DeepSeek Harness', commands: ['dsh'] },
+  { id: 'workbuddy', name: 'WorkBuddy', commands: ['workbuddy'] },
 ];
 
 function commandOnPath(commands: string[]): boolean {

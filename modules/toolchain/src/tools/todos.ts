@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ShadowWorkspace } from '../workspace/shadow-workspace.js';
+import { ShadowWorkspace, isGlobalServiceRoot } from '../workspace/shadow-workspace.js';
 import { projectContext, saveDocument } from '../../runtime/operation-history.mjs';
 
 export type TodoPriority = 'high' | 'normal';
@@ -64,6 +64,7 @@ function normalizeFsPath(p: string): string {
  * 则统一映射到该工作区的主目录（path）存储待办，实现同一项目多子仓共享待办队列。
  */
 export function resolveTodoWorkspace(workspace: ShadowWorkspace): ShadowWorkspace {
+  if (isGlobalServiceRoot(workspace.paths.projectRoot)) return workspace;
   try {
     const regPath = path.join(os.homedir(), '.config', 'quiteer-loom', 'workspaces.json');
     if (!fs.existsSync(regPath)) return workspace;

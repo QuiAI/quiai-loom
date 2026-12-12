@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createGitSafetySnapshot } from '../../../plugins/git-safety/src/snapshot.js';
+import { createGitSafetySnapshot, GitSnapshotRefusal } from '../../../plugins/git-safety/src/snapshot.js';
 import { generateRepoMap } from '../src/tools/repo-map.js';
 import { analyzeFileImpact } from '../src/tools/file-impact.js';
 import {
@@ -260,6 +260,69 @@ test('a damaged todo store fails closed for reads and every mutation until resto
   }
   fs.writeFileSync(file, original);
   assert.equal(addWorkspaceTodo(ws, { title: 'after restore' }).id, 'T-02');
+});
+
+test('snapshot preconditions return safe, typed refusals and leave the worktree and index intact', async t => {
+  const root = makeTempDir('loom-snapshot-refusal-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
+  const refuses = (code: string) => assert.rejects(createGitSafetySnapshot(root), (error: unknown) => {
+    assert.ok(error instanceof GitSnapshotRefusal);
+    assert.equal(error.code, code);
+    assert.ok(!error.message.includes(root) && !error.message.includes('private-file'));
+    return true;
+  });
+  await refuses('GIT_SNAPSHOT_NOT_WORKTREE');
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.email', 'qa@example.invalid');
+  git('config', 'user.name', 'QA');
+  await refuses('GIT_SNAPSHOT_UNBORN');
+  const file = path.join(root, 'private-file');
+  fs.writeFileSync(file, 'base\n');
+  git('add', '.');
+  git('commit', '-qm', 'base');
+  fs.writeFileSync(path.join(root, 'new-file'), 'untracked\n');
+  await refuses('GIT_SNAPSHOT_UNTRACKED_ONLY');
+
+  git('switch', '-q', '-c', 'side');
+  fs.writeFileSync(file, 'side\n');
+  git('commit', '-qam', 'side');
+  git('switch', '-q', 'main');
+  fs.writeFileSync(file, 'main\n');
+  git('commit', '-qam', 'main');
+  assert.throws(() => git('merge', 'side'));
+  const unmerged = git('ls-files', '-u');
+  assert.ok(unmerged);
+  await refuses('GIT_SNAPSHOT_UNMERGED');
+  assert.equal(git('ls-files', '-u'), unmerged);
+  assert.equal(git('for-each-ref', 'refs/quiteer-snapshots'), '');
+  assert.equal(git('stash', 'list'), '');
+  await assert.rejects(createGitSafetySnapshot(root, 'stop', AbortSignal.abort()), { name: 'AbortError' });
+});
+
+test('snapshot distinguishes an occupied index lock from damaged Git data', async t => {
+  const root = makeTempDir('loom-snapshot-lock-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
+  git('init', '-q');
+  const file = path.join(root, 'file');
+  fs.writeFileSync(file, 'base');
+  git('add', '.');
+  git('-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', 'commit', '-qm', 'base');
+  fs.writeFileSync(file, 'edited');
+  const lock = path.join(root, '.git', 'index.lock');
+  fs.writeFileSync(lock, 'occupied', { flag: 'wx' });
+  await assert.rejects(createGitSafetySnapshot(root), { name: 'GitSnapshotRefusal', code: 'GIT_SNAPSHOT_INDEX_LOCKED' });
+  assert.equal(fs.readFileSync(lock, 'utf8'), 'occupied');
+  assert.equal(fs.readFileSync(file, 'utf8'), 'edited');
+  assert.equal(git('for-each-ref', 'refs/quiteer-snapshots'), '');
+
+  fs.unlinkSync(lock);
+  fs.writeFileSync(path.join(root, '.git', 'index'), 'damaged');
+  await assert.rejects(createGitSafetySnapshot(root), (error: unknown) => {
+    assert.ok(error instanceof Error && !(error instanceof GitSnapshotRefusal));
+    return true;
+  });
 });
 
 test('same-label safety snapshots keep independently readable contents', async t => {

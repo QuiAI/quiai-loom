@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { ShadowToolchainDaemon } from '../daemon/daemon.js';
 import { IpcClient } from '../ipc/client.js';
 import { resolvePluginDir } from '../tools/sources-registry.js';
-import { ShadowWorkspace } from '../workspace/shadow-workspace.js';
+import { globalServiceRoot, ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { currentHistoryCaller, projectContext, traceOperation } from '../../runtime/operation-history.mjs';
 import { PluginError } from '@shadow/protocol';
 import { configureDeepSeek, harnessHost, loadAiHarness, requireHarnessPlugin } from '../plugins/ai-harness-adapter.js';
@@ -72,19 +72,41 @@ async function runHeadlessSetup(projectRoot: string, target = 'all', disableFlag
   const writeConfig = (file: string, after: string, before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null) => {
     plans.push({ file, after, before });
   };
+  function planMcpProfile(file: string, agent: string) {
+    const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    const profile = JSON.parse(before ?? '{}');
+    if (!profile || typeof profile !== 'object' || Array.isArray(profile)
+      || (profile.mcpServers !== undefined && (!profile.mcpServers || typeof profile.mcpServers !== 'object' || Array.isArray(profile.mcpServers)))) {
+      throw new Error('MCP 用户配置的 mcpServers 格式无效。');
+    }
+    profile.mcpServers ??= {};
+    for (const [name, server] of Object.entries(buildMcpObj(agent).mcpServers)) {
+      const current = profile.mcpServers[name];
+      if (name !== 'shadow-toolchain' && current !== undefined) continue;
+      if (current !== undefined && (!current || typeof current !== 'object' || Array.isArray(current)
+        || current.url !== undefined || (current.type !== undefined && current.type !== 'stdio'))) {
+        throw new Error('同名 MCP 配置冲突：' + name);
+      }
+      profile.mcpServers[name] = { ...current, ...server };
+    }
+    const after = JSON.stringify(profile, null, 2);
+    if (after !== before) writeConfig(file, after, before);
+  }
+
   const home = os.homedir();
   const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
   const codexHome = process.env.CODEX_HOME || path.join(home, '.codex');
   const dshHome = process.env.DSH_HOME || path.join(home, '.dsh');
   const agents =
     target === 'all'
-      ? ['claude-code', 'antigravity', 'codex', 'cursor', 'deepseek'].filter((id) => {
+      ? ['claude-code', 'antigravity', 'codex', 'cursor', 'deepseek', 'workbuddy'].filter((id) => {
           if (id === 'claude-code') return fs.existsSync(claudeDir) || fs.existsSync(path.join(home, '.claude.json'));
           if (id === 'deepseek') return fs.existsSync(dshHome);
           if (id === 'codex') return fs.existsSync(codexHome);
           const dirMap: Record<string, string> = {
             antigravity: '.gemini',
             cursor: '.cursor',
+            workbuddy: '.workbuddy',
           };
           return fs.existsSync(path.join(home, dirMap[id]));
         })
@@ -141,30 +163,14 @@ async function runHeadlessSetup(projectRoot: string, target = 'all', disableFlag
     } else if (agent === 'claude-code' || agent === 'claude') {
       const p1 = outsideProject(path.join(claudeDir, 'settings.json'));
       const p2 = claudeProfile;
-      const before = fs.existsSync(p2) ? fs.readFileSync(p2, 'utf8') : null;
-      const profile = JSON.parse(before ?? '{}');
-      if (!profile || typeof profile !== 'object' || Array.isArray(profile)
-        || (profile.mcpServers !== undefined && (!profile.mcpServers || typeof profile.mcpServers !== 'object' || Array.isArray(profile.mcpServers)))) {
-        throw new Error('Claude 用户配置的 mcpServers 格式无效。');
-      }
+      planMcpProfile(p2, 'claude-code');
       const beforeHooks = fs.existsSync(p1) ? fs.readFileSync(p1, 'utf8') : null;
       const groups = buildHooksObj('claude-code', 'Bash|Edit|Write|MultiEdit', 'Edit|Write|MultiEdit').hooks;
       const desired = Object.fromEntries(Object.entries(groups).map(([event, rows]) => [event, rows[0]]));
       const hooks = editConfig('hooks', beforeHooks ?? '', desired, desired);
       if (hooks.conflicts.length) throw new Error('已有其他 Loom Hook：' + hooks.conflicts.join(', '));
-      profile.mcpServers ??= {};
-      for (const [name, server] of Object.entries(buildMcpObj('claude-code').mcpServers)) {
-        const current = profile.mcpServers[name];
-        if (name !== 'shadow-toolchain' && current !== undefined) continue;
-        if (current !== undefined && (!current || typeof current !== 'object' || Array.isArray(current)
-          || current.url !== undefined || (current.type !== undefined && current.type !== 'stdio'))) {
-          throw new Error('同名 MCP 配置冲突：' + name);
-        }
-        profile.mcpServers[name] = { ...current, ...server };
-      }
-      const after = JSON.stringify(profile, null, 2);
       if (hooks.text !== beforeHooks) writeConfig(p1, hooks.text, beforeHooks);
-      if (after !== before) writeConfig(p2, after, before);
+
       written.push(p1, p2);
     } else if (agent === 'antigravity' || agent === 'agy') {
       const p1 = path.join(home, '.gemini', 'config', 'mcp_config.json');
@@ -213,6 +219,10 @@ async function runHeadlessSetup(projectRoot: string, target = 'all', disableFlag
       if (toml !== beforeToml) writeConfig(p1, toml, beforeToml);
       if (hooks.text !== beforeHooks) writeConfig(p2, hooks.text, beforeHooks);
       written.push(p1, p2);
+    } else if (agent === 'workbuddy') {
+      const file = outsideProject(path.join(home, '.workbuddy', 'mcp.json'));
+      planMcpProfile(file, agent);
+      written.push(file);
     } else if (agent === 'cursor') {
       const p1 = path.join(home, '.cursor', 'mcp.json');
       const p2 = path.join(home, '.cursor', 'hooks.json');
@@ -227,8 +237,38 @@ async function runHeadlessSetup(projectRoot: string, target = 'all', disableFlag
 }
 
 async function main(): Promise<void> {
+  if (process.argv[2] === 'all-todos') {
+    try {
+      if (process.argv.slice(3).some(arg => arg !== '--json')) {
+        throw new Error('用法：all-todos --json');
+      }
+      const { listAllTodos } = await import('../tools/all-todos.js');
+      const result = listAllTodos();
+      if (result.incomplete) {
+        console.log(JSON.stringify({ ok: false, incomplete: true, code: 'ALL_TODOS_INCOMPLETE', result }));
+        process.exitCode = 1;
+      } else {
+        console.log(JSON.stringify({ ok: true, result }));
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.log(JSON.stringify({ ok: false, incomplete: true, code: 'ALL_TODOS_ERROR', message }));
+      process.exitCode = 1;
+    }
+    return;
+  }
+  if (process.argv[2] === 'global-sources') {
+    const { globalSourcesCli } = await import('./global-sources.js');
+    process.exitCode = await globalSourcesCli(process.argv.slice(3));
+    return;
+  }
   if (process.argv[2] === 'plugin') {
     const [id, group] = process.argv.slice(3);
+    if (id === 'resources') {
+      const { resourceCli } = await import('../../runtime/install-resources.mjs');
+      process.exitCode = await resourceCli(process.argv.slice(4));
+      return;
+    }
     if ((id === 'quiteer-plugin-feishu-tables' && ['feishu', 'feishu-tasks'].includes(group)) ||
         (id === 'ai-harness' && ['harness', 'setup'].includes(group))) {
       process.argv.splice(2, 2);
@@ -237,6 +277,24 @@ async function main(): Promise<void> {
     const { pluginCli } = await import('./plugin-cli.js');
     process.exitCode = await pluginCli(process.argv.slice(3));
     return;
+  }
+  // Legacy plugin entry points bypass pluginCli and otherwise fall back to cwd.
+  const command = process.argv[2];
+  if (process.argv.includes('--global')) {
+    if (process.argv.some(arg => arg === '--project' || arg.startsWith('--project=')) ||
+        !['feishu', 'feishu-tasks', 'start', 'stop', 'status'].includes(command) ||
+        (command === 'feishu-tasks' && (process.argv[3] === 'claim' || process.argv.includes('--require-clean-check')))) {
+      throw new PluginError('INVALID_PLUGIN_REQUEST', '此操作需要指定工作区，或范围选项冲突。');
+    }
+    process.argv.splice(process.argv.indexOf('--global'), 1);
+    if (command !== 'feishu' || ['list', 'create', 'update', 'delete', 'pull', 'report-back'].includes(process.argv[3])) {
+      const root = globalServiceRoot();
+      process.argv.push('--project', root);
+      if (command === 'feishu-tasks' && ['list', 'show', 'report'].includes(process.argv[3])) {
+        const { connectPluginDaemon } = await import('./plugin-cli.js');
+        await connectPluginDaemon(new ShadowWorkspace(root));
+      }
+    }
   }
   if (process.argv[2] === 'harness-publish') {
     const project = fs.realpathSync(process.argv[3]);

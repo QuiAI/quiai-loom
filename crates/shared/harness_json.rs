@@ -1,9 +1,9 @@
 use serde_json::Value;
 
-pub fn claude_profile(old: &str, generated: &str) -> Result<String, String> {
+pub fn merge_mcp_profile(old: &str, generated: &str) -> Result<String, String> {
     let mut profile: Value = serde_json::from_str(if old.is_empty() { "{}" } else { old }).map_err(|e| e.to_string())?;
     let generated: Value = serde_json::from_str(generated).map_err(|e| e.to_string())?;
-    let servers = profile.as_object_mut().ok_or("Claude 用户配置应为对象")?
+    let servers = profile.as_object_mut().ok_or("MCP 用户配置应为对象")?
         .entry("mcpServers").or_insert_with(|| serde_json::json!({})).as_object_mut().ok_or("mcpServers 应为对象")?;
     let incoming = generated["mcpServers"].as_object().ok_or("缺少 mcpServers")?;
     for (name, desired) in incoming {
@@ -51,10 +51,10 @@ mod tests {
         assert_eq!(doc["hooks"]["Stop"][0]["handler"], "user");
         assert_eq!(doc["hooks"]["SessionStart"][0]["handler"], "first");
         let mcp = r#"{"mcpServers":{"shadow-toolchain":{"command":"shadow-mcp","args":[]}}}"#;
-        let profile = claude_profile(r#"{"mcpServers":{"mine":{"command":"other"}}}"#, mcp).unwrap();
+        let profile = merge_mcp_profile(r#"{"mcpServers":{"mine":{"command":"other"}}}"#, mcp).unwrap();
         let active: Value = serde_json::from_str(&profile).unwrap();
         assert_eq!(active["mcpServers"]["mine"]["command"], "other");
-        assert!(claude_profile(r#"{"mcpServers":{"shadow-toolchain":{"type":"http","url":"https://example.invalid"}}}"#, mcp).is_err());
+        assert!(merge_mcp_profile(r#"{"mcpServers":{"shadow-toolchain":{"type":"http","url":"https://example.invalid"}}}"#, mcp).is_err());
         assert!(merge_hooks(r#"{"hooks":{"SessionStart":{}}}"#, generated).is_err());
     }
 }

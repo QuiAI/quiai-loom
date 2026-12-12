@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  isPluginId, parseLoomPluginManifest, PluginDoctorError, PluginError, PluginRuntimeManager,
+  globalPluginMode, isPluginId, parseLoomPluginManifest, PluginDoctorError, PluginError, PluginRuntimeManager,
 } from '@shadow/protocol';
 import type { PluginCommandName, PluginCommandResult, PluginDoctorCheck, PluginRuntimeAdapter, PluginRuntimeContext } from '@shadow/protocol';
 import { migrateFeishuCache } from '../../runtime/task-archive-paths.mjs';
@@ -30,6 +30,7 @@ const sentryManifest = new URL(
   toolchainParent,
 );
 const loadSentry = () => loadPluginModule<{
+  SentryHttpError: new (status: number) => Error & { status: number };
   doctor(ctx: PluginRuntimeContext): Promise<PluginDoctorCheck[]>;
   execute(ctx: PluginRuntimeContext, action: string, input: Record<string,string>): Promise<{ issues?: {id:string; project:string; title:string}[]; packet?: object; markdown?: string }>;
 }>(new URL('./runtime.mjs', sentryManifest));
@@ -40,6 +41,11 @@ const DBHUB_BRIDGE = new URL('./src/bridge.mjs', DBHUB_MANIFEST);
 const DBHUB_CONFIG = new URL('./src/config.mjs', DBHUB_MANIFEST);
 const DBHUB_RECOMMEND = new URL('./src/recommend.mjs', DBHUB_MANIFEST);
 const databaseObjectTypes = new Set(['schema', 'table', 'view', 'column', 'procedure', 'function', 'index']);
+// A connected SDK can also expose project mutations. Only advertise and forward
+// workspace-independent reads when the daemon has no business project.
+const globalMcpReads = new Set([
+  'context7_resolve_library_id', 'context7_query_docs', 'flutter-dart_list_devices', 'flutter-dart_get_runtime_errors',
+]);
 
 export { FEISHU_PLUGIN_ID } from './feishu-adapter.js';
 const CONTEXT7_MANIFEST = new URL('../../../plugins/context7/plugin.json', import.meta.url);
@@ -233,9 +239,9 @@ export class PluginMarket {
       this.runtime.register(manifest, {
         doctor: async ctx => {
           const { doctor } = await loadPluginModule<{
-            doctor(config: PluginRuntimeContext['config'], options: { cwd: string; signal: AbortSignal }): Promise<PluginDoctorCheck[]>;
+            doctor(config: PluginRuntimeContext['config'], options: { cwd: string; projectRoot: string; signal: AbortSignal }): Promise<PluginDoctorCheck[]>;
           }>(entry);
-          return doctor(ctx.config, { cwd: ctx.cachePath, signal: ctx.signal });
+          return doctor(ctx.config, { cwd: ctx.cachePath, projectRoot: workspace.paths.projectRoot, signal: ctx.signal });
         },
       });
     } catch (error) {
@@ -338,16 +344,17 @@ export class PluginMarket {
     }
   }
 
-  private async setEnabled(id: string, enabled: boolean, switchConflicts = false):
-    Promise<PluginCommandResult<'plugin_enable' | 'plugin_disable'>> {
+  private async setEnabled(id: string, setting: boolean | 'inherit', switchConflicts = false):
+    Promise<PluginCommandResult<'plugin_enable' | 'plugin_disable' | 'plugin_inherit'>> {
     let result;
     try {
-      result = this.runtime.enable(id, enabled, switchConflicts);
+      result = this.runtime.enable(id, setting, switchConflicts);
     } catch (error) {
       let current: boolean | null = null;
       try { current = this.runtime.enabled(id); } catch { /* Unknown when settings are unreadable. */ }
       return { ...pluginFailure(error), toggle: { workspaceUpdated: false, enabled: current, harnessSync: 'not_started' } };
     }
+    const enabled = result.enabled ?? null;
     const applied = { workspaceUpdated: true, enabled };
     try {
       const harnessSync = await this.syncHarness();
@@ -360,6 +367,7 @@ export class PluginMarket {
   }
 
   private async syncHarness(): Promise<'completed' | 'not_required'> {
+    if (this.storage.global) return 'not_required';
     if (this.runtime.has(AI_HARNESS_ID) && this.configRoot === path.join(os.homedir(), '.config', 'quiteer-loom') &&
         fs.existsSync(path.join(this.configRoot, 'harness', 'managed-files.json'))) {
       const output = await runPluginProcess(fileURLToPath(new URL('../../dist/cli/daemon-cli.js', import.meta.url)),
@@ -392,11 +400,26 @@ export class PluginMarket {
   ): Promise<T> {
     if (!this.runtime.has(GIT_SAFETY_ID)) throw new PluginError('PLUGIN_RUNTIME_UNAVAILABLE', 'Git 安全插件未安装。');
     if (!this.gitSafetyEnabled()) throw new PluginError('PLUGIN_DISABLED', '此工作区已停用 Git 安全插件。');
-    return this.runtime.execute(GIT_SAFETY_ID, action, caller, async ctx => {
-      const adapter = await this.gitSafety();
-      ctx.signal.throwIfAborted();
-      return task(adapter, ctx);
-    });
+    let refusal: PluginError | undefined;
+    try {
+      return await this.runtime.execute(GIT_SAFETY_ID, action, caller, async ctx => {
+        const adapter = await this.gitSafety();
+        ctx.signal.throwIfAborted();
+        try {
+          return await task(adapter, ctx);
+        } catch (error) {
+          if (action === 'create_snapshot' && error instanceof adapter.GitSnapshotRefusal) {
+            refusal = new PluginError('PLUGIN_CALL_FAILED', error.code + ' · ' + error.message);
+            throw refusal;
+          }
+          throw error;
+        }
+      }, { countFailure: error => error !== refusal });
+    } catch (error) {
+      // Only fixed messages for recognized Git states may cross the runtime boundary.
+      if (refusal && error instanceof PluginError && error.code === 'PLUGIN_CALL_FAILED') throw refusal;
+      throw error;
+    }
   }
 
   frontendSettings() {
@@ -420,7 +443,7 @@ export class PluginMarket {
     }
   }
 
-  async runLanhu<T>(action: string, caller: string, task: (ctx: PluginRuntimeContext) => Promise<T>): Promise<T> {
+  async runLanhu<T>(action: string, caller: string, task: (ctx: PluginRuntimeContext) => Promise<T>, batchSize?: number): Promise<T> {
     // The standalone toolchain keeps its existing prototype reader when no plugin bundle is present.
     if (!this.runtime.has(LANHU_PLUGIN_ID) && !fs.existsSync(LANHU_MANIFEST)) {
       return task({
@@ -434,8 +457,17 @@ export class PluginMarket {
       return await this.runtime.execute(LANHU_PLUGIN_ID, action, caller, async ctx => {
         try { return await task(ctx); }
         catch (error) { original = error; throw error; }
-      }, { countFailure: error => !(error instanceof LanhuDeferredError) });
+      }, {
+        batchSize,
+        progressBudgetMs: action === 'catalog:sync' || action === 'pull_source' ? 120_000 : undefined,
+        // Report interrupted transfers to their caller. They do not make the local reader unhealthy.
+        countFailure: error => !(error instanceof LanhuDeferredError)
+          && !(error instanceof PluginError && error.code === 'PLUGIN_TIMEOUT' && (action.startsWith('catalog:') || action === 'pull_source')),
+      });
     } catch (error) {
+      if (error instanceof PluginError && error.code === 'PLUGIN_CIRCUIT_OPEN') {
+        throw new PluginError(error.code, '蓝湖同步已暂停。可查看本地资料，需要更新时请在此来源所属范围的插件详情中恢复同步。');
+      }
       // Preserve the existing source CLI diagnostics. Runtime telemetry uses generic failures.
       if (error instanceof PluginError && error.code === 'PLUGIN_CALL_FAILED' && original instanceof Error) {
         throw new PluginError(error.code, original.message);
@@ -448,6 +480,9 @@ export class PluginMarket {
     try {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) badRequest();
       const { command, id, key, value, textValue, tail, objectType, pattern, caller } = raw as Record<string, unknown>;
+      if (this.storage.global && command === 'plugin_list') {
+        return { ok: true, result: this.runtime.list(new Set()) };
+      }
       const recommend = command === 'plugin_list' && this.runtime.has(DBHUB_ID) && fs.existsSync(DBHUB_RECOMMEND)
         ? (await loadPluginModule<typeof import('../../../plugins/dbhub/src/recommend.mjs')>(DBHUB_RECOMMEND)).detectDbhubStacks
         : undefined;
@@ -464,14 +499,27 @@ export class PluginMarket {
         return { ok: true, result: list };
       }
       if (command === 'plugin_status') {
-        if (this.runtime.has(LANHU_PLUGIN_ID) && fs.existsSync(path.join(this.workspace.paths.rootDir, 'lanhu-snapshots'))) {
-          this.prepareLanhuCache();
-        }
-        return { ok: true, result: await this.runtime.statusAsync() };
+        const legacy = path.join(this.workspace.paths.rootDir, 'lanhu-snapshots');
+        const result = await this.runtime.statusAsync(pluginId => {
+          if (pluginId === LANHU_PLUGIN_ID && fs.lstatSync(legacy, { throwIfNoEntry: false })) {
+            this.prepareLanhuCache();
+          }
+        });
+        return { ok: true, result };
       }
       if (!isPluginId(id)) badRequest();
       if (this.invalid.has(id)) throw new PluginError('INVALID_PLUGIN_MANIFEST', this.invalid.get(id)!);
-      if (id === LANHU_PLUGIN_ID && (command === 'plugin_doctor' || command === 'plugin_cache_clear')) {
+      if (this.storage.global) {
+        if (command === 'plugin_inherit') badRequest();
+        if (globalPluginMode(id) === 'project') {
+          throw new PluginError('PLUGIN_DISABLED', '此插件需要先选择工作区。');
+        }
+        if (id === 'context7' && command === 'plugin_cli') {
+          throw new PluginError('INVALID_PLUGIN_REQUEST', '扫描项目依赖需要先选择工作区。');
+        }
+      }
+      if (id === LANHU_PLUGIN_ID && (command === 'plugin_doctor' || command === 'plugin_cache_clear'
+        || command === 'plugin_recover' || command === 'plugin_restart')) {
         this.prepareLanhuCache();
       }
       switch (command) {
@@ -481,8 +529,12 @@ export class PluginMarket {
           if (!adapter || !Array.isArray(args) || !args.every((arg): arg is string => typeof arg === 'string' &&
             !/^--project(?:=|$)/.test(arg)) || !adapter.commands.some(cmd =>
               cmd.split(' ').every((part, index) => args[index] === part))) badRequest();
+          const session = (raw as Record<string, unknown>).value;
+          const fromStdin = id === 'flutter-dart' && ['session-status', 'runtime-errors'].includes(args[0]) && args.includes('--stdin');
+          if (fromStdin && (typeof session !== 'string' || !session.trim() || session.length > 16384)) badRequest();
           const result = await this.runtime.execute(id, args[0], 'cli', ctx => runPluginProcess(adapter.entry,
             [...args, '--project', this.workspace.paths.projectRoot], ctx, {
+              input: fromStdin && typeof session === 'string' ? session : undefined,
               env: { SHADOW_TOOLCHAIN_CACHE_DIR: path.dirname(this.workspace.paths.rootDir) },
             }));
           return { ok: true, result: JSON.parse(result) };
@@ -490,20 +542,47 @@ export class PluginMarket {
         case 'plugin_mcp': {
           const server = this.servers.get(id);
           if (!server) badRequest();
-          const request = (raw as Record<string, unknown>).request;
+          const request = (raw as { request?: { method?: string; params?: { name?: string } } }).request;
+          if (this.storage.global && request?.method !== 'tools/list' && !globalMcpReads.has(request?.params?.name ?? '')) {
+            throw new PluginError('INVALID_PLUGIN_REQUEST', '此 MCP 操作需要先选择工作区。');
+          }
           const { invokePluginMcp } = await import('./mcp-bridge.js');
-          return { ok: true, result: await this.runtime.execute(id, 'mcp', 'mcp',
-            ctx => invokePluginMcp(id, server, request, ctx)) };
+          const result = await this.runtime.execute(id, 'mcp', 'mcp', ctx => invokePluginMcp(id, server, request, ctx));
+          if (this.storage.global && request?.method === 'tools/list' && Array.isArray(result.tools)) {
+            return { ok: true, result: { ...result, tools: result.tools.filter(tool => globalMcpReads.has(tool.name)) } };
+          }
+          return { ok: true, result };
         }
         case 'plugin_sentry': {
+          if (caller === 'mcp') badRequest();
           const { action, input = {} } = raw as Record<string, unknown>;
           if (id !== SENTRY_ID || typeof action !== 'string' ||
             !['sentry_list_issues','sentry_get_crash_packet','sentry_release_regressions','recent'].includes(action) ||
             !input || typeof input !== 'object' || Array.isArray(input) ||
             Object.values(input).some(v => typeof v !== 'string')) badRequest();
-          const result = await this.runtime.execute(id, action, caller === 'mcp' || caller === 'desktop' ? caller : 'cli',
-            async ctx => (await loadSentry()).execute(ctx, action, input as Record<string,string>));
-          return { ok: true, result };
+          const adapter = await loadSentry();
+          try {
+            const result = await this.runtime.execute(id, action, caller === 'desktop' ? caller : 'cli', async ctx => {
+              try {
+                return await adapter.execute(ctx, action, input as Record<string,string>);
+              } catch (error) {
+                if (error instanceof adapter.SentryHttpError) {
+                  if (error.status === 401) throw new PluginError('PLUGIN_AUTH_REQUIRED', error.message);
+                  if (error.status === 403) throw new PluginError('PLUGIN_ACCESS_DENIED', error.message);
+                }
+                throw error;
+              }
+            }, {
+              countFailure: error => !(error instanceof PluginError &&
+                (error.code === 'PLUGIN_AUTH_REQUIRED' || error.code === 'PLUGIN_ACCESS_DENIED')),
+            });
+            return { ok: true, result };
+          } catch (error) {
+            if (error instanceof PluginError && error.code === 'PLUGIN_ACCESS_DENIED') {
+              throw new PluginError(error.code, 'Sentry HTTP 403 · 请核对 Token 的 event:read 权限和项目访问权限。');
+            }
+            throw error;
+          }
         }
         case 'plugin_schema': {
           if (id !== DBHUB_ID || (objectType !== undefined && (typeof objectType !== 'string' || !databaseObjectTypes.has(objectType)))
@@ -513,12 +592,27 @@ export class PluginMarket {
             ctx => probeSchema(ctx, { objectType, pattern }));
           return { ok: true, result };
         }
-        case 'plugin_doctor': return { ok: true, result: await this.runtime.doctor(id) };
+        case 'plugin_doctor': {
+          const { disableMissing } = raw as Record<string, unknown>;
+          if (disableMissing !== undefined && typeof disableMissing !== 'boolean') badRequest();
+          try {
+            return { ok: true, result: await this.runtime.doctor(id) };
+          } catch (error) {
+            if (!disableMissing || !(error instanceof PluginDoctorError)
+              || !error.doctor.checks.some(check => check.missingRequired) || !this.runtime.enabled(id)) throw error;
+            const change = await this.setEnabled(id, false);
+            // A successful switch does not turn the failed check into a successful one.
+            return change.ok
+              ? { ...pluginFailure(error), toggle: change.toggle }
+              : { ...change, doctor: error.doctor };
+          }
+        }
         case 'plugin_enable':
           if ('switchConflicts' in raw && typeof raw.switchConflicts !== 'boolean') badRequest();
           if (this.descriptorsOnly.has(id)) throw new PluginError('PLUGIN_RUNTIME_UNAVAILABLE', 'Plugin runtime adapter is unavailable.');
           return this.setEnabled(id, true, (raw as Record<string, unknown>).switchConflicts === true);
         case 'plugin_disable': return this.setEnabled(id, false);
+        case 'plugin_inherit': return this.setEnabled(id, 'inherit');
         case 'plugin_config_get': return { ok: true, result: this.runtime.configGet(id) };
         case 'plugin_config_set': {
           if (typeof key !== 'string') badRequest();

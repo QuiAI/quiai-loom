@@ -5,8 +5,61 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <title>Quiteer Loom — AI 影子工具链工作台</title>
+    <style id="desktop-startup-style">
+      #desktop-startup {
+        position: fixed; inset: 0; z-index: 1; display: grid; place-content: center;
+        justify-items: center; gap: 12px; padding: 24px; text-align: center;
+        background: #fafafa; color: #171717; font: 14px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif;
+      }
+      #desktop-startup strong { font-size: 18px; }
+      #desktop-startup p { margin: 0; opacity: .78; }
+      #desktop-startup button {
+        padding: 6px 16px; border: none; border-radius: 8px; cursor: pointer;
+        color: #fff; background: #237453; font: inherit;
+      }
+      @media (prefers-color-scheme: dark) {
+        #desktop-startup { background: #0a0a0a; color: #ededed; }
+        #desktop-startup button { background: #91bba4; color: #101a14; }
+      }
+    </style>
   </head>
   <body>
+    <section id="desktop-startup" data-state="loading" aria-label="工作台启动">
+      <strong>Quiteer Loom</strong>
+      <p role="status">正在启动工作台…</p>
+      <button type="button" hidden>重新加载</button>
+      <script>
+        // Keep the recovery control independent of Vue and its module graph.
+        (() => {
+          const panel = document.getElementById('desktop-startup');
+          const retry = panel.querySelector('button');
+          retry.addEventListener('click', () => location.reload(), { once: true });
+          function showRetry(state, message) {
+            panel.dataset.state = state;
+            panel.querySelector('p').textContent = message;
+            retry.hidden = false;
+          }
+          const watchdog = setTimeout(() => {
+            showRetry('delayed', '启动时间较长，可以继续等待或重新加载。');
+          }, 8000);
+          function failed() {
+            clearTimeout(watchdog);
+            showRetry('failed', '工作台启动失败，请重新加载。');
+          }
+          function onError(event) {
+            if (event instanceof ErrorEvent || event.target instanceof HTMLScriptElement) failed();
+          }
+          window.addEventListener('error', onError, true);
+          panel.addEventListener('startup-failed', failed);
+          panel.addEventListener('startup-ready', () => {
+            clearTimeout(watchdog);
+            window.removeEventListener('error', onError, true);
+            document.getElementById('desktop-startup-style')?.remove();
+            panel.remove();
+          }, { once: true });
+        })();
+      </script>
+    </section>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -30,7 +30,9 @@ export function configValues(values) {
 }
 
 function sdkPaths(context, resolve) {
-  const flutter = () => resolve(context.config.flutterBin, context.projectRoot);
+  const sdkRoot = process.env.FLUTTER_ROOT;
+  const flutter = () => resolve(context.config.flutterBin, context.projectRoot,
+    context.config.flutterBin === 'flutter' && sdkRoot && path.isAbsolute(sdkRoot) ? path.join(sdkRoot, 'bin') : undefined);
   const dart = () => {
     let preferredDir;
     try { preferredDir = path.dirname(flutter()); } catch (error) {
@@ -111,7 +113,9 @@ async function check(key, label, action, onFailure) {
     return { key, label, ...await action() };
   } catch (error) {
     if (!(error instanceof FlutterError)) throw error;
-    return { key, label, status: 'fail', detail: error.message, ...onFailure };
+    const missingSdk = (key === 'flutter' || key === 'dart') && error.code === 'SDK_NOT_FOUND';
+    return { key, label, status: 'fail', detail: error.message, ...onFailure,
+      ...(missingSdk && { missingRequired: 'component' }) };
   }
 }
 
@@ -128,6 +132,12 @@ export async function doctor(context, options = {}) {
   };
   const flutter = await check('flutter', 'Flutter SDK', version('flutter', /^Flutter\s+(\S+)/m), { installCmd });
   const dart = await check('dart', 'Dart SDK', version('dart', /^Dart SDK version:\s*(\S+)/m), { installCmd });
+  const handshake = check('dartMcp', 'Dart MCP handshake', async () => {
+    const info = await probe(sdk.dart(), context.cachePath);
+    return { status: 'pass', detail: 'Initialized MCP and found get_runtime_errors.',
+      version: typeof info.version === 'string' && info.version.trim() ? info.version : undefined };
+  }, { installCmd });
+  if (!options.extended) return [flutter, dart, await handshake];
   const checks = await Promise.all([
     check('devices', 'Flutter devices', async () => {
       const result = await devices(context, run, resolve);
@@ -135,11 +145,7 @@ export async function doctor(context, options = {}) {
       if (result.targetAvailable === false) return { status: 'warn', detail: detail + ' The configured device is unavailable.' };
       return { status: result.devices.length ? 'pass' : 'warn', detail };
     }, flutter.status === 'fail' ? { status: 'warn', installCmd } : undefined),
-    check('dartMcp', 'Dart MCP handshake', async () => {
-      const info = await probe(sdk.dart(), context.cachePath);
-      return { status: 'pass', detail: 'Initialized MCP and found get_runtime_errors.',
-        version: typeof info.version === 'string' && info.version.trim() ? info.version : undefined };
-    }, { installCmd }),
+    handshake,
     check('agentPlugin', 'Official Flutter agent plugin', checkAgent),
     check('session', 'VM Service', async () => {
       if (!context.config.vmServiceUri) return { status: 'warn', detail: 'Set vmServiceUri to inspect a running session.' };

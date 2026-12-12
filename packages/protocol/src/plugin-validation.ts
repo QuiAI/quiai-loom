@@ -154,9 +154,10 @@ export function parseLoomPluginManifest(value: unknown): LoomPluginManifest {
 export function parsePluginDoctorChecks(value: unknown): PluginDoctorCheck[] {
   const keys = new Set<string>();
   if (!Array.isArray(value) || !value.length || value.some((item: unknown) => {
-    if (!object(item) || !hasOnly(item, ['key', 'label', 'status', 'version', 'detail', 'installCmd'])
+    if (!object(item) || !hasOnly(item, ['key', 'label', 'status', 'version', 'detail', 'installCmd', 'missingRequired'])
       || !text(item.key) || !KEY.test(item.key) || keys.has(item.key)
       || !text(item.label) || !oneOf(['pass', 'warn', 'fail'], item.status)
+      || (item.missingRequired !== undefined && (item.status !== 'fail' || !oneOf(['component', 'configuration'], item.missingRequired)))
       || ['version', 'detail', 'installCmd'].some((key) => item[key] !== undefined && !text(item[key]))) return true;
     keys.add(item.key);
     return false;

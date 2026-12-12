@@ -39,6 +39,18 @@ test('impact includes tracked build and target callers while omitting ignored ou
   assert.equal(result.incomplete, false);
 });
 
+test('an obsolete worktree registration is reported without scanning or pruning it', async t => {
+  const { tmp, repo, git } = fixture(t);
+  git(repo, 'commit', '--allow-empty', '-m', 'base');
+  const tree = path.join(tmp, 'stale');
+  git(repo, 'worktree', 'add', '-b', 'stale', tree);
+  fs.unlinkSync(path.join(tree, '.git'));
+  const report = await scanBranchFileOverlaps(repo, parsePorcelainV1Z);
+  assert.equal(report.incomplete, true);
+  assert.ok(report.warnings.some(message => message.includes('工作树登记已失效') && message.endsWith('stale')));
+  assert.match(git(repo, 'worktree', 'list', '--porcelain'), /prunable/);
+});
+
 test('committed renames on trunk-based branches overlap edits at the old path', async t => {
   const { tmp, repo, git } = fixture(t);
   fs.writeFileSync(path.join(repo, 'old.ts'), 'base');

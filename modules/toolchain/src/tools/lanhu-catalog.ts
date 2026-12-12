@@ -1,6 +1,8 @@
 import type { PluginRuntimeContext } from '@shadow/protocol';
 import {
   cancelLanhuQueue,
+  confirmLanhuBlank,
+  LanhuDeferredError,
   enqueueLanhuSelectedPages,
   getLanhuCatalogState,
   pullLanhuSelectedPages,
@@ -14,13 +16,14 @@ import type { LanhuPage } from './lanhu-reader.js';
 
 export interface LanhuCatalogParams {
   alias: string;
-  action: 'get' | 'sync' | 'select' | 'pull' | 'refresh' | 'enqueue' | 'enqueue-refresh' | 'retry-failed' | 'cancel' | 'page';
+  action: 'get' | 'sync' | 'select' | 'pull' | 'refresh' | 'enqueue' | 'enqueue-refresh' | 'retry-failed' | 'confirm-blank' | 'cancel' | 'page';
   selectedUrls?: string[];
   pageUrl?: string;
 }
 
 interface CatalogHost {
-  run<T>(action: string, task: (ctx: PluginRuntimeContext) => Promise<T>): Promise<T>;
+  syncBlocked?: 'disabled' | 'circuit_open' | 'unavailable';
+  run<T>(action: string, task: (ctx: PluginRuntimeContext) => Promise<T>, batchSize?: number): Promise<T>;
   sync(ctx: PluginRuntimeContext): Promise<LanhuCatalogPage[]>;
   fetch(
     ctx: PluginRuntimeContext, targets: Parameters<LanhuBatchFetcher>[0],
@@ -28,8 +31,12 @@ interface CatalogHost {
   ): Promise<LanhuPage[]>;
 }
 
+function checkBatchSignal(signal: AbortSignal) {
+  if (signal.aborted) throw new LanhuDeferredError('本次蓝湖拉取超时，已保留本地内容，可手动重试未完成页。');
+}
+
 function queueOperation<T>(
-  host: CatalogHost, action: string,
+  host: CatalogHost, action: string, batchSize: number,
   enqueue: (ctx: PluginRuntimeContext, track: (completion: Promise<LanhuPullResult>) => void) => T,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -38,7 +45,7 @@ function queueOperation<T>(
       const accepted = enqueue(ctx, pending => { completion = pending; });
       resolve(accepted);
       await completion;
-    }).catch(reject);
+    }, batchSize).catch(reject);
   });
 }
 
@@ -46,13 +53,14 @@ export async function manageCatalog(projectDir: string, address: string, params:
   if (params.action === 'get') {
     const state = getLanhuCatalogState(projectDir, address);
     const failedCount = state.catalog?.failedPages?.length ?? 0;
-    const syncedCount = state.catalog?.pages.filter(p => Boolean(p.syncedAt)).length ?? 0;
+    const syncedCount = state.catalog?.pages.filter(p => p.syncedAt && !p.blankConfirmedBy).length ?? 0;
+    const confirmedCount = state.catalog?.pages.filter(p => p.blankConfirmedBy === 'user').length ?? 0;
     const compactText = state.queue?.running
       ? `正在队列拉取：${state.queue.completed} / ${state.queue.total} 页${state.queue.currentTitle ? `（${state.queue.currentTitle}）` : ''}…`
       : state.catalog
-        ? `已同步 ${syncedCount} / ${state.catalog.pages.length} 页${failedCount ? '（' + failedCount + ' 页待重试）' : ''}。`
+        ? `已同步 ${syncedCount} / ${state.catalog.pages.length} 页${confirmedCount ? '，人工确认空白 ' + confirmedCount + ' 页' : ''}${failedCount ? '（' + failedCount + ' 页待重试）' : ''}。`
         : '尚未同步蓝湖目录。';
-    return { ...state, compactText };
+    return { ...state, compactText, ...(host.syncBlocked && { syncBlocked: host.syncBlocked }) };
   }
   if (params.action === 'sync') {
     const saved = await host.run('catalog:sync', ctx => syncLanhuCatalog(projectDir, address, () => host.sync(ctx)));
@@ -62,6 +70,12 @@ export async function manageCatalog(projectDir: string, address: string, params:
     const saved = updateLanhuSelection(projectDir, address, params.selectedUrls ?? []);
     return { ...saved, queue: null, compactText: `已保存勾选 ${saved.catalog.selectedUrls.length} 个页面。` };
   }
+  if (params.action === 'confirm-blank') {
+    if (!Array.isArray(params.selectedUrls) || params.selectedUrls.length !== 1 || typeof params.selectedUrls[0] !== 'string') {
+      throw new Error('请指定一个要确认的空白页面。');
+    }
+    return { ...confirmLanhuBlank(projectDir, address, params.selectedUrls[0]), compactText: '已在本地标记为人工确认空白页。' };
+  }
   if (params.action === 'cancel') {
     const state = cancelLanhuQueue(projectDir, address);
     return { ...state, compactText: '已请求停止拉取队列，已保存已完成页面。' };
@@ -69,7 +83,8 @@ export async function manageCatalog(projectDir: string, address: string, params:
   if (params.action === 'page') {
     if (!params.pageUrl) throw new Error('请指定要查看的蓝湖页面地址。');
     const page = readLanhuCachedPage(projectDir, address, params.pageUrl);
-    return { page, compactText: page?.blank && page.body === '' ? '已确认空白页（0 字）' : page?.body ?? '该页面尚未拉取到本地。' };
+    const blankText = page?.blankConfirmedBy === 'user' ? '人工确认空白页（0 字）' : '已确认空白页（0 字）';
+    return { page, compactText: page?.blank && page.body === '' ? blankText : page?.body ?? '该页面尚未拉取到本地。' };
   }
   const runBatch = (ctx: PluginRuntimeContext): LanhuBatchFetcher => async (
     targets: Array<{ title: string; url: string }>,
@@ -77,14 +92,20 @@ export async function manageCatalog(projectDir: string, address: string, params:
     onPage: Parameters<LanhuBatchFetcher>[2],
     shouldAbort: () => boolean,
   ) => {
-    const fetched = await host.fetch(
-      ctx,
-      targets,
-      started,
-      item => onPage({ ...item, at: Date.now() }),
-      shouldAbort,
-    );
-    return fetched.map(item => ({ ...item, at: Date.now() }));
+    const pending = new Set(targets.map(item => item.url));
+    try {
+      const fetched = await host.fetch(ctx, targets, started, item => {
+        checkBatchSignal(ctx.signal);
+        onPage({ ...item, at: Date.now() });
+        if (pending.delete(item.url)) ctx.reportProgress?.();
+      }, () => ctx.signal.aborted || shouldAbort());
+      checkBatchSignal(ctx.signal);
+      return fetched.map(item => ({ ...item, at: Date.now() }));
+    } catch (error) {
+      // Closing the browser on timeout can surface a secondary page.goto error.
+      checkBatchSignal(ctx.signal);
+      throw error;
+    }
   };
   const action = params.action;
   if (action === 'enqueue' || action === 'enqueue-refresh' || action === 'retry-failed') {
@@ -93,7 +114,9 @@ export async function manageCatalog(projectDir: string, address: string, params:
     if (current.catalog && current.queue?.running) {
       return { ...current, compactText: `拉取队列正在执行中（${current.queue.completed} / ${current.queue.total}）。` };
     }
-    return queueOperation(host, action, (ctx, track) => {
+    const batchSize = action === 'retry-failed' && !params.selectedUrls?.length
+      ? current.catalog?.failedPages?.length ?? 0 : new Set(params.selectedUrls).size;
+    return queueOperation(host, action, batchSize, (ctx, track) => {
       const res = action === 'retry-failed'
         ? retryFailedLanhuPages(projectDir, address, runBatch(ctx), params.selectedUrls, track)
         : enqueueLanhuSelectedPages(projectDir, address, params.selectedUrls ?? [], runBatch(ctx),
@@ -107,7 +130,7 @@ export async function manageCatalog(projectDir: string, address: string, params:
   if (action === 'pull' || action === 'refresh') {
     const result = await host.run('catalog:' + action, ctx => pullLanhuSelectedPages(
       projectDir, address, params.selectedUrls ?? [], runBatch(ctx), { skipCached: action === 'pull' },
-    ));
+    ), new Set(params.selectedUrls).size);
     return { ...result, compactText: result.message || `已拉取并保存 ${result.pulledCount} 个页面。` };
   }
   throw new Error('未知的蓝湖目录操作。');

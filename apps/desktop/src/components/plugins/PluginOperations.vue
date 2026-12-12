@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { pluginIcon } from './pluginIcons';
+import { failureReason } from './pluginHealth';
 import { computed, shallowRef, useTemplateRef, watch } from 'vue';
-import { SAlert, SButton, SCard, SEmpty, SInput, SSelect, STag } from '@vean/ui';
-import type { MarketplaceSnapshot } from '../../services/pluginMarketplaceApi';
-import { formatBytes, runtimeAction, runtimeStates } from '../../modules/pluginMarketplace';
+import { SAlert, SButton, SCard, SEmpty, SIcon, SInput, SSelect, SSwitch } from '@vean/ui';
+import type { MarketplaceSnapshot, PluginCall } from '../../services/pluginMarketplaceApi';
+import { formatBytes, lanhuStorageError, runtimeAction, runtimeStates } from '../../modules/pluginMarketplace';
 
 const props = defineProps<{ snapshot: MarketplaceSnapshot; busy: boolean }>();
 const emit = defineEmits<{
   logs: [id: string];
+  open: [id: string, view: 'details'];
   action: [id: string, action: 'restart' | 'recover'];
 }>();
 
@@ -18,19 +20,23 @@ const sort = shallowRef<'name' | 'latency'>('name');
 const callFilter = shallowRef('');
 const callStatus = shallowRef('all');
 const autoScroll = shallowRef(true);
-const ignoredCalls = shallowRef<string[]>([]);
+const ignoredCalls = shallowRef(new Set<string>());
 const callStream = useTemplateRef<HTMLElement>('callStream');
 const callStatuses = [
   { label: '全部级别', value: 'all' }, { label: '成功', value: 'success' },
   { label: '失败', value: 'failure' }, { label: '已拦截', value: 'blocked' },
 ];
+// IPC call IDs are positions in the newest-first list and change with each new call.
+function callKey({ timestamp, caller, pluginName, tool, durationMs, status: outcome, summary }: PluginCall) {
+  return JSON.stringify([timestamp, caller, pluginName, tool, durationMs, outcome, summary]);
+}
 const calls = computed(() => {
   const term = callFilter.value.trim().toLowerCase();
-  return props.snapshot.calls.filter(call => !ignoredCalls.value.includes(call.id)
+  return props.snapshot.calls.filter(call => !ignoredCalls.value.has(callKey(call))
     && (callStatus.value === 'all' || callStatus.value === call.status)
     && [call.caller, call.pluginName, call.tool, call.summary ?? ''].some(value => value.toLowerCase().includes(term)));
 });
-watch(calls, () => {
+watch([() => calls.value[0] && callKey(calls.value[0]), autoScroll], () => {
   if (autoScroll.value && callStream.value) callStream.value.scrollTop = 0;
 }, { flush: 'post' });
 
@@ -56,10 +62,10 @@ const counts = computed(() => {
 const cards = computed(() => {
   const { total, active, ready, isolated, bytes } = counts.value;
   return [
-    { label: '已启用插件', value: active + ' / ' + total, note: '已启用 / 目录总数', sample: active, tone: 'success' },
-    { label: '健康率', value: active ? Math.round(ready / active * 100) + '%' : '—', note: '运行中及空闲 / 已启用', sample: active ? ready / active : null, tone: 'success' },
-    { label: '熔断隔离', value: isolated, note: '当前已熔断插件', sample: isolated, tone: 'neutral' },
-    { label: '影子缓存', value: formatBytes(bytes), note: '插件外置缓存占用', sample: bytes, tone: 'cache' },
+    { label: '已启用插件', value: active + ' / ' + total, note: '已启用 / 全部插件', sample: active, tone: 'neutral' },
+    { label: '运行健康率', value: active ? Math.round(ready / active * 100) + '%' : '—', note: '运行中及空闲 / 已启用', sample: active ? ready / active : null, tone: 'success' },
+    { label: '已熔断', value: isolated, note: '当前已隔离的插件数', sample: isolated, tone: isolated ? 'destructive' : 'neutral' },
+    { label: '外置缓存', value: formatBytes(bytes), note: '插件外置缓存占用', sample: bytes, tone: 'neutral' },
   ];
 });
 const samples = shallowRef<(number | null)[][]>([]);
@@ -75,6 +81,7 @@ function sparkline(index: number) {
   const max = Math.max(...numeric);
   return numeric.map((value, i) => (100 * i / (numeric.length - 1)) + ',' + (max === min ? 14 : 24 - 20 * (value - min) / (max - min))).join(' ');
 }
+const metrics = computed(() => cards.value.map((card, index) => ({ ...card, points: sparkline(index) })));
 const statusOptions = [{ label: '全部状态', value: 'all' }, ...Object.entries(runtimeStates).map(([value, info]) => ({ label: info.label, value }))];
 const modeOptions = [
   { label: '全部模式', value: 'all' },
@@ -86,7 +93,11 @@ const rows = computed(() => props.snapshot.plugins.filter(plugin =>
   && [plugin.name, plugin.id].some(value => value.toLowerCase().includes(search.value.trim().toLowerCase())),
 ).sort((a, b) => Number(b.enabled) - Number(a.enabled)
   || (sort.value === 'latency' ? (a.latestMs ?? Number.MAX_VALUE) - (b.latestMs ?? Number.MAX_VALUE) : a.name.localeCompare(b.name, 'zh-CN'))
-).map(plugin => ({ plugin, state: runtimeStates[plugin.status], action: runtimeAction(plugin) })));
+).map(plugin => ({
+  plugin, state: runtimeStates[plugin.status], action: lanhuStorageError(plugin) ? null : runtimeAction(plugin),
+  detail: lanhuStorageError(plugin) ? '快照缓存需要核对' :
+    plugin.status === 'degraded' || plugin.status === 'circuit_open' ? failureReason(plugin) : undefined,
+})));
 const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 function formatTime(timestamp: string) {
   const date = new Date(timestamp);
@@ -98,16 +109,15 @@ function duration(ms: number | null) {
 </script>
 
 <template>
-  <dl class="loom-metrics marketplace-kpis" aria-label="插件运行指标">
-    <div v-for="(card, index) in cards" :key="card.label">
+  <dl class="marketplace-kpis" aria-label="插件运行指标">
+    <div v-for="card in metrics" :key="card.label" :title="card.note" :data-tone="card.tone">
       <dt>{{ card.label }}</dt>
-      <dd>{{ card.value }}</dd>
-      <small>{{ card.note }}</small>
-      <svg v-if="sparkline(index)" class="marketplace-spark" :data-tone="card.tone" viewBox="0 0 100 28" preserveAspectRatio="none"
-        role="img" :aria-label="card.label + '本次查看期间的变化'">
-        <polyline :points="sparkline(index)" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" />
-      </svg>
-      <small v-else class="marketplace-spark-empty">等待趋势采样</small>
+      <dd>{{ card.value }}
+        <svg v-if="card.points" class="marketplace-spark" viewBox="0 0 100 28" preserveAspectRatio="none"
+          role="img" :aria-label="card.label + '本次查看期间的变化'">
+          <polyline :points="card.points" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" />
+        </svg>
+      </dd>
     </div>
   </dl>
 
@@ -115,17 +125,19 @@ function duration(ms: number | null) {
     <template #header>
       <div class="marketplace-section-heading marketplace-runtime-header">
         <div class="marketplace-row">
-          <h2>插件运行态监控</h2>
-          <STag size="md" color="secondary" variant="soft">已启用 {{ enabled.length }} 个</STag>
+          <h2>插件状态</h2>
+          <small>{{ rows.length }} 项</small>
         </div>
         <div class="marketplace-row marketplace-runtime-filters">
-          <SInput v-model="search" size="sm" class="marketplace-runtime-search" clearable placeholder="搜索插件…"
-            :control-props="{ 'aria-label': '筛选运行中的插件' }" />
-          <SSelect class="marketplace-runtime-select" :model-value="status" :items="statusOptions" :trigger-props="{ 'aria-label': '筛选运行状态' }" size="sm"
+          <SInput v-model="search" size="sm" class="marketplace-runtime-search" clearable placeholder="搜索插件"
+            :control-props="{ 'aria-label': '筛选运行中的插件' }">
+            <template #leading><SIcon :icon="pluginIcon('lucide:search')" aria-hidden="true" /></template>
+          </SInput>
+          <SSelect :show-trigger-icon="false" class="marketplace-runtime-select" :model-value="status" :items="statusOptions" :trigger-props="{ 'aria-label': '筛选运行状态' }" size="sm"
             @update:model-value="status = String($event ?? 'all')" />
-          <SSelect class="marketplace-runtime-select" :model-value="mode" :items="modeOptions" :trigger-props="{ 'aria-label': '筛选运行模式' }" size="sm"
+          <SSelect :show-trigger-icon="false" class="marketplace-runtime-select marketplace-mode-select" :model-value="mode" :items="modeOptions" :trigger-props="{ 'aria-label': '筛选运行模式' }" size="sm"
             @update:model-value="mode = String($event ?? 'all')" />
-          <SSelect class="marketplace-runtime-select" :model-value="sort" size="sm" :trigger-props="{ 'aria-label': '运行时排序' }"
+          <SSelect :show-trigger-icon="false" class="marketplace-runtime-select" :model-value="sort" size="sm" :trigger-props="{ 'aria-label': '运行时排序' }"
             :items="[{ value: 'name', label: '按名称' }, { value: 'latency', label: '按延迟' }]"
             @update:model-value="sort = $event ?? 'name'" />
         </div>
@@ -141,15 +153,20 @@ function duration(ms: number | null) {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="{ plugin, state, action } in rows" :key="plugin.id">
-            <th scope="row">{{ plugin.name }} <code>{{ plugin.id }}</code></th>
-            <td><STag color="secondary" size="md" variant="soft">{{ plugin.mode }}</STag></td>
-            <td><STag :color="state.color" size="md" variant="soft" class="marketplace-status" :title="plugin.statusDetail">{{ state.label }}</STag></td>
+          <tr v-for="{ plugin, state, action, detail } in rows" :key="plugin.id">
+            <th scope="row">
+              <SButton variant="ghost" size="sm" color="secondary" class="marketplace-row-link"
+                :disabled="busy" :title="plugin.id" :aria-description="plugin.lastError?.message || detail"
+                @click="emit('open', plugin.id, 'details')">{{ plugin.name }}</SButton>
+              <small v-if="detail" class="marketplace-diagnosis" :title="plugin.lastError?.message || detail">{{ detail }}</small>
+            </th>
+            <td><code>{{ plugin.mode }}</code></td>
+            <td><span :data-tone="state.color" class="marketplace-status" :title="detail">{{ state.label }}</span></td>
             <td class="marketplace-numeric">{{ duration(plugin.latestMs) }} / {{ duration(plugin.p50Ms) }}</td>
             <td class="marketplace-numeric">{{ formatBytes(plugin.cacheBytes) }}</td>
             <td>
               <div class="marketplace-actions">
-                <SButton variant="outline" color="secondary" size="sm" :disabled="busy" :aria-label="`${plugin.name} 日志`" @click="emit('logs', plugin.id)">日志</SButton>
+                <SButton variant="ghost" color="secondary" size="sm" :disabled="busy" :aria-label="`${plugin.name} 日志`" @click="emit('logs', plugin.id)">日志</SButton>
                 <SButton v-if="action" variant="outline" color="secondary" size="sm" :disabled="busy" @click="emit('action', plugin.id, action.action)">{{ action.label }}</SButton>
               </div>
             </td>
@@ -161,14 +178,14 @@ function duration(ms: number | null) {
 
   <SCard :scrollable="false" class="marketplace-call-panel">
     <template #header>
-      <div class="panel-heading">
-        <h2>实时 AI 工具调用流</h2>
-        <div class="inline-group">
-          <SInput v-model="callFilter" size="sm" placeholder="筛选调用…" :control-props="{ 'aria-label': '搜索工具调用' }" />
-          <SSelect :items="callStatuses" :model-value="callStatus" size="sm" :trigger-props="{ 'aria-label': '筛选调用级别' }"
+      <div class="marketplace-section-heading marketplace-runtime-header">
+        <h2>AI 工具调用</h2>
+        <div class="marketplace-row marketplace-runtime-filters">
+          <SInput v-model="callFilter" size="sm" class="marketplace-runtime-search" clearable placeholder="筛选调用" :control-props="{ 'aria-label': '搜索工具调用' }" />
+          <SSelect :show-trigger-icon="false" class="marketplace-runtime-select" :items="callStatuses" :model-value="callStatus" size="sm" :trigger-props="{ 'aria-label': '筛选调用级别' }"
             @update:model-value="callStatus = String($event ?? 'all')" />
-          <SButton size="sm" variant="outline" :aria-pressed="autoScroll" @click="autoScroll = !autoScroll">自动滚动</SButton>
-          <SButton size="sm" variant="outline" :disabled="!snapshot.calls.length" @click="ignoredCalls = snapshot.calls.map(call => call.id)">清空视图</SButton>
+          <label class="marketplace-row">自动滚动 <SSwitch v-model="autoScroll" size="sm" aria-label="自动滚动" /></label>
+          <SButton size="sm" variant="ghost" color="secondary" :disabled="!calls.length" @click="ignoredCalls = new Set(snapshot.calls.map(callKey))">清空视图</SButton>
           <SButton size="sm" variant="outline" :disabled="!calls.length" @click="downloadCalls">下载</SButton>
         </div>
       </div>
@@ -182,11 +199,11 @@ function duration(ms: number | null) {
         <tbody>
           <tr v-for="call in calls" :key="call.id" :title="call.summary">
             <td><time :datetime="call.timestamp">{{ formatTime(call.timestamp) }}</time></td>
-            <td><STag size="md" color="secondary" variant="soft">{{ call.caller }}</STag></td>
+            <td>{{ call.caller }}</td>
             <td>{{ call.pluginName }}</td>
             <td><code>{{ call.tool }}</code></td>
             <td>{{ duration(call.durationMs) }}</td>
-            <td><STag size="md" :color="call.status === 'success' ? 'success' : 'destructive'" variant="soft">{{ call.status === 'success' ? '成功' : call.status === 'blocked' ? '已拦截' : '失败' }}</STag></td>
+            <td><span class="marketplace-status" :data-tone="call.status === 'success' ? 'success' : 'destructive'">{{ call.status === 'success' ? '成功' : call.status === 'blocked' ? '已拦截' : '失败' }}</span></td>
           </tr>
         </tbody>
       </table>

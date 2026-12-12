@@ -1,4 +1,5 @@
-import { pluginIssue } from '../modules/pluginMarketplace';
+import { marketState } from '../modules/pluginMarketplace';
+import { globalPluginMode } from '@shadow/protocol';
 import { computed, shallowRef, watch } from 'vue';
 import {
   createPluginMarketplaceApi,
@@ -7,16 +8,23 @@ import {
 } from '../services/pluginMarketplaceApi';
 import { metaFor, registeredPresetIds, type RolePreset } from '../modules/pluginCatalogMeta';
 
-export function usePluginMarketplace(projectRoot: () => string, api = createPluginMarketplaceApi()) {
+export type TabArrangement = 'pin' | 'up' | 'down';
+
+export function usePluginMarketplace(projectRoot: () => string | undefined, api = createPluginMarketplaceApi()) {
   const result = shallowRef<Pick<MarketplaceResult, 'source' | 'snapshot'> | null>(null);
   const busy = shallowRef(false);
   const error = shallowRef('');
   const plugins = computed(() => result.value?.snapshot.plugins ?? []);
-  const workspaceTabs = computed(() => plugins.value.flatMap(plugin => {
+  const runtimePlugins = computed(() => projectRoot() ? plugins.value
+    : plugins.value.filter(plugin => globalPluginMode(plugin.id) === 'tool'));
+  const workspaceTabs = computed(() => runtimePlugins.value.flatMap(plugin => {
+    if (!plugin.enabled) return [];
     const meta = metaFor(plugin.id);
-    if (plugin.enabled && !meta && plugin.navSlot) return [{ id: 'plugin/' + plugin.navSlot.route, label: plugin.navSlot.title, notice: pluginIssue(plugin)?.label }];
-    return plugin.enabled && meta?.surface === 'tab' && meta.page
-      ? [{ id: meta.page, label: meta.label, notice: pluginIssue(plugin)?.label }] : [];
+    const state = marketState(plugin);
+    const notice = state.attention ? state.label : undefined;
+    if (!meta && plugin.navSlot) return [{ id: 'plugin/' + plugin.navSlot.route, label: plugin.navSlot.title, notice }];
+    return meta?.surface === 'tab' && meta.page
+      ? [{ id: meta.page, label: meta.label, notice }] : [];
   }));
   const pins = shallowRef<string[]>([]);
   const order = shallowRef<string[]>([]);
@@ -24,15 +32,15 @@ export function usePluginMarketplace(projectRoot: () => string, api = createPlug
     const ids = [...pins.value, ...order.value, ...workspaceTabs.value.map(t => t.id)];
     return [...workspaceTabs.value].sort((a,b) => ids.indexOf(a.id) - ids.indexOf(b.id));
   });
-  function arrange(id: string, action: 'pin' | 'left' | 'right') {
+  function arrange(id: string, action: TabArrangement) {
     if (action === 'pin') {
       pins.value = pins.value.includes(id) ? pins.value.filter(p => p !== id) : [id, ...pins.value];
       return;
     }
     const pinned = pins.value.includes(id);
-    const list = sortedTabs.value.filter(t => pins.value.includes(t.id) === pinned).map(t => t.id);
+    const list = sortedTabs.value.filter(t => !t.id.startsWith('sources-') && pins.value.includes(t.id) === pinned).map(t => t.id);
     const index = list.indexOf(id);
-    const other = index + (action === 'left' ? -1 : 1);
+    const other = index + (action === 'up' ? -1 : 1);
     if (index < 0 || other < 0 || other >= list.length) return;
     [list[index], list[other]] = [list[other], list[index]];
     const pref = pinned ? pins : order;
@@ -43,12 +51,13 @@ export function usePluginMarketplace(projectRoot: () => string, api = createPlug
   let workspaceGeneration = 0;
 
   async function run(operation: MarketplaceOperation): Promise<MarketplaceResult | undefined> {
-    if (busy.value) return;
+    const root = projectRoot();
+    if (root === undefined || busy.value) return;
     const current = ++generation;
     busy.value = true;
     error.value = '';
     try {
-      const response = await api.request(projectRoot(), operation);
+      const response = await api.request(root, operation);
       if (current !== generation) return;
       result.value = { source: response.source, snapshot: response.snapshot };
       error.value = response.warning ?? '';
@@ -61,16 +70,16 @@ export function usePluginMarketplace(projectRoot: () => string, api = createPlug
   }
 
   function refresh() {
-    if (api.native && !projectRoot().trim()) return;
     return run({ action: 'snapshot' });
   }
 
   async function poll() {
-    if (polling || busy.value || result.value?.source !== 'ipc') return;
+    const root = projectRoot();
+    if (root === undefined || polling || busy.value || result.value?.source !== 'ipc') return;
     const current = generation;
     polling = true;
     try {
-      const response = await api.request(projectRoot(), { action: 'snapshot' });
+      const response = await api.request(root, { action: 'snapshot' });
       if (current === generation) {
         result.value = { source: response.source, snapshot: response.snapshot };
         error.value = '';
@@ -82,17 +91,18 @@ export function usePluginMarketplace(projectRoot: () => string, api = createPlug
     }
   }
 
-  watch(projectRoot, () => {
+  watch(projectRoot, root => {
     generation++;
     workspaceGeneration++;
     busy.value = false;
     result.value = null;
     error.value = '';
-    void refresh();
+    if (root !== undefined) void refresh();
   }, { immediate: true, flush: 'sync' });
 
   async function applyPreset(preset: RolePreset, append: boolean) {
-    if (busy.value) return false;
+    const root = projectRoot();
+    if (busy.value || !root) return false;
     const workspace = workspaceGeneration;
     const targets = new Set(registeredPresetIds(preset, plugins.value));
     if (preset.plugins.length && !targets.size) return true;
@@ -110,7 +120,7 @@ export function usePluginMarketplace(projectRoot: () => string, api = createPlug
         if (workspace !== workspaceGeneration) return false;
         if (plugin.enabled && failures.length) break;
         try {
-          const response = await api.request(projectRoot(), { action: 'set-enabled', pluginId: plugin.id, enabled: !plugin.enabled });
+          const response = await api.request(root, { action: 'set-enabled', pluginId: plugin.id, enabled: !plugin.enabled });
           if (workspace !== workspaceGeneration) return false;
           result.value = { source: response.source, snapshot: response.snapshot };
           if (response.warning) failures.push(plugin.name + ' · ' + response.warning);
@@ -126,8 +136,12 @@ export function usePluginMarketplace(projectRoot: () => string, api = createPlug
     }
   }
 
-  const sentry = (action: string, input?: Record<string, string>) => api.sentry(projectRoot(), action, input);
-  return { sentry, pins, order, sortedTabs, arrange, applyPreset, result, plugins, workspaceTabs, busy, error, run, refresh, poll, needsProject: computed(() => api.native && !projectRoot().trim()) };
+  const sentry = async (action: string, input?: Record<string, string>) => {
+    const root = projectRoot();
+    if (root === undefined) throw new Error('插件管理范围已变更，请重新打开。');
+    return api.sentry(root, action, input);
+  };
+  return { sentry, pins, order, sortedTabs, arrange, applyPreset, result, plugins, runtimePlugins, workspaceTabs, busy, error, run, refresh, poll, needsProject: computed(() => !projectRoot()) };
 }
 
 export type PluginMarketplace = ReturnType<typeof usePluginMarketplace>;

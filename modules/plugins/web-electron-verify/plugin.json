@@ -3,7 +3,7 @@
   "id": "web-electron-verify",
   "name": "Web / Electron 验证",
   "version": "0.4.0",
-  "description": "附着 Chromium 或 Electron 的 CDP 端口，将截图、控制台、网络错误和 DOM 现场保存到影子缓存。",
+  "description": "自动连接本机 Chromium 或 Electron 调试实例，将截图、控制台、网络错误和 DOM 保存到影子缓存。",
   "category": "dev-diagnostics",
   "tags": [
     "web",
@@ -23,9 +23,9 @@
   "configSchema": [
     {
       "key": "cdpEndpoint",
-      "label": "CDP 地址",
+      "label": "固定 CDP 地址（选填）",
       "type": "string",
-      "default": "http://127.0.0.1:9222"
+      "default": ""
     },
     {
       "key": "preferCliOverMcp",

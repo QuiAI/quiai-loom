@@ -12,12 +12,19 @@ function identifier(value) {
   return value;
 }
 
-export async function createTableRequest({ config, signal, cachePath } = {}) {
+export async function createTableRequest({ config, signal, cachePath, reportProgress } = {}) {
+  const bindRequest = request => Object.assign(async (...args) => {
+    signal?.throwIfAborted();
+    const result = await request(...args);
+    signal?.throwIfAborted();
+    reportProgress?.();
+    return result;
+  }, { cachePath });
   const auth = workspaceCredentials(config);
   const run = (args, options) => runLarkCli(args, { cwd: cachePath, ...options, signal });
   const cli = (method, route, options) => larkRequest(method, route, options, run);
   if (auth.mode === 'lark-cli' || (auth.mode === 'auto' && (await getLarkCliStatus(run)).loggedIn)) {
-    return Object.assign(cli, { cachePath });
+    return bindRequest(cli);
   }
   let token;
   if (auth.mode === 'auto') token = await resolveAccessToken();
@@ -55,7 +62,7 @@ export async function createTableRequest({ config, signal, cachePath } = {}) {
     if (result.code !== 0) throw new Error(`飞书 API 返回错误（${result.code}）：${result.msg || '请求失败'}`);
     return result.data;
   };
-  return Object.assign(request, { cachePath });
+  return bindRequest(request);
 }
 
 export async function resolveTable(request, rawUrl) {

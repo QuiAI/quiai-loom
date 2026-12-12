@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, shallowRef, useId, watch } from 'vue';
-import { SAlert, SButton, SCard, SClipboard, SEmpty, SInput, SLabel, SSelect, SSwitch, STable, STag, STextarea, type TableColumn } from '@vean/ui';
+import { SAlert, SButton, SCard, SClipboard, SDialog, SEmpty, SInput, SLabel, SSelect, SSwitch, STable, STag, STextarea, type TableColumn } from '@vean/ui';
 import type { FeishuTaskDetail, FeishuTaskStatus, FeishuTaskSummary } from '@shadow/protocol';
 import { postFeishuTaskComment, readFeishuTasks, type FeishuSessionState } from '../composables/useShadowBridge';
 
@@ -185,14 +185,14 @@ async function saveSetting(value: boolean) {
 function openTask(event: MouseEvent, task: FeishuTaskSummary) {
   const target = event.currentTarget;
   opener = target instanceof HTMLButtonElement ? target
-    : target instanceof HTMLElement ? target.querySelector('button') ?? undefined : undefined;
+    : target instanceof HTMLElement ? target.querySelector<HTMLElement>('.task-title-button') ?? undefined : undefined;
   selected.value = task;
 }
 
 async function closeTask() {
   selected.value = undefined;
   await nextTick();
-  opener?.focus();
+  opener?.focus({ preventScroll: true });
 }
 
 async function sendComment() {
@@ -243,10 +243,9 @@ watch(selected, async (task, _, onCleanup) => {
 </script>
 
 <template>
-  <div class="loom-master-detail">
   <SCard :scrollable="false" split :header-props="{ class: 'panel-heading' }">
     <template #header>
-      <h2 class="panel-title">同步列表 ({{ matchingTasks.length }} 项)</h2>
+      <h2 class="panel-title">飞书任务 ({{ matchingTasks.length }} 项)</h2>
     </template>
     <div class="section-stack task-body">
       <div class="inline-group">
@@ -278,7 +277,7 @@ watch(selected, async (task, _, onCleanup) => {
           </template>
           <template #title="{ row }">
             <SButton class="task-title-button" size="sm" variant="link" fit-content
-              :aria-pressed="selected?.task_guid === row.task_guid" @click.stop="openTask($event, row)">{{ row.title || '未命名任务' }}</SButton>
+              aria-haspopup="dialog" @click.stop="openTask($event, row)">{{ row.title || '未命名任务' }}</SButton>
           </template>
           <template #status="{ row }">
             <STag size="sm" variant="soft" :color="row.status === 'completed' ? 'primary' : 'accent'">
@@ -293,14 +292,10 @@ watch(selected, async (task, _, onCleanup) => {
     </div>
   </SCard>
 
-  <SCard split :scrollable="false" class="task-detail-card">
-    <template #header>
-      <div class="loom-workspace-heading">
-        <div><div class="muted">详情面板</div><h2 v-if="selected" class="task-detail-heading">{{ taskTitle }}</h2></div>
-        <SButton v-if="selected" size="sm" variant="ghost" aria-label="关闭任务详情" @click="closeTask">收起</SButton>
-      </div>
-    </template>
-    <SEmpty v-if="!selected" size="sm" description="选择列表中的任务查看详情及评论。" />
+  <SDialog :open="Boolean(selected)" :title="taskTitle" class="feishu-task-popup loom-dialog"
+    :ui="{ content: 'feishu-task-popup-body', title: 'feishu-task-popup-title', footer: 'feishu-task-popup-footer' }"
+    :title-props="{ title: taskTitle }" :close-props="{ 'aria-label': '关闭任务详情' }"
+    @update:open="open => { if (!open) closeTask() }">
     <div v-if="selected" class="task-detail">
       <div class="task-reference">
         <span>{{ taskNumber ? '任务编号' : '任务 GUID' }}</span>
@@ -383,8 +378,10 @@ watch(selected, async (task, _, onCleanup) => {
         </details>
       </template>
     </div>
-  </SCard>
-  </div>
+    <template #footer>
+      <SButton size="sm" variant="outline" @click="closeTask">关闭</SButton>
+    </template>
+  </SDialog>
 </template>
 
 <style scoped>
@@ -443,6 +440,7 @@ watch(selected, async (task, _, onCleanup) => {
 }
 :global(.feishu-task-popup-body) {
   min-block-size: 0;
+  overflow-y: auto;
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
   padding: 0.25rem;

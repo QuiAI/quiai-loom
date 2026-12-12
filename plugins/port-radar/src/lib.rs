@@ -1,7 +1,75 @@
 use shadow_core::json::escape_json_string;
 use shadow_core::plugin::output;
+#[cfg(any(windows, test))]
+use std::collections::HashMap;
 use std::process::{Command, Output};
 use std::time::Instant;
+
+/// Process names are optional. Take a local Tool Help snapshot instead of waiting
+/// for tasklist to collect session and memory details for every process.
+#[cfg(windows)]
+fn process_names(deadline: Instant) -> HashMap<u32, String> {
+    use std::os::windows::io::{AsRawHandle, HandleOrInvalid, OwnedHandle, RawHandle};
+
+    const TH32CS_SNAPPROCESS: u32 = 2;
+
+    // PROCESSENTRY32W from tlhelp32.h. The heap ID is pointer-sized on both ABIs.
+    #[repr(C)]
+    struct ProcessEntry {
+        size: u32,
+        usage: u32,
+        pid: u32,
+        default_heap: usize,
+        module: u32,
+        threads: u32,
+        parent: u32,
+        priority: i32,
+        flags: u32,
+        exe: [u16; 260],
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> RawHandle;
+        fn Process32FirstW(snapshot: RawHandle, entry: *mut ProcessEntry) -> i32;
+        fn Process32NextW(snapshot: RawHandle, entry: *mut ProcessEntry) -> i32;
+    }
+
+    let mut names = HashMap::new();
+    if Instant::now() >= deadline {
+        return names;
+    }
+    // SAFETY: The API returns an owned handle or INVALID_HANDLE_VALUE.
+    let snapshot = unsafe {
+        HandleOrInvalid::from_raw_handle(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0))
+    };
+    let Ok(snapshot) = OwnedHandle::try_from(snapshot) else {
+        return names;
+    };
+    // SAFETY: ProcessEntry contains only integers. The initialized buffer is
+    // writable for the reported size and the snapshot lives through enumeration.
+    let mut entry: ProcessEntry = unsafe { std::mem::zeroed() };
+    entry.size = std::mem::size_of::<ProcessEntry>() as u32;
+    let mut found = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) };
+    while found != 0 && Instant::now() < deadline {
+        let end = entry
+            .exe
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.exe.len());
+        if end > 0 {
+            names.insert(entry.pid, String::from_utf16_lossy(&entry.exe[..end]));
+        }
+        found = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
+    }
+    names
+}
+
+#[cfg(any(windows, test))]
+fn listener_name(names: &HashMap<u32, String>, pid: u32) -> &str {
+    let fallback = if pid == 4 { "System" } else { "unknown" };
+    names.get(&pid).map(String::as_str).unwrap_or(fallback)
+}
 
 /// 1. 端口与僵尸进程雷达：扫描当前监听的开发端口
 pub fn scan_listening_ports(deadline: Instant) -> Result<String, String> {
@@ -35,37 +103,14 @@ pub fn scan_listening_ports(deadline: Instant) -> Result<String, String> {
 
     #[cfg(windows)]
     {
-        use std::collections::{HashMap, HashSet};
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        use std::collections::HashSet;
 
-        let mut pid_names: HashMap<u32, String> = HashMap::new();
-        if let Ok(tl) = output(
-            Command::new("tasklist")
-                .args(["/FO", "CSV", "/NH"])
-                .creation_flags(CREATE_NO_WINDOW),
-            deadline,
-        ) {
-            let tl_text = String::from_utf8_lossy(&tl.stdout);
-            for line in tl_text.lines() {
-                // CSV format: "image.exe","1234","Console","1","12,345 K"
-                let parts: Vec<&str> = line.split("\",\"").collect();
-                if parts.len() >= 2 {
-                    let name = parts[0].trim_start_matches('"').trim();
-                    let pid_str = parts[1].trim_matches('"').trim();
-                    if let Ok(pid_num) = pid_str.parse::<u32>() {
-                        if !name.is_empty() {
-                            pid_names.insert(pid_num, name.to_string());
-                        }
-                    }
-                }
-            }
-        }
-
+        // Always give the required listener query its full budget.
         let output = listening_ports(deadline)?;
+        let pid_names = process_names(deadline);
         let text = String::from_utf8_lossy(&output.stdout);
         let mut seen: HashSet<(&str, u32)> = HashSet::new();
-        let mut parsed_rows: Vec<(u32, u32, String, String)> = Vec::new();
+        let mut parsed_rows = Vec::new();
 
         for line in text.lines() {
             if !line.contains("LISTENING") {
@@ -87,24 +132,17 @@ pub fn scan_listening_ports(deadline: Instant) -> Result<String, String> {
             if !seen.insert((addr, pid_num)) {
                 continue;
             }
-            let cmd_name = pid_names.get(&pid_num).cloned().unwrap_or_else(|| {
-                if pid_num == 4 {
-                    "System".to_string()
-                } else {
-                    "unknown".to_string()
-                }
-            });
-            parsed_rows.push((port_num, pid_num, cmd_name, addr.to_string()));
+            parsed_rows.push((port_num, pid_num, addr));
         }
 
-        parsed_rows.sort_by_key(|(port, pid, _, _)| (*port, *pid));
-        for (port_num, pid_num, cmd_name, addr) in parsed_rows {
+        parsed_rows.sort_by_key(|(port, pid, _)| (*port, *pid));
+        for (port_num, pid_num, addr) in parsed_rows {
             entries.push(format!(
                 r#"{{"command":{},"pid":{},"port":{},"address":{}}}"#,
-                escape_json_string(&cmd_name),
+                escape_json_string(listener_name(&pid_names, pid_num)),
                 pid_num,
                 port_num,
-                escape_json_string(&addr)
+                escape_json_string(addr)
             ));
         }
     }
@@ -187,6 +225,51 @@ fn listening_ports(deadline: Instant) -> Result<Output, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_scan_resolves_listener_owner() {
+        use shadow_core::json::parse_json;
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let exe = std::env::current_exe().unwrap();
+        let ports = scan_listening_ports(Instant::now() + Duration::from_secs(5)).unwrap();
+        let parsed = parse_json(&ports).unwrap();
+        let row = parsed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row.get("address").and_then(|v| v.as_str()) == Some(address.as_str()))
+            .unwrap();
+        assert_eq!(
+            row.get("pid").unwrap().as_u64(),
+            Some(std::process::id() as u64)
+        );
+        assert_eq!(
+            row.get("command").unwrap().as_str(),
+            exe.file_name().unwrap().to_str()
+        );
+    }
+
+    #[test]
+    fn missing_process_metadata_does_not_hide_listeners() {
+        #[cfg(windows)]
+        assert!(process_names(Instant::now()).is_empty());
+        let names = HashMap::new();
+        assert_eq!(listener_name(&names, 4), "System");
+        assert_eq!(listener_name(&names, 1234), "unknown");
+        let names = HashMap::from([(1234, "本地服务.exe".to_string())]);
+        assert_eq!(listener_name(&names, 1234), "本地服务.exe");
+    }
+
+    #[test]
+    fn expired_scan_still_reports_a_timeout() {
+        let error = scan_listening_ports(Instant::now()).unwrap_err();
+        assert!(error.contains("PLUGIN_TIMEOUT"));
+    }
 
     #[test]
     fn rejects_non_process_and_own_ids_without_signaling() {

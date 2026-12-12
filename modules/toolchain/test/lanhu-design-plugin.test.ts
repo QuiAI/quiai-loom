@@ -11,7 +11,7 @@ import { getLanhuCatalogState, LanhuRateLimit, readLanhuCachedPage, readLanhuSna
 import { PluginMarket } from '../src/plugins/market.js';
 import { saveConfiguredSource } from '../src/tools/sources-registry.js';
 import { ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
-import type { PluginRuntimeContext } from '@shadow/protocol';
+import type { PluginRuntimeContext, PluginStatusResult } from '@shadow/protocol';
 import type { BrowserContext } from 'playwright-core';
 
 const id = 'lanhu-design';
@@ -31,6 +31,12 @@ function fixture(t: TestContext) {
   return { market, project, projectDir };
 }
 
+async function readPluginStatus(market: PluginMarket): Promise<PluginStatusResult> {
+  const reply = await market.command({ command: 'plugin_status' });
+  assert.ok(reply.ok && 'plugins' in reply.result && Array.isArray(reply.result.plugins) && 'kpis' in reply.result);
+  return reply.result as PluginStatusResult;
+}
+
 test('Lanhu doctor masks credentials and status/clear includes migrated snapshots and screenshots', async t => {
   const { market, project, projectDir } = fixture(t);
   const legacy = path.join(projectDir, 'lanhu-snapshots');
@@ -38,9 +44,8 @@ test('Lanhu doctor masks credentials and status/clear includes migrated snapshot
   fs.writeFileSync(path.join(legacy, 'shots', 'old.png'), 'fixture screenshot');
   const key = createHash('sha256').update(address).digest('hex');
   fs.writeFileSync(path.join(legacy, key + '.json'), JSON.stringify({ at: 1, text: '旧版快照' }));
-  const status = await market.command({ command: 'plugin_status' });
-  assert.ok(status.ok && 'plugins' in status.result);
-  const plugin = status.result.plugins.find(item => item.id === id);
+  const status = await readPluginStatus(market);
+  const plugin = status.plugins.find(item => item.id === id);
   assert.ok(plugin && plugin.cacheBytes > 18);
   assert.equal(plugin.cachePath, path.join(projectDir, 'plugins', id));
   assert.equal(fs.existsSync(legacy), false);
@@ -48,8 +53,8 @@ test('Lanhu doctor masks credentials and status/clear includes migrated snapshot
   assert.match((await readLanhuSnapshot(projectDir, address, false, neverFetch)).compactText, /旧版快照/);
 
   const fresh = await market.runtime.doctor(id);
-  assert.equal(fresh.status, 'warn');
-  assert.deepEqual(fresh.checks.map(check => check.status), ['warn', 'pass', 'pass']);
+  assert.equal(fresh.status, 'pass');
+  assert.deepEqual(fresh.checks.map(check => check.status), ['pass', 'pass', 'pass']);
   assert.equal(market.runtime.configSet(id, 'token', 'fixture-secret').values.token, '********');
   const malformed = await market.command({ command: 'plugin_doctor', id });
   assert.ok(!malformed.ok && malformed.code === 'PLUGIN_DOCTOR_FAILED' && malformed.incomplete);
@@ -61,6 +66,46 @@ test('Lanhu doctor masks credentials and status/clear includes migrated snapshot
   assert.ok(cleared.ok && 'cacheBytes' in cleared.result && cleared.result.cacheBytes === 0);
   assert.equal(fs.existsSync(plugin.cachePath), false);
   assert.match((await readLanhuSnapshot(projectDir, address, false, neverFetch)).compactText, /尚无.*快照/);
+  assert.deepEqual(fs.readdirSync(project), []);
+});
+
+test('a Lanhu migration conflict stays local to that plugin and preserves both catalogs', async t => {
+  const { market, project, projectDir } = fixture(t);
+  const key = createHash('sha256').update(address).digest('hex');
+  const legacy = path.join(projectDir, 'lanhu-snapshots');
+  const current = path.join(projectDir, 'plugins', id, 'snapshots');
+  const catalog = (root: string) => path.join(root, key, 'catalog.json');
+  for (const [dir, selectedUrls] of [[legacy, [page.url]], [current, []]] as const) {
+    fs.mkdirSync(path.dirname(catalog(dir)), { recursive: true });
+    fs.writeFileSync(catalog(dir), JSON.stringify({ url: address, pages: [page], selectedUrls }));
+  }
+  const original = [legacy, current].map(dir => fs.readFileSync(catalog(dir)));
+  const list = await market.command({ command: 'plugin_list' });
+  assert.ok(list.ok && Array.isArray(list.result));
+  const ids = list.result.map(item => item.manifest.id);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { plugins, kpis } = await readPluginStatus(market);
+    assert.deepEqual(plugins.map(item => item.id), ids);
+    const lanhu = plugins.find(item => item.id === id);
+    assert.equal(lanhu?.status, 'degraded');
+    assert.equal(lanhu?.lastError?.code, 'PLUGIN_STORAGE_ERROR');
+    assert.match(lanhu?.lastError?.message ?? '', /快照目录冲突/);
+    assert.equal(lanhu?.lastError?.incomplete, true);
+    assert.equal(lanhu?.cacheBytes, original[1].length);
+    assert.equal(lanhu?.consecutiveFailures, 0);
+    assert.equal(kpis.degraded, 1);
+    assert.equal(kpis.total, ids.length);
+    assert.equal(plugins.find(item => item.id === 'git-safety')?.status, 'idle');
+  }
+  for (const command of ['plugin_doctor', 'plugin_cache_clear', 'plugin_recover', 'plugin_restart']) {
+    const result = await market.command({ command, id });
+    assert.ok(!result.ok && result.code === 'PLUGIN_STORAGE_ERROR' && result.incomplete);
+  }
+  assert.deepEqual([legacy, current].map(dir => fs.readFileSync(catalog(dir))), original);
+  fs.renameSync(legacy, path.join(projectDir, 'legacy-backup'));
+  const restored = await readPluginStatus(market);
+  assert.equal(restored.plugins.find(item => item.id === id)?.status, 'idle');
+  assert.equal(restored.kpis.degraded, 0);
   assert.deepEqual(fs.readdirSync(project), []);
 });
 
@@ -171,14 +216,14 @@ test('retry-failed without URLs retries all persisted failures after a failed si
   assert.deepEqual(before?.failedPages?.map(item => item.url), failed);
 
   await run('retry-failed', [failed[0]]);
-  await assert.rejects(completion, /未提取到正文/);
+  await assert.rejects(completion, /未能读取所选页面/);
   const afterSingle = await run('get');
   assert.ok('catalog' in afterSingle && 'queue' in afterSingle);
   assert.equal(afterSingle.queue?.total, 1);
   assert.deepEqual(afterSingle.queue?.failedPages?.map(item => item.url), [failed[0]]);
   assert.deepEqual(afterSingle.catalog?.failedPages?.map(item => item.url), failed);
   await run('retry-failed');
-  await assert.rejects(completion, /未提取到正文/);
+  await assert.rejects(completion, /未能读取所选页面/);
   recovered = true;
   await run('retry-failed');
   await completion;
@@ -191,6 +236,52 @@ test('retry-failed without URLs retries all persisted failures after a failed si
   assert.equal(after?.selectionRevision, before?.selectionRevision);
   assert.deepEqual(readLanhuCachedPage(projectDir, address, page.url), original);
   assert.deepEqual(fs.readdirSync(project), []);
+});
+
+test('a local blank confirmation removes only its empty failure and survives empty refresh until content arrives', async t => {
+  const { market, projectDir } = fixture(t);
+  market.prepareLanhuCache();
+  const blank = { title: '空白', url: 'https://lanhuapp.com/blank.html' };
+  const other = { title: '其他', url: 'https://lanhuapp.com/other.html' };
+  const selectedUrls = [other.url, blank.url, page.url];
+  saveLanhuCatalog(projectDir, address, [page, blank, other], selectedUrls);
+  let text = '';
+  let calls = 0;
+  const host: Parameters<typeof manageCatalog>[3] = {
+    run: (action, task) => market.runLanhu(action, 'cli', task),
+    sync: async () => [],
+    fetch: async (_ctx, targets) => {
+      calls++;
+      return targets.map(target => ({ ...target, body: target.url === page.url ? '有效正文' : text }));
+    },
+  };
+  const run = (action: 'refresh' | 'pull' | 'confirm-blank' | 'retry-failed', urls = [blank.url]) =>
+    manageCatalog(projectDir, address, { alias: 'proto', action, selectedUrls: urls }, host);
+  await run('refresh', selectedUrls);
+  const beforeConfirmation = getLanhuCatalogState(projectDir, address).catalog!;
+  const original = readLanhuCachedPage(projectDir, address, page.url);
+  await assert.rejects(run('confirm-blank', selectedUrls), /一个/);
+  await assert.rejects(run('confirm-blank', [page.url]), /仅可确认/);
+  const saved = await run('confirm-blank');
+  assert.ok('catalog' in saved && saved.catalog);
+  assert.deepEqual(saved.catalog.failedPages?.map(p => p.url), [other.url]);
+  assert.deepEqual(saved.catalog.selectedUrls, beforeConfirmation.selectedUrls);
+  assert.equal(saved.catalog.selectionRevision, beforeConfirmation.selectionRevision);
+  assert.equal(saved.catalog.pages.find(p => p.url === blank.url)?.blankConfirmedBy, 'user');
+  const confirmed = readLanhuCachedPage(projectDir, address, blank.url);
+  assert.ok(confirmed?.blank && confirmed.blankConfirmedBy === 'user' && confirmed.body === '');
+  assert.match(searchLanhuCachedPages(projectDir, address, blank.title) ?? '', /人工确认空白页/);
+  await run('pull', selectedUrls.filter(url => url !== other.url));
+  await assert.rejects(run('retry-failed'), /没有可重新拉取/);
+  assert.equal(calls, 1);
+  await run('refresh');
+  assert.deepEqual(readLanhuCachedPage(projectDir, address, blank.url), confirmed);
+  assert.deepEqual(getLanhuCatalogState(projectDir, address).catalog?.failedPages?.map(p => p.url), [other.url]);
+  text = '新增页面内容';
+  await run('refresh');
+  assert.equal(readLanhuCachedPage(projectDir, address, blank.url)?.body, text);
+  assert.equal(readLanhuCachedPage(projectDir, address, blank.url)?.blankConfirmedBy, undefined);
+  assert.deepEqual(readLanhuCachedPage(projectDir, address, page.url), original);
 });
 
 test('catalog retries confirmed blank pages and protects valid text and screenshots on empty refresh', async t => {

@@ -62,6 +62,12 @@ def audit(event, args):
 
 def main():
     sys.addaudithook(audit)
+    # Windows' DLL loader can reject native extensions under long user profiles.
+    # Use extended paths only for imports in this process, never for project files.
+    if os.name == "nt":
+        for index, entry in enumerate(sys.path):
+            if re.match(r"^[A-Za-z]:\\", entry) and os.path.basename(entry).lower() == "site-packages":
+                sys.path[index] = "\\\\?\\" + os.path.normpath(entry)
     python = ".".join(map(str, sys.version_info[:3]))
     try:
         version = importlib.metadata.version("graphifyy")
@@ -75,6 +81,7 @@ def main():
             native_leiden(edges=[("a", "b", 1.0)], starting_communities=None,
                           resolution=1.0, randomness=0.001, iterations=1,
                           use_modularity=True, seed=42, trials=1)
+            from tree_sitter import Node  # Load the native parser during the probe as well.
             from graphify.cli import dispatch_command
             leiden = True
         except (ImportError, OSError, RuntimeError):

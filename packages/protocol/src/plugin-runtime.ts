@@ -2,6 +2,7 @@ import type {
   LoomPluginManifest, PluginConfigResult, PluginConfigValue, PluginDoctorResult, PluginErrorCode, PluginFailure,
   PluginInvocation, PluginListItem, PluginLogEntry, PluginRuntimeState, PluginStatusResult,
 } from './plugin-market.js';
+import { globalPluginMode } from './plugin-market.js';
 import {
   isPluginConfigValue, parseLoomPluginManifest, parsePluginDoctorChecks, PLUGIN_SECRET_MASK, PluginError,
 } from './plugin-validation.js';
@@ -10,6 +11,8 @@ export interface PluginRuntimeContext {
   cachePath: string;
   config: Readonly<Record<string, PluginConfigValue>>;
   signal: AbortSignal;
+  /** Only supplied for a multi-step operation. Report a completed step, never a keepalive. */
+  reportProgress?: () => void;
 }
 
 export interface PluginRuntimeAdapter {
@@ -19,12 +22,15 @@ export interface PluginRuntimeAdapter {
 
 export interface PluginSettings {
   enabled: boolean;
+  inheritEnabled?: boolean;
   values: Readonly<Record<string, PluginConfigValue>>;
   failures?: number;
   statusFailure?: boolean;
 }
 
 export interface PluginStorage {
+  readonly global?: boolean;
+  inheritedEnabled?(id: string, enabledByDefault: boolean): boolean;
   read(id: string, enabledByDefault: boolean): PluginSettings;
   write(id: string, settings: PluginSettings): void;
   writeFailures?(id: string, settings: PluginSettings): void;
@@ -55,6 +61,8 @@ const messages: Partial<Record<PluginErrorCode, string>> = {
   PLUGIN_STORAGE_ERROR: 'Plugin storage error.',
   PLUGIN_PROCESS_EXIT: 'Plugin process exited unexpectedly.',
   PLUGIN_CALL_FAILED: 'Plugin invocation failed.',
+  PLUGIN_AUTH_REQUIRED: 'HTTP 401 · 身份验证失败，请检查访问令牌。',
+  PLUGIN_ACCESS_DENIED: 'HTTP 403 · 当前账号或访问令牌没有读取权限。',
   PLUGIN_RUNTIME_UNAVAILABLE: 'Plugin runtime adapter could not be loaded.',
   PLUGIN_DOCTOR_FAILED: 'One or more plugin doctor checks failed.',
 };
@@ -176,12 +184,16 @@ export class PluginRuntimeManager {
   list(stacks: ReadonlySet<string>): PluginListItem[] {
     return [...this.plugins.keys()].sort().map((id) => {
       const plugin = this.get(id);
-      let enabled = false;
-      try { enabled = this.settings(plugin).enabled; }
+      let settings: PluginSettings | undefined;
+      try { settings = this.settings(plugin); }
       catch (error) { if (!(error instanceof PluginError)) throw error; }
       const matchedStacks = plugin.manifest.recommendedForStacks.filter((stack) => stacks.has(stack));
+      const globalMode = globalPluginMode(id);
       return {
-        manifest: structuredClone(plugin.manifest), category: plugin.manifest.category, enabled,
+        manifest: structuredClone(plugin.manifest), category: plugin.manifest.category, enabled: settings?.enabled ?? false,
+        globalMode,
+        toggleScope: this.storage.global ? 'global' : globalMode === 'project' || !this.storage.inheritedEnabled
+          ? 'project' : settings?.inheritEnabled ? 'inherited' : 'override',
         doctor: plugin.doctor && { ...plugin.doctor }, recommended: matchedStacks.length > 0, matchedStacks,
       };
     });
@@ -193,7 +205,7 @@ export class PluginRuntimeManager {
     const ordered = [...plugin.latencies].sort((a, b) => a - b);
     return {
       id,
-      enabled, status: !enabled ? 'disabled' : plugin.open ? 'circuit_open'
+      enabled, status: !enabled || (this.storage.global && globalPluginMode(id) !== 'tool') ? 'disabled' : plugin.open ? 'circuit_open'
         : plugin.active && !plugin.active.signal.aborted ? 'running' : plugin.failures ? 'degraded' : 'idle',
       runtimeMode: plugin.manifest.runtimeMode, lastLatencyMs: plugin.latencies.at(-1) ?? null,
       p50LatencyMs: ordered[Math.ceil(ordered.length / 2) - 1] ?? null,
@@ -202,7 +214,7 @@ export class PluginRuntimeManager {
     };
   }
 
-  private unavailableState(id: string, error: unknown): PluginRuntimeState {
+  private unavailableState(id: string, error: unknown, cacheBytes = 0): PluginRuntimeState {
     const plugin = this.get(id);
     const failure = error instanceof PluginError ? error : new PluginError('PLUGIN_STORAGE_ERROR', 'Plugin status unavailable.');
     let enabled: boolean | undefined;
@@ -211,15 +223,21 @@ export class PluginRuntimeManager {
     return {
       id, enabled, status: enabled === false ? 'disabled' : plugin.open ? 'circuit_open' : 'degraded', runtimeMode: plugin.manifest.runtimeMode,
       lastLatencyMs: plugin.latencies.at(-1) ?? null, p50LatencyMs: null,
-      cacheBytes: 0, cachePath: this.storage.cachePath(id), consecutiveFailures: plugin.failures,
+      cacheBytes, cachePath: this.storage.cachePath(id), consecutiveFailures: plugin.failures,
       lastError: failure.failure(),
     };
   }
 
-  async statusAsync(): Promise<PluginStatusResult> {
+  async statusAsync(prepareCache?: (id: string) => void): Promise<PluginStatusResult> {
     const states = await Promise.all([...this.plugins.keys()].sort().map(async id => {
-      try { return this.state(id, await this.storage.measureCacheAsync?.(id)); }
-      catch (error) { return this.unavailableState(id, error); }
+      try {
+        // A failed migration must not hide a readable current cache or other plugins.
+        let migrationError: unknown;
+        try { prepareCache?.(id); }
+        catch (error) { migrationError = error; }
+        const bytes = await this.storage.measureCacheAsync?.(id) ?? this.storage.measureCache(id);
+        return migrationError ? this.unavailableState(id, migrationError, bytes) : this.state(id, bytes);
+      } catch (error) { return this.unavailableState(id, error); }
     }));
     return this.summarize(states);
   }
@@ -271,9 +289,14 @@ export class PluginRuntimeManager {
     return blockers;
   }
 
-  enable(id: string, enabled: boolean, switchConflicts = false): PluginRuntimeState {
+  enable(id: string, setting: boolean | 'inherit', switchConflicts = false): PluginRuntimeState {
     const plugin = this.get(id);
     this.assertIdle(plugin);
+    if (this.storage.global && globalPluginMode(id) === 'project') {
+      throw new PluginError('PLUGIN_DISABLED', '此插件需要先选择项目。');
+    }
+    const enabled = setting === 'inherit' ? this.storage.inheritedEnabled?.(id, plugin.enabledByDefault) : setting;
+    if (enabled === undefined) throw new PluginError('INVALID_PLUGIN_REQUEST', '当前插件不支持继承全局开关。');
     const blockers = enabled ? this.conflicts(plugin, switchConflicts) : [];
     for (const other of blockers) this.assertIdle(other);
     const target = this.settings(plugin);
@@ -281,16 +304,16 @@ export class PluginRuntimeManager {
     try {
       for (const other of blockers) {
         const before = this.settings(other);
-        this.storage.write(other.manifest.id, { ...before, enabled: false });
+        this.storage.write(other.manifest.id, { ...before, enabled: false, inheritEnabled: undefined });
         disabled.set(other.manifest.id, before);
       }
-      this.storage.write(id, { ...target, enabled });
+      this.storage.write(id, { ...target, enabled, inheritEnabled: setting === 'inherit' || undefined });
     } catch (error) {
       for (const [other, settings] of disabled) this.storage.write(other, settings);
       throw error;
     }
     for (const other of blockers) this.log(other, 'Disabled by explicit switch to ' + id);
-    this.log(plugin, enabled ? 'Plugin enabled.' : 'Plugin disabled.');
+    this.log(plugin, setting === 'inherit' ? '已恢复继承全局开关。' : enabled ? 'Plugin enabled.' : 'Plugin disabled.');
     // The write has committed. A cache probe failure is a health warning.
     try { return this.state(id); }
     catch (error) { return this.unavailableState(id, error); }
@@ -371,6 +394,7 @@ export class PluginRuntimeManager {
         key: mask(check.key), label: mask(check.label), status: check.status,
         version: check.version && mask(check.version), detail: check.detail && mask(check.detail),
         installCmd: check.installCmd && mask(check.installCmd),
+        ...(check.missingRequired && { missingRequired: check.missingRequired }),
       }));
       const summary = { pass: 0, warn: 0, fail: 0 };
       for (const check of checks) summary[check.status]++;
@@ -379,13 +403,21 @@ export class PluginRuntimeManager {
       const result = { id, status, checks } satisfies PluginDoctorResult;
       if (status === 'fail') throw new PluginDoctorError(result);
       return result;
-    }, { allowDisabled: true, monitor: false });
+    }, {
+      allowDisabled: true, monitor: false,
+      // An adapter that reports a missing prerequisite completed its check.
+      // Throws, malformed responses and timeouts still count as runtime faults.
+      countFailure: error => !(error instanceof PluginDoctorError),
+    });
   }
 
   /** Adapters execute plugin code across a process boundary and honor the abort signal. */
   async execute<T>(
     id: string, toolName: string, caller: string, run: (ctx: PluginRuntimeContext) => Promise<T>,
-    options: { allowDisabled?: boolean; monitor?: boolean; timeoutMs?: number; countFailure?: (error: unknown) => boolean } = {},
+    options: {
+      allowDisabled?: boolean; monitor?: boolean; timeoutMs?: number;
+      progressBudgetMs?: number; batchSize?: number; countFailure?: (error: unknown) => boolean;
+    } = {},
   ): Promise<T> {
     const plugin = this.get(id);
     const start = performance.now();
@@ -397,6 +429,9 @@ export class PluginRuntimeManager {
       }, 50);
     };
     try {
+      if (this.storage.global && globalPluginMode(id) !== 'tool') {
+        throw new PluginError('PLUGIN_DISABLED', '此插件需要先选择项目才能运行。');
+      }
       if (!this.refreshCircuit(plugin).enabled && !options.allowDisabled) throw new PluginError('PLUGIN_DISABLED', 'Plugin is disabled.');
       if (!options.allowDisabled) this.conflicts(plugin, false);
       if (plugin.open) throw new PluginError('PLUGIN_CIRCUIT_OPEN', 'Plugin circuit is open. Recover it before retrying.');
@@ -414,20 +449,37 @@ export class PluginRuntimeManager {
     const controller = new AbortController();
     plugin.active = controller;
     const timeoutMs = Math.min(options.timeoutMs ?? 30_000, this.options.timeoutMs ?? 30_000, 30_000);
+    // A finite batch can span many individual calls. Keep the idle timeout and a
+    // hard stop even if the adapter keeps reporting progress indefinitely.
+    const items = options.batchSize ?? 0;
+    const budgetMs = Number.isSafeInteger(items) && items > 0
+      ? Math.min((1 + 2 * items) * timeoutMs, this.options.timeoutMs ?? 3_600_000, 3_600_000)
+      : Math.min(options.progressBudgetMs ?? timeoutMs, this.options.timeoutMs ?? 300_000, 300_000);
+    let reportProgress: (() => void) | undefined;
     const operation = Promise.resolve().then(async () => {
       const cachePath = this.storage.ensureCacheAsync ? await this.storage.ensureCacheAsync(id) : this.storage.ensureCache(id);
       controller.signal.throwIfAborted();
       if (performance.now() - start >= timeoutMs) throw new PluginError('PLUGIN_TIMEOUT', messages.PLUGIN_TIMEOUT!);
-      return run({ config, cachePath, signal: controller.signal });
+      return run({ config, cachePath, signal: controller.signal, ...(reportProgress && { reportProgress }) });
     });
     const release = () => { plugin.active = undefined; };
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let absoluteTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
+        const expire = () => {
           reject(new PluginError('PLUGIN_TIMEOUT', messages.PLUGIN_TIMEOUT!));
           controller.abort();
-        }, timeoutMs);
+        };
+        timer = setTimeout(expire, timeoutMs);
+        if (budgetMs > timeoutMs) {
+          absoluteTimer = setTimeout(expire, budgetMs);
+          reportProgress = () => {
+            if (controller.signal.aborted || plugin.active !== controller) return;
+            clearTimeout(timer);
+            timer = setTimeout(expire, timeoutMs);
+          };
+        }
       });
       const result = await Promise.race([timeout, operation]);
       this.reset(plugin);
@@ -443,6 +495,7 @@ export class PluginRuntimeManager {
       throw error instanceof PluginDoctorError ? error : failure;
     } finally {
       clearTimeout(timer);
+      clearTimeout(absoluteTimer);
       // A timed-out process still owns its cache until the adapter confirms it has stopped.
       if (controller.signal.aborted) void operation.then(release, release);
       else release();

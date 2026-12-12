@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { setTimeout } from 'node:timers/promises';
+import { devtoolsEnv } from './doctor.mjs';
 import { VerifyError } from './workspace.mjs';
 
 // Resolve the existing SDK from the daemon distribution in source and packaged layouts.
@@ -17,7 +18,7 @@ export async function captureMcp(tool, { endpoint, cwd, url, command, screenshot
     const transport = new StdioClientTransport({
       command: tool.file, args: [...tool.prefix, '--browser-url=' + endpoint, '--no-usage-statistics'],
       cwd, stderr: 'ignore',
-      env: { ...process.env, TMP: cwd, TEMP: cwd, TMPDIR: cwd },
+      env: { ...process.env, ...devtoolsEnv, TMP: cwd, TEMP: cwd, TMPDIR: cwd },
     });
     await client.connect(transport, { timeout: 8000 });
     const call = async (name, args = {}) => {

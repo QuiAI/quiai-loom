@@ -1,7 +1,9 @@
-import { constants, accessSync, mkdirSync, readFileSync, statSync, mkdtempSync, rmSync, rmdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, rmdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { managedResourceRoot } from '../../../toolchain/runtime/plugin-resources.mjs';
+import { installedNodeBin, resolveNodeBin } from '../../../toolchain/runtime/managed-node-bin.mjs';
 import { defaultTimeoutMs, dsnStatus, redactSchema, validTimeout } from './config.mjs';
 
 const require = createRequire(new URL('../../../toolchain/package.json', import.meta.url));
@@ -21,40 +23,18 @@ class BridgeTransport extends StdioClientTransport {
   }
 }
 
-function runtimeDir(cachePath) {
-  return path.join(cachePath, 'runtime');
-}
-
 function dbhubEntry(cachePath) {
-  const pkg = path.join(runtimeDir(cachePath), 'node_modules', '@bytebase', 'dbhub');
-  const entry = path.join(pkg, 'dist', 'index.js');
-  try {
-    if (JSON.parse(readFileSync(path.join(pkg, 'package.json'), 'utf8')).version === version
-      && statSync(entry).isFile()) return entry;
-  } catch { /* The package is missing or incomplete. */ }
-}
-
-function findNpx() {
-  const names = process.platform === 'win32' ? ['npx.exe', 'npx.cmd'] : ['npx'];
-  return (process.env.PATH ?? '').split(path.delimiter).filter(path.isAbsolute).some(dir =>
-    names.some(name => {
-      try {
-        const file = path.join(dir, name);
-        accessSync(file, constants.X_OK);
-        return statSync(file).isFile();
-      } catch {
-        return false;
-      }
-    }),
-  );
-}
-
-function installCommand(cachePath) {
-  const dir = runtimeDir(cachePath);
-  const quoted = process.platform === 'win32'
-    ? "'" + dir.replaceAll("'", "''") + "'"
-    : "'" + dir.replaceAll("'", "'\\''") + "'";
-  return 'npm --prefix ' + quoted + ' install --no-save --package-lock=false @bytebase/dbhub@' + version;
+  const pkg = '@bytebase/dbhub';
+  const local = resolveNodeBin(path.join(cachePath, 'runtime'), pkg, 'dbhub', version);
+  if (local) return local;
+  const names = process.platform === 'win32' ? ['dbhub.cmd', 'dbhub.exe'] : ['dbhub'];
+  for (const candidate of (process.env.PATH ?? '').split(path.delimiter)) {
+    const dir = candidate.replace(/^"|"$/g, '');
+    if (!path.isAbsolute(dir) || !names.some(name => existsSync(path.join(dir, name)))) continue;
+    const existing = installedNodeBin(dir, pkg, 'dbhub', version);
+    if (existing) return existing;
+  }
+  return resolveNodeBin(managedResourceRoot('dbhub'), pkg, 'dbhub', version);
 }
 
 function nodeSupported() {
@@ -65,30 +45,25 @@ function nodeSupported() {
 export async function doctor(ctx) {
   const status = dsnStatus(ctx.config);
   const hasRuntime = Boolean(dbhubEntry(ctx.cachePath));
-  if (!hasRuntime) mkdirSync(runtimeDir(ctx.cachePath), { mode: 0o700, recursive: true });
   return [
-    findNpx() ? { key: 'npx', label: 'npx', status: 'pass' } : {
-      key: 'npx', label: 'npx', status: 'fail', detail: 'Install Node.js with npm and npx on PATH.',
-      installCmd: process.platform === 'win32' ? 'winget install OpenJS.NodeJS.LTS' : 'nvm install --lts',
-    },
     nodeSupported() ? { key: 'node', label: 'Node.js', status: 'pass', version: process.versions.node } : {
-      key: 'node', label: 'Node.js', status: 'fail', detail: 'DBHub requires Node.js 22.5 or newer.',
+      key: 'node', label: 'Node.js', status: 'fail', missingRequired: 'component', detail: 'DBHub 需要 Node.js 22.5 或更高版本。',
     },
     hasRuntime ? { key: 'dbhub', label: '@bytebase/dbhub', status: 'pass', version } : {
-      key: 'dbhub', label: '@bytebase/dbhub', status: 'fail',
-      detail: 'Install the pinned DBHub version into the runtime directory under this plugin cache.',
-      installCmd: installCommand(ctx.cachePath),
+      key: 'dbhub', label: '@bytebase/dbhub', status: 'fail', missingRequired: 'component',
+      detail: '未找到 DBHub ' + version + '，请在插件市场下载运行资源。',
     },
-    { key: 'dsn', label: 'DSN', status: status === 'valid' ? 'pass' : status === 'missing' ? 'warn' : 'fail',
+    { key: 'dsn', label: 'DSN', status: status === 'valid' ? 'pass' : 'fail',
+      ...(status === 'missing' && { missingRequired: 'configuration' }),
       detail: {
-        valid: 'The DSN matches the configured database type.',
-        missing: 'Configure the database type and DSN in the plugin drawer.',
-        invalid: 'Enter a valid DSN matching the configured database type.',
-        'sqlite-missing': 'Select an existing SQLite database file.',
+        valid: '已从连接串识别数据库类型。',
+        missing: '请提供只读数据库连接串（DSN）。',
+        invalid: '请填写与数据库类型匹配的连接地址（DSN）。',
+        'sqlite-missing': '请选择已有的 SQLite 数据库文件。',
       }[status] },
     validTimeout(ctx.config.queryTimeoutMs ?? defaultTimeoutMs)
       ? { key: 'timeout', label: 'Query timeout', status: 'pass' }
-      : { key: 'timeout', label: 'Query timeout', status: 'fail', detail: 'Enter an integer from 1 to 120000 milliseconds.' },
+      : { key: 'timeout', label: 'Query timeout', status: 'fail', detail: '请输入 1 到 120000 之间的整数，单位为毫秒。' },
   ];
 }
 

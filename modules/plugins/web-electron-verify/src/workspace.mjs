@@ -24,7 +24,10 @@ export function workspace(root, env = process.env, home = os.homedir()) {
   const base = path.resolve(env.SHADOW_TOOLCHAIN_CACHE_DIR ||
     path.join(env.XDG_CACHE_HOME || path.join(home, '.cache'), 'shadow-toolchain'));
   const cachePath = path.join(base, projectHash, 'plugins', id);
-  const configPath = path.join(home, '.config', 'quiteer-loom', 'plugin-settings', projectHash, id + '.json');
+  const configRoot = path.join(home, '.config', 'quiteer-loom');
+  const service = path.join(configRoot, 'global-service');
+  const global = fs.lstatSync(service, { throwIfNoEntry: false })?.isDirectory() && path.relative(fs.realpathSync(service), projectRoot) === '';
+  const configPath = path.join(configRoot, 'plugin-settings', global ? 'global' : projectHash, id + '.json');
   plainDirectory(cachePath, projectRoot);
   return { projectRoot, projectHash, cachePath, configPath };
 }
@@ -67,6 +70,8 @@ export function normalizeConfig(values = {}) {
     if (typeof value !== type) throw new VerifyError('CONFIG_INVALID', 'Invalid value for ' + key + '.');
     config[key] = value;
   }
+  config.cdpEndpoint = config.cdpEndpoint.trim();
+  if (!config.cdpEndpoint) return config;
   let endpoint;
   try { endpoint = new URL(config.cdpEndpoint); } catch { /* Report a structured config error below. */ }
   if (!endpoint || !['http:', 'https:'].includes(endpoint.protocol) ||

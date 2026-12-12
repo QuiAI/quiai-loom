@@ -4,9 +4,35 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { clearMocks, mockConvertFileSrc, mockIPC } from '@tauri-apps/api/mocks';
-import { loadWorkspacesRegistry, saveWorkspacesRegistry, queryWorkspaceTodos, todoAttachmentPreview } from '../src/composables/useShadowBridge';
+import { listFeishuRows, loadWorkspacesRegistry, saveWorkspacesRegistry, queryWorkspaceTodos, todoAttachmentPreview } from '../src/composables/useShadowBridge';
 import { ShadowWorkspace } from '../../../modules/toolchain/src/workspace/shadow-workspace';
 import { addWorkspaceTodo, editWorkspaceTodo, listWorkspaceTodos } from '../../../modules/toolchain/src/tools/todos';
+
+test('reopening a Feishu table shares only in-flight reads and queues different tables per project', async t => {
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+  t.after(() => { clearMocks(); Reflect.deleteProperty(globalThis, 'window'); });
+  const calls: string[] = [];
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  mockIPC(async (cmd, payload) => {
+    assert.equal(cmd, 'feishu_table');
+    const { url, projectRoot } = payload as { url: string; projectRoot: string };
+    calls.push(projectRoot + url);
+    if (calls.length === 1) { await hold; throw new Error('read failed'); }
+    return JSON.stringify({ title: projectRoot + url });
+  });
+  const a = listFeishuRows('A', 'one');
+  const other = listFeishuRows('B', 'one');
+  const joined = listFeishuRows('A', 'one');
+  assert.equal((await listFeishuRows('A', 'two')).title, 'twoA');
+  assert.deepEqual(calls, ['oneA', 'twoA']);
+  const failures = Promise.all([assert.rejects(a, /read failed/), assert.rejects(joined, /read failed/)]);
+  release();
+  await failures;
+  assert.equal((await other).title, 'oneB');
+  assert.equal((await listFeishuRows('A', 'one')).title, 'oneA');
+  assert.deepEqual(calls, ['oneA', 'twoA', 'oneB', 'oneA']);
+});
 
 test('a stored screenshot previews after reopening and survives a title edit', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-todo-preview-'));

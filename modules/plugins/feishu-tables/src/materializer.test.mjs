@@ -7,7 +7,44 @@ import {
   collectAttachmentsWithCache,
   materializeTableArchive,
   resolveCachedPoolAsset,
+  resolvePluginCache,
 } from './materializer.mjs';
+
+test('cancelled attachment collection drains active downloads without scheduling or publishing more assets', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-feishu-cancel-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const projectRoot = path.join(root, 'host');
+  const cacheBaseDir = path.join(root, 'cache');
+  fs.mkdirSync(projectRoot);
+  const controller = new AbortController();
+  const reason = new Error('pull cancelled');
+  const events = [];
+  const pending = ['interrupted', 'late', 'queued'].map(fileToken => ({ fileToken, filename: fileToken + '.png' }));
+  const collection = collectAttachmentsWithCache(pending, {
+    projectRoot, cacheBaseDir, concurrency: 2, signal: controller.signal,
+    downloader: async ({ fileToken }) => {
+      events.push(fileToken);
+      if (fileToken === 'interrupted') {
+        await Promise.resolve(); // Both workers have taken their first item.
+        controller.abort(reason);
+        throw new Error('download interrupted');
+      }
+      // The second download finishes despite cancellation.
+      await new Promise(resolve => setImmediate(resolve));
+      events.push('drained');
+      return Buffer.from('late response');
+    },
+  });
+  await assert.rejects(collection, error => error === reason);
+  assert.deepEqual(events, ['interrupted', 'late', 'drained']);
+  assert.equal(fs.existsSync(path.join(resolvePluginCache(projectRoot, cacheBaseDir), 'assets-pool')), false);
+
+  const unused = path.join(root, 'unused');
+  await assert.rejects(collectAttachmentsWithCache(pending, {
+    projectRoot, cacheBaseDir: unused, signal: controller.signal, downloader: () => assert.fail('already cancelled'),
+  }), error => error === reason);
+  assert.equal(fs.existsSync(unused), false);
+});
 
 test('collectAttachmentsWithCache skips already-cached fileTokens and downloads remaining concurrently', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'feishu-materializer-test-'));

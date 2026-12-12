@@ -18,7 +18,7 @@ description: 配置自建 Sentry 的只读访问，按环境筛查未解决异�
 | `authToken` | 只读 Token，需能查看目标项目、Issue 和事件。也可以在启动工作区守护进程前设置 `SENTRY_AUTH_TOKEN`。已保存的 Token 优先。 |
 | `environment` | 可选的默认环境，例如 `production`。留空时不限定环境。 |
 
-保存后运行「环境体检」，检查「Sentry 鉴权与项目读取」是否通过，再启用插件。体检会联网验证身份并逐个检查项目。首次执行 Issue 查询还要确认账号有事件读取权限。
+保存后运行「环境体检」，检查「Sentry 鉴权与项目读取」是否通过，再启用插件。体检会联网验证身份并逐个检查项目。体检还会试读各项目的异常列表。
 
 如需从 CLI 保存 Token，将凭据管理器的输出通过标准输入传给 `shadow-check plugin config set sentry-observability --key authToken --stdin --json`。避免把 Token 放入 URL、命令参数或工单。
 
@@ -59,12 +59,8 @@ shadow-check plugin sentry-observability release_regressions --release v1.2.3 --
 
 因此，回归检查返回空列表时，若还需确认旧问题是否持续发生，请再查一次该版本的 Issue 列表。
 
-## MCP 对照与排障
+## CLI 与排障 {#mcp-对照与排障}
 
-| 工具 | 主要参数 |
-| --- | --- |
-| `sentry-observability_list_issues` | 可选 `status`、`sort`、`environment`、`release` |
-| `sentry-observability_get_crash_packet` | `issueId`，数字组成的字符串 |
-| `sentry-observability_release_regressions` | 必填 `release`，可选 `environment` |
+Loom 随附官方 `sentry` CLI，通过 `sentry api` 只读查询自建实例。无需另装 CLI，不注册 Sentry MCP 工具。桌面和终端共用插件配置。
 
-体检出现 HTTP 401 时核对 Token，403 时检查项目访问范围，404 时检查根地址与组织、项目标识。若体检通过但客户端看不到工具，请分别检查[工作区启用、运行健康与配置同步](/plugins/)。
+体检出现 HTTP 401 时核对 Token，403 时检查事件读取权限和项目访问范围，404 时检查根地址与组织、项目标识。

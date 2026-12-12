@@ -2,6 +2,21 @@
 
 先在项目根目录运行 `shadow-check status --project . --json`，确认 `ok: true`、`result.projectRoot` 和 `result.runtimePath`。部分插件命令会尝试启动 daemon，排查离线问题时应先记录原始状态。
 
+## 手动体检会改哪些开关
+
+在「插件市场」点「体检已启用插件」或在详情里点「重新体检」时，确认缺少必需组件或必填配置的已启用插件会自动停用。先核对「管理范围」。全局只修改默认开关，工作区只修改所选目录的开关。配置、授权和缓存会保留。补齐后可重新体检，再手动启用。
+
+例如，缺少 Sentry 的组织标识，或找不到任何可用的 Web / Electron 验证组件，都可能触发停用。浏览器未打开、网络超时、暂时无法验证权限和普通提醒不会触发。刷新插件列表和后台检查也不会改开关。
+
+CLI 默认只体检。要在确认缺少必需项时一起停用，显式加 `--disable-missing`。例如在全局范围检查 Sentry。
+
+```sh
+shadow-check plugin doctor sentry-observability --global --disable-missing --json
+shadow-check plugin list --global --json
+```
+
+体检未通过仍会返回非零退出码。查看 `doctor.checks[].missingRequired` 确认缺少的项目，核对 `toggle.enabled` 和列表中的 `enabled` 确认最终开关。
+
 ## 从清单到恢复
 
 以 Git 安全为例。换插件时，把 `git-safety` 替换为[目录](../plugins/)里的真实 ID。

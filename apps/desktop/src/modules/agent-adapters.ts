@@ -1,4 +1,4 @@
-export type AgentAdapterId = 'claude-code' | 'cursor' | 'antigravity' | 'codex' | 'deepseek';
+export type AgentAdapterId = 'claude-code' | 'cursor' | 'antigravity' | 'codex' | 'deepseek' | 'workbuddy';
 
 export interface AgentBundleOptions {
   externalMcp?: McpServerCommands;
@@ -353,7 +353,26 @@ export function buildAgentAdapterGuides(
       ],
     },
     {
-      id: 'deepseek', name: 'DeepSeek Harness', tag: 'MCP',
+      id: 'workbuddy', name: 'WorkBuddy', tag: 'MCP',
+      tipTitle: '连接腾讯 WorkBuddy',
+      tipBody: '自动接入会将 Loom 合并到 WorkBuddy 的用户级 MCP 配置。同步后在 WorkBuddy 中重新连接服务即可。',
+      blocks: [
+        {
+          key: 'workbuddy-mcp', title: 'WorkBuddy MCP 服务', targetPath: '~/.workbuddy/mcp.json',
+          format: 'JSON', description: '手动接入时，将下面的服务合并到已有 mcpServers，保留其他配置。',
+          content: JSON.stringify({ mcpServers: {
+            ...jsonServers,
+            'shadow-toolchain': {
+              ...jsonServers['shadow-toolchain'],
+              args: [...jsonServers['shadow-toolchain'].args, '--agent', 'workbuddy'],
+            },
+          } }, null, 2),
+        },
+        ...mwgBlocks,
+      ],
+    },
+    {
+      id: 'deepseek', name: 'DeepSeek Harness (DSH)', tag: 'MCP',
       tipTitle: '连接 DeepSeek Harness（DSH）',
       tipBody: '自动接入会向 DSH 提供当前项目的 Loom 工具。下方命令按所选能力启动 DSH web。DSH 自带的桌面操作仍由其 Computer Use 设置管理。',
       blocks: mwgBlocks,

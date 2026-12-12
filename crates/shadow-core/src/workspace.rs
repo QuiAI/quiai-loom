@@ -51,18 +51,56 @@ pub fn compute_project_hash(canonical_root: &str) -> String {
     sha256_hex(canonical_root.as_bytes())[..16].to_string()
 }
 
+/// Private identity for shared services. Never use the caller's working directory.
+pub fn global_service_root() -> Result<String, String> {
+    let primary = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = env::var_os(primary).map(PathBuf::from)
+        .filter(|dir| dir.is_absolute()).ok_or("无法确定用户主目录")?;
+    let root = home.join(".config/quiteer-loom/global-service");
+    fs::create_dir_all(&root).map_err(|e| format!("无法创建全局服务目录：{e}"))?;
+    if !fs::symlink_metadata(&root).is_ok_and(|info| info.is_dir() && !info.is_symlink()) {
+        return Err("全局服务目录不可用".into());
+    }
+    Ok(resolve_canonical_path(&root))
+}
+
 /// Read the same workspace setting used by the daemon plugin registry.
 pub fn plugin_is_enabled(home: &Path, canonical_root: &str, id: &str) -> bool {
-    let file = home
-        .join(".config/quiteer-loom/plugin-settings")
-        .join(compute_project_hash(canonical_root))
-        .join(format!("{id}.json"));
-    match fs::read_to_string(file) {
-        Ok(text) => crate::json::parse_json(&text).ok().is_some_and(|value| {
-            value.get("enabled").and_then(crate::json::JsonValue::as_bool) == Some(true)
-                && matches!(value.get("values"), Some(crate::json::JsonValue::Object(_)))
-        }),
-        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    let root = home.join(".config/quiteer-loom");
+    let settings = root.join(if id == "dbhub" { "secrets" } else { "plugin-settings" });
+    let local = settings.join(compute_project_hash(canonical_root)).join(format!("{id}.json"));
+    let shared = matches!(id, "port-radar" | "context7" | "quiteer-plugin-feishu-tables" |
+        "lanhu-design" | "flutter-dart" | "web-electron-verify" | "dbhub" | "sentry-observability");
+    let service = root.join("global-service");
+    let global = !service.is_symlink() && resolve_canonical_path(&service) == canonical_root;
+    if global && !shared { return false; }
+    let default_enabled = matches!(id, "port-radar" | "git-safety" | "ai-harness" |
+        "lanhu-design" | "quiteer-plugin-feishu-tables");
+    let read_setting = |path: &Path| -> Result<Option<(bool, bool)>, ()> {
+        if path.is_symlink() || path.parent().is_some_and(Path::is_symlink) { return Err(()); }
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(()),
+        };
+        let value = crate::json::parse_json(&text).map_err(|_| ())?;
+        if !matches!(value.get("values"), Some(crate::json::JsonValue::Object(_))) { return Err(()); }
+        let enabled = value.get("enabled").and_then(crate::json::JsonValue::as_bool).ok_or(())?;
+        let inherit = value.get("inheritEnabled").and_then(crate::json::JsonValue::as_bool) == Some(true);
+        Ok(Some((enabled, inherit)))
+    };
+    if !global {
+        match read_setting(&local) {
+            Ok(Some((enabled, inherit))) if !inherit || !shared => return enabled,
+            Err(()) => return false,
+            _ if !shared => return default_enabled,
+            _ => {}
+        }
+    }
+    match read_setting(&settings.join("global").join(format!("{id}.json"))) {
+        Ok(Some((enabled, _))) => enabled,
+        Ok(None) => default_enabled,
+        Err(()) => false,
     }
 }
 
@@ -124,5 +162,30 @@ mod tests {
         let h = compute_project_hash("/tmp/example-vue-project");
         assert_eq!(h.len(), 16);
         assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn native_port_toggle_inherits_only_when_there_is_no_local_override() {
+        let home = env::temp_dir().join(format!("loom-scope-{}", std::process::id()));
+        let settings = home.join(".config/quiteer-loom/plugin-settings");
+        let root = resolve_canonical_path(&home.join("project"));
+        let project = settings.join(compute_project_hash(&root));
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(settings.join("global")).unwrap();
+        let off = r#"{"enabled":false,"values":{}}"#;
+        fs::write(settings.join("global/port-radar.json"), off).unwrap();
+        fs::write(settings.join("global/git-safety.json"), off).unwrap();
+        assert!(!plugin_is_enabled(&home, &root, "port-radar"));
+        assert!(plugin_is_enabled(&home, &root, "git-safety"));
+        fs::write(project.join("port-radar.json"), r#"{"enabled":true,"values":{}}"#).unwrap();
+        assert!(plugin_is_enabled(&home, &root, "port-radar"));
+        fs::write(project.join("port-radar.json"), r#"{"enabled":true,"inheritEnabled":true,"values":{"port":1}}"#).unwrap();
+        assert!(!plugin_is_enabled(&home, &root, "port-radar"));
+        assert!(!plugin_is_enabled(&home, &root, "context7"));
+        let secrets = home.join(".config/quiteer-loom/secrets/global");
+        fs::create_dir_all(&secrets).unwrap();
+        fs::write(secrets.join("dbhub.json"), r#"{"enabled":true,"values":{}}"#).unwrap();
+        assert!(plugin_is_enabled(&home, &root, "dbhub"));
+        fs::remove_dir_all(home).unwrap();
     }
 }

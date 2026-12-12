@@ -5,7 +5,7 @@ import { listFeishuRows, openWorkspaceSourceLink, pullWorkspaceSource, writeFeis
   type FeishuField, type FeishuRow, type FeishuTable, type WorkspaceSourceItem } from '../composables/useShadowBridge';
 import type { ConfirmationRequest } from './ConfirmActionDialog.vue';
 
-const props = defineProps<{ source: WorkspaceSourceItem; projectRoot: string }>();
+const props = defineProps<{ source: WorkspaceSourceItem; projectRoot: string; readOnly?: boolean }>();
 const emit = defineEmits<{ close: []; archived: []; requestConfirm: [request: ConfirmationRequest] }>();
 const table = ref<FeishuTable | null>(null);
 const busy = ref(false);
@@ -105,7 +105,7 @@ async function refresh() {
 }
 
 async function archiveDoc() {
-  if (busy.value) return;
+  if (busy.value || props.readOnly) return;
   busy.value = true;
   error.value = '';
   message.value = '';
@@ -129,7 +129,7 @@ async function openChildPage(url: string) {
 }
 
 async function write(action: 'create' | 'update' | 'delete', row?: FeishuRow) {
-  if (busy.value || !table.value) return;
+  if (busy.value || !table.value || props.readOnly) return;
   busy.value = true;
   error.value = '';
   message.value = '';
@@ -202,7 +202,7 @@ onMounted(refresh);
         <div class="inline-group">
           <SInput v-model="search" placeholder="搜索文档正文" :control-props="{ 'aria-label': '搜索飞书文档' }" clearable />
           <SButton size="sm" variant="outline" :disabled="busy" @click="refresh">刷新</SButton>
-          <SButton class="loom-primary-action" size="sm" :disabled="busy" @click="archiveDoc">生成 Agent 任务包</SButton>
+          <SButton v-if="!readOnly" class="loom-primary-action" size="sm" :disabled="busy" @click="archiveDoc">生成 Agent 任务包</SButton>
         </div>
         <div class="inline-group">
           <STag color="primary" variant="soft" size="sm">飞书知识库文档</STag>
@@ -228,7 +228,7 @@ onMounted(refresh);
         <div class="inline-group">
           <SInput v-model="search" placeholder="搜索记录内容或编号" :control-props="{ 'aria-label': '搜索飞书记录' }" clearable />
           <SButton class="loom-primary-action" size="sm" :disabled="busy" @click="refresh">立即同步</SButton>
-          <SButton size="sm" variant="outline" :disabled="busy || !editable.length" @click="openForm('new')">新增记录</SButton>
+          <SButton v-if="!readOnly" size="sm" variant="outline" :disabled="busy || !editable.length" @click="openForm('new')">新增记录</SButton>
         </div>
         <SEmpty v-if="table && !matches.length" description="没有匹配的记录" size="sm" />
         <div v-else-if="selected" class="loom-master-detail">
@@ -254,7 +254,7 @@ onMounted(refresh);
                 <dt>{{ field.label }}</dt><dd>{{ display(selected.values[field.key]) || '—' }}</dd>
               </template>
             </dl>
-            <template #footer>
+            <template v-if="!readOnly" #footer>
               <div class="inline-group">
                 <SButton class="loom-primary-action" size="sm" :disabled="busy" @click="archiveDoc">生成来源任务包</SButton>
                 <SButton size="sm" variant="outline" :disabled="busy || !editable.length" @click="openForm(selected)">编辑</SButton>

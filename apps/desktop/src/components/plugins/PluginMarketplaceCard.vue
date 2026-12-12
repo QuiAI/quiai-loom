@@ -1,67 +1,63 @@
 <script setup lang="ts">
-import { pluginIcon } from './pluginIcons';
+import PluginResourceControls from './PluginResourceControls.vue';
 import { computed } from 'vue';
 import { SButton, SCard, SIcon, SSwitch, STag } from '@vean/ui';
+import { pluginIcon } from './pluginIcons';
+import { marketProblem, type PluginDetailView } from './pluginHealth';
 import type { PluginEntry } from '../../services/pluginMarketplaceApi';
-import { mountLabels, metaFor } from '../../modules/pluginCatalogMeta';
-import { installChecks, pluginIssue, pluginSurfaces, runtimeStates } from '../../modules/pluginMarketplace';
+import { catalogIcon, lanhuLocalOnly, lanhuStorageError, marketState, requiresPluginWorkspace } from '../../modules/pluginMarketplace';
 
-const props = defineProps<{ plugin: PluginEntry; busy: boolean }>();
+const props = defineProps<{ plugin: PluginEntry; busy: boolean; current: boolean; projectLabel?: string }>();
 const emit = defineEmits<{
   toggle: [enabled: boolean];
-  open: [view: 'doctor' | 'config'];
+  open: [view: PluginDetailView];
   workspace: [];
-  copy: [command: string];
+  recover: [];
 }>();
-const surface = computed(() => pluginSurfaces[props.plugin.uiSurface]);
-const missing = computed(() => installChecks(props.plugin));
-const status = computed(() => {
-  const issue = pluginIssue(props.plugin);
-  if (issue) return issue;
-  if (!props.plugin.enabled) return { label: '未启用', color: 'secondary' } as const;
-  if (props.plugin.doctorStatus === 'warn' && (props.plugin.status === 'idle' || props.plugin.status === 'running')) {
-    return { label: '体检警告', color: 'warning' } as const;
-  }
-  if (props.plugin.status === 'idle' || props.plugin.status === 'running') return { label: '运行就绪', color: 'success' } as const;
-  return runtimeStates[props.plugin.status];
-});
+const requiresWorkspace = computed(() => requiresPluginWorkspace(props.plugin));
+const state = computed(() => marketState(props.plugin));
+const storageError = computed(() => lanhuStorageError(props.plugin));
+const isolated = computed(() => props.plugin.enabled && props.plugin.status === 'circuit_open');
+const diagnosis = computed(() => marketProblem(props.plugin));
 </script>
 
 <template>
   <SCard :scrollable="false" class="marketplace-card" :data-surface="plugin.uiSurface">
     <div class="marketplace-card-heading">
-      <span class="marketplace-icon"><SIcon :icon="pluginIcon(plugin.icon)" aria-hidden="true" /></span>
-      <div class="marketplace-card-title">
-        <h3>{{ plugin.name }}</h3>
-        <div class="marketplace-tags">
-          <STag v-if="metaFor(plugin.id)" size="sm">{{ mountLabels[metaFor(plugin.id)!.surface] }}</STag>
-          <code class="marketplace-mode">{{ plugin.mode }}</code>
-          <STag v-if="plugin.recommended" size="md" variant="soft" color="primary">本项目推荐</STag>
-        </div>
+      <span class="marketplace-icon" :data-enabled="plugin.enabled">
+        <SIcon :icon="pluginIcon(catalogIcon(plugin))" aria-hidden="true" />
+      </span>
+      <h3 :title="plugin.id">{{ plugin.name }}</h3>
+      <span class="marketplace-status" :data-tone="state.color" :title="diagnosis">{{ isolated && !storageError && !lanhuLocalOnly(plugin) ? '已暂停' : state.label }}</span>
+      <SSwitch v-if="!requiresWorkspace" size="sm" :model-value="plugin.enabled" :disabled="busy" :aria-label="`启用 ${plugin.name}`"
+        @update:model-value="value => emit('toggle', Boolean(value))" />
+    </div>
+    <p class="marketplace-description">{{ plugin.description }}</p>
+    <p v-if="diagnosis" class="marketplace-diagnosis">
+      <SIcon :icon="pluginIcon('lucide:circle-alert')" aria-hidden="true" />{{ diagnosis }}
+    </p>
+    <PluginResourceControls compact :plugin="plugin" :busy="busy" />
+    <footer class="marketplace-card-footer">
+      <small v-if="requiresWorkspace">{{ projectLabel ? (busy ? '正在读取工作区状态…' : '工作区状态不可用，请刷新插件') : '在上方选择工作区后管理' }}</small>
+      <STag v-else-if="projectLabel" size="sm" color="primary" variant="soft" class="marketplace-project-tag" :title="projectLabel">
+        <span>工作区 · {{ projectLabel }}</span>
+      </STag>
+      <small v-else-if="plugin.toggleScope === 'inherited'">跟随全局开关</small>
+      <small v-else-if="plugin.toggleScope === 'override'">已单独设置</small>
+      <small v-else-if="plugin.toggleScope === 'project'">仅限工作区</small>
+      <div v-if="!requiresWorkspace" class="marketplace-actions">
+        <SButton size="sm" variant="ghost" color="secondary" :disabled="busy"
+          @click="emit('open', 'details')">插件详情</SButton>
+        <SButton v-if="isolated && !storageError" size="sm" variant="outline" color="secondary"
+          title="重新允许插件调用，不会自动重试之前的操作" :disabled="busy" @click="emit('recover')">恢复使用</SButton>
+        <SButton v-if="current && plugin.uiSurface === 'workspace-page' && plugin.workspacePage && plugin.enabled && !state.attention"
+          size="sm" color="primary" :disabled="busy" @click="emit('workspace')">{{ lanhuLocalOnly(plugin) ? '查看本地原型' : '进入管理页' }}</SButton>
       </div>
-      <div class="marketplace-row marketplace-card-switch">
-        <STag :color="status.color" variant="soft" size="md" class="marketplace-status" :title="plugin.conflictNotice || plugin.statusDetail"><i class="plugin-state-dot" />{{ status.label }}</STag>
-        <SSwitch size="sm" :model-value="plugin.enabled" :disabled="busy" :aria-label="`启用 ${plugin.name}`"
-          @update:model-value="value => emit('toggle', Boolean(value))" />
-      </div>
-    </div>
-    <p>{{ plugin.description }}</p>
-    <p v-if="plugin.conflictNotice">{{ plugin.conflictNotice }}</p>
-    <SButton v-if="surface.actions !== 'details'" size="sm" variant="ghost" @click="emit('open', 'doctor')">插件详情</SButton>
-    <div v-if="surface.actions === 'inline' && missing.length" class="marketplace-install-list">
-      <div v-for="check in missing" :key="check.id" class="marketplace-command">
-        <code :title="check.installCommand">{{ check.installCommand }}</code>
-        <SButton size="sm" variant="outline" color="secondary" @click="emit('copy', check.installCommand!)">复制命令</SButton>
-      </div>
-    </div>
-    <div v-else-if="surface.actions === 'details'" class="marketplace-actions">
-      <SButton size="sm" variant="outline" color="secondary" :disabled="busy" @click="emit('open', 'doctor')">环境体检</SButton>
-      <SButton size="sm" variant="outline" color="secondary" :disabled="busy" @click="emit('open', 'config')">配置</SButton>
-    </div>
-    <div v-else-if="plugin.uiSurface === 'workspace-page' && plugin.workspacePage" class="marketplace-actions">
-      <SButton size="sm" variant="outline" color="secondary" :disabled="!plugin.enabled" @click="emit('workspace')">进入管理页</SButton>
-    </div>
+    </footer>
   </SCard>
 </template>
 
-<style scoped>.plugin-state-dot { display:inline-block; width:6px; height:6px; margin-inline-end:.3em; border-radius:50%; background:currentColor; }</style>
+<style scoped>
+.marketplace-project-tag { max-inline-size: 100%; min-inline-size: 0; }
+.marketplace-project-tag span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>

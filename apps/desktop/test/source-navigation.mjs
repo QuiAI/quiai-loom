@@ -19,27 +19,72 @@ try {
         releaseVersion: 'v1', url: 'https://example.invalid/' + kind,
       })),
     }));
+    workspaces[0].folders = ['/tmp/Apple', '/tmp/Apple-web'];
+    localStorage.setItem('quiteer_last_project', '/tmp/Apple');
     localStorage.setItem('quiteer-loom:workspaces', JSON.stringify(workspaces));
   });
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port);
   const nav = page.getByRole('navigation', { name: '工作台主导航' });
 
+  const scope = page.getByRole('combobox', { name: '选择工作区' });
+  const current = page.getByRole('button', { name: '当前工作区', exact: true });
+  await current.getByText('全局', { exact: true }).waitFor();
+  assert.equal(await page.locator('.loom-topbar [role="combobox"], .loom-topbar .loom-branch').count(), 0);
+  const children = nav.getByRole('group', { name: '资料库子目录' });
+  await children.getByRole('button', { name: '蓝湖原型' }).waitFor();
+  await nav.getByRole('button', { name: '收起资料库' }).click();
+  await children.waitFor({ state: 'hidden' });
+  await nav.getByRole('button', { name: '展开资料库' }).click();
+  await children.getByRole('button', { name: '飞书资料' }).waitFor();
+  assert.deepEqual(await children.getByRole('button').evaluateAll(items => items.map(item => item.getAttribute('aria-label'))),
+    ['飞书资料', '蓝湖原型', '接口文档', '其他']);
+  const cli = nav.getByRole('button', { name: '飞书 CLI', exact: true });
+  await cli.waitFor();
+  assert.equal(await page.getByRole('combobox', { name: '选择仓库' }).count(), 0);
+  await page.getByRole('heading', { name: '待办队列' }).waitFor();
+  for (const name of ['资料库', '技能库', '插件市场']) {
+    await nav.getByRole('button', { name, exact: true }).click();
+    await page.getByRole('heading', { name: new RegExp('^' + name) }).first().waitFor();
+  }
+  await current.click();
+  await scope.click();
+  await page.getByRole('option', { name: 'Apple / Apple-web', exact: true }).click();
+  await scope.getByText('Apple / Apple-web', { exact: true }).waitFor();
+  await scope.click();
+  await page.getByRole('option', { name: 'Apple / Apple', exact: true }).click();
+  await current.getByText('Apple / Apple', { exact: true }).waitFor();
+  await nav.getByRole('button', { name: '资料库', exact: true }).click();
+  await page.getByText('Pear api-doc', { exact: true }).waitFor();
+  assert.equal(await page.locator('table strong').count(), 12);
+  const searchSource = page.getByLabel('搜索资料源');
+  await searchSource.fill('Pear api-doc');
+  assert.deepEqual(await page.locator('table strong').allTextContents(), ['Pear api-doc']);
   const categories = {
-    '飞书表格': ['feishu-table'], '蓝湖原型': ['lanhu'], '接口文档': ['api-doc'], '其他资料源': ['mastergo', 'scenario', 'custom'],
+    '飞书资料': ['feishu-table'], '蓝湖原型': ['lanhu'],
+    '其他': ['mastergo', 'scenario', 'custom'], '接口文档': ['api-doc'],
   };
   for (const [name, kinds] of Object.entries(categories)) {
-    if (name === '接口文档' || name === '其他资料源') await nav.getByRole('button', { name: '设置' }).click();
-    await page.getByRole('button', { name, exact: true }).click();
+    await children.getByRole('button', { name, exact: true }).click();
     await page.getByText('Apple ' + kinds[0], { exact: true }).waitFor();
-    assert.deepEqual(await page.locator('table strong').allTextContents(), kinds.map(kind => 'Apple ' + kind));
-    assert.equal(await page.getByRole('heading', { name: '飞书账号' }).count(), Number(name === '飞书表格'));
+    assert.deepEqual((await page.locator('table strong').allTextContents()).sort(),
+      ['Apple', 'Pear'].flatMap(owner => kinds.map(kind => owner + ' ' + kind)).sort());
+    assert.equal(await page.getByRole('heading', { name: '飞书账号' }).count(), 0);
     await page.getByRole('button', { name: '+ 添加链接' }).click();
-    if (name !== '其他资料源') assert.equal(await page.locator('form #source-kind').count(), 0);
+    await page.locator('#library-label').waitFor();
+    await page.getByText('全局可见', { exact: true }).waitFor();
     await page.getByRole('button', { name: '取消', exact: true }).click();
+    if (name === '其他') {
+      await page.getByRole('combobox', { name: '筛选资料工作区' }).click();
+      await page.getByRole('option', { name: 'Pear', exact: true }).click();
+      assert.deepEqual((await page.locator('table strong').allTextContents()).sort(), kinds.map(kind => 'Pear ' + kind).sort());
+      await current.getByText('Apple / Apple', { exact: true }).waitFor();
+      await nav.getByRole('button', { name: '资料库', exact: true }).click();
+      await page.getByText('Apple feishu-table', { exact: true }).waitFor();
+      assert.equal(await page.locator('table strong').count(), 12);
+    }
   }
 
-  await page.getByRole('button', { name: '接口文档', exact: true }).click();
-  await page.getByRole('button', { name: '+ 添加链接' }).click();
+  await page.getByRole('row').filter({ hasText: 'Apple api-doc' }).getByRole('button', { name: '编辑', exact: true }).click();
   await page.locator('#source-label').fill('新增接口');
   await page.locator('#source-url').fill('https://example.invalid/openapi');
   await page.getByRole('button', { name: '保存链接' }).click();
@@ -48,19 +93,90 @@ try {
   assert.equal(saved[0].sources.find(source => source.label === '新增接口').kind, 'api-doc');
   assert.equal(saved[1].sources.length, 6);
 
-  await page.getByRole('combobox', { name: '选择工作区' }).click();
+  await page.getByRole('combobox', { name: '筛选资料工作区' }).click();
   await page.getByRole('option', { name: /Pear/ }).click();
   await page.getByText('Pear api-doc', { exact: true }).waitFor();
   assert.equal(await page.getByText('新增接口', { exact: true }).count(), 0);
-  await nav.getByRole('button', { name: '插件', exact: true }).click();
+  await nav.getByRole('button', { name: '插件市场', exact: true }).click();
   await page.getByRole('region', { name: '插件中心' }).getByRole('heading', { name: /^插件市场/ }).waitFor();
   const hasPortRadar = await page.locator('.marketplace-card').filter({ has: page.getByRole('heading', { name: /端口雷达/ }) }).count() > 0;
   await page.getByRole('button', { name: '刷新插件', exact: true }).click();
   await page.getByRole('heading', { name: '已发现插件 (2)' }).waitFor();
   assert.equal(await page.getByRole('heading', { name: /任务包列表/ }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '管理资料源' }).count(), 0);
-  await nav.getByRole('button', { name: '飞书表格', exact: true }).click();
+  await nav.getByRole('button', { name: '飞书资料', exact: true }).click();
   await page.getByText('Pear feishu-table', { exact: true }).waitFor();
+  assert.match(await current.textContent(), /Apple/);
+  await page.getByRole('button', { name: '打开飞书 CLI' }).click();
+  await page.getByRole('heading', { name: '飞书 CLI', exact: true }).waitFor();
+  assert.equal(await cli.getAttribute('aria-current'), 'page');
+  await page.getByRole('heading', { name: '飞书账号' }).waitFor();
+  assert.equal(await page.getByLabel('搜索资料源').count(), 0);
+  await page.getByRole('button', { name: '查看飞书资料' }).click();
+  await page.getByText('Pear feishu-table', { exact: true }).waitFor();
+  await nav.getByRole('button', { name: '收起资料库' }).click();
+  await cli.click();
+  await page.getByRole('heading', { name: /^飞书任务/ }).waitFor();
+  await page.evaluate(() => {
+    window.__TAURI_INTERNALS__ = {
+      invoke: async (cmd, data) => {
+        if (cmd !== 'feishu_tasks_read') throw new Error('unexpected bridge command ' + cmd);
+        const task = { task_guid: 'row-1', task_id: 'T01', title: '任务弹窗测试', tasklists: [], status: 'open' };
+        return JSON.stringify({ ok: true, data: data.action === 'list' ? { tasks: [task], tasklists: [] }
+          : data.action === 'show' ? { task: { summary: task.title, description: '详情正文' }, comments: [{ id: '1', content: '查看评论' }] }
+          : { allowComplete: false } });
+      },
+    };
+  });
+  await page.getByRole('button', { name: '立即同步' }).click();
+  const taskTitle = page.getByRole('button', { name: '任务弹窗测试', exact: true });
+  await taskTitle.waitFor();
+  const taskSearch = page.getByLabel('搜索飞书任务');
+  await taskSearch.fill('弹窗');
+  const popup = page.getByRole('dialog', { name: '任务弹窗测试' });
+  assert.equal(await popup.count(), 0);
+  await taskTitle.click();
+  await popup.getByText('查看评论', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await popup.waitFor({ state: 'hidden' });
+  assert.equal(await taskSearch.inputValue(), '弹窗');
+  await taskTitle.click();
+  await popup.getByRole('button', { name: '关闭', exact: true }).click();
+  await popup.waitFor({ state: 'hidden' });
+  await page.evaluate(() => {
+    const groups = ['全局', 'Apple', 'Pear'].map((workspace, i) => ({
+      workspace, projectRoot: i ? '/tmp/' + workspace : '',
+      todos: [{ id: 'T-01', revision: 0, title: '任务' + i, priority: 'normal', status: 'pending', createdAt: '2026-01-01' }],
+    }));
+    window.__TAURI_INTERNALS__.invoke = async (command, input) => {
+      if (command === 'query_all_todos') return JSON.stringify({ ok: true, result: { groups } });
+      if (command === 'db_sync_todos' || command === 'db_set_setting') return;
+      if (command === 'edit_todo') {
+        const row = groups.find(group => group.projectRoot === input.projectRoot).todos[0];
+        row.status = input.status;
+        return JSON.stringify({ ok: true, result: row });
+      }
+      throw new Error('Unexpected command ' + command);
+    };
+  });
+  await nav.getByRole('button', { name: '待办队列', exact: true }).click();
+  await page.getByText('任务2', { exact: true }).waitFor();
+  assert.equal(await page.locator('.todo-table tbody tr').count(), 3);
+  const todoScope = page.getByRole('combobox', { name: '筛选待办工作区' });
+  await todoScope.click();
+  await page.getByRole('option', { name: 'Pear', exact: true }).click();
+  assert.equal(await page.locator('.todo-table tbody tr').count(), 1);
+  await page.getByRole('checkbox', { name: /Pear.*任务2/ }).click();
+  await page.getByRole('row').filter({ hasText: '任务2' }).getByText('已完成', { exact: true }).waitFor();
+  await todoScope.click();
+  await page.getByRole('option', { name: '全部工作区', exact: true }).click();
+  assert.equal(await page.getByRole('checkbox', { name: /Apple.*任务1/ }).isChecked(), false);
+  assert.match(await current.textContent(), /Apple/);
+  await page.evaluate(() => { delete window.__TAURI_INTERNALS__; });
+  await page.getByRole('button', { name: '新建待办', exact: true }).click();
+  await page.getByRole('combobox', { name: '待办归属' }).getByText('全局', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
   await page.keyboard.press('Control+k');
   const palette = page.getByRole('dialog', { name: '命令面板' });
   const commandSearch = palette.getByRole('combobox', { name: '搜索命令' });
@@ -87,18 +203,34 @@ try {
   await commandSearch.waitFor();
   await page.keyboard.press('Escape');
   await palette.waitFor({ state: 'hidden' });
+  await current.click();
+  await scope.click();
+  await page.getByRole('option', { name: '全局', exact: true }).click();
+  await scope.getByText('全局', { exact: true }).waitFor();
+  await nav.getByRole('button', { name: '工作台', exact: true }).click();
+  await page.getByRole('heading', { name: '待办队列' }).waitFor();
+  assert.equal(await nav.getByRole('button', { name: 'Git 安全', exact: true }).count(), 0);
   assert.deepEqual(errors, []);
 
   const fresh = await browser.newPage();
   try {
     await fresh.goto('http://127.0.0.1:' + server.httpServer.address().port);
     const onboarding = fresh.getByRole('dialog', { name:'选择岗位预设' });
+    await fresh.getByRole('heading', { name: '待办队列' }).waitFor();
+    assert.equal(await onboarding.count(), 0);
+    await fresh.evaluate(() => localStorage.setItem('quiteer-loom:workspaces', JSON.stringify([
+      { id:'first', name:'首次体验', path:'/tmp/first', sources:[] },
+    ])));
+    await fresh.goto('http://127.0.0.1:' + server.httpServer.address().port + '/?project=/tmp/first');
+    const freshNav = fresh.getByRole('navigation', { name:'工作台主导航' });
+    await freshNav.getByRole('button', { name:'设置', exact:true }).click();
+    await fresh.getByRole('button', { name:'重新引导' }).click();
     await onboarding.getByRole('button', { name:'测试验收' }).click();
-    const preview = '将为你挂载顶栏：飞书表格 · 蓝湖原型' + (hasPortRadar ? ' · 端口雷达' : '');
+    const preview = '侧栏将显示 飞书 CLI · 蓝湖原型' + (hasPortRadar ? ' · 端口雷达' : '');
     await onboarding.getByText(preview, { exact: true }).waitFor();
     await onboarding.getByRole('button', { name:'先以最小工作台进入' }).click();
     await fresh.reload();
-    await fresh.getByRole('button', { name:'+ 添加工作区' }).waitFor();
+    await fresh.getByRole('button', { name: '当前工作区', exact: true }).getByText('首次体验').waitFor();
     assert.equal(await onboarding.count(), 0);
     await fresh.getByRole('navigation', { name:'工作台主导航' }).getByRole('button', { name:'设置', exact:true }).click();
     await fresh.getByRole('button', { name:'重新引导' }).click();
@@ -126,7 +258,7 @@ try {
       await tools.getByText(/^Claude Code/).click();
       const labels = await names();
       assert.equal(labels.length, 9);
-      for (const label of [/^Antigravity/, /^OpenAI Codex/, /^Cursor/, /^DeepSeek Harness/]) {
+      for (const label of [/^Antigravity/, /^OpenAI Codex/, /^Cursor/, /^DSH$/]) {
         await tools.getByText(label).click();
         assert.deepEqual(await names(), labels);
       }

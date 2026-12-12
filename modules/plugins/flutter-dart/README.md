@@ -1,11 +1,11 @@
 # Flutter / Dart 调试
 
-插件市场使用协议 v1 的通用抽屉。Loom 的栈扫描在项目根目录及三层子目录内查找含 Flutter SDK 声明的 `pubspec.yaml`。安装 Flutter 时会同时获得 Dart SDK。将 SDK 安装到宿主仓库外并加入 `PATH`，或者在抽屉中设置 `flutterBin` 为 SDK 的 Flutter 入口。体检会检查版本和设备，向 Dart MCP 发起初始化并确认运行时错误工具可用。官方代理插件的启用状态读取 Codex 或 Claude Code 的用户配置。
+插件市场使用协议 v1 的通用抽屉。Loom 的栈扫描在项目根目录及三层子目录内查找含 Flutter SDK 声明的 `pubspec.yaml`。安装 Flutter 时会同时获得 Dart SDK。将 SDK 安装到宿主仓库外并加入 `PATH`，或者在抽屉中设置 `flutterBin` 为 SDK 的 Flutter 入口。可通过 `FLUTTER_ROOT` 指定 SDK 根目录。默认体检只检查 SDK 版本和 Dart MCP 握手。通过 `doctor --extended` 另查设备、Codex 或 Claude Code 插件及已保存的调试会话。
 
 ## 附着到现有会话
 
 1. 在 Flutter 应用目录由操作者运行 `flutter run --print-dtd`。需要指定设备时，使用 `flutter run -d <device-id> --print-dtd`。
-2. 将终端中的 **Dart VM Service** 地址填入抽屉的 `vmServiceUri`。支持带鉴权路径的本机 HTTP 或 WebSocket URI。该设置作为凭据遮蔽。
+2. Harness 可为 `session-status` 和 `runtime-errors` 传入 `--stdin`，通过标准输入提供本次 **Dart VM Service** 本机地址。不会保存该地址。省略此参数时使用已保存的 `vmServiceUri`。
 3. 从仓库执行 `npm run build:ts`，再用下列入口读取会话。安装版可通过随包 Node 运行 `resources/plugins/flutter-dart/src/cli.mjs`，并指定宿主项目路径。
 
 ```sh

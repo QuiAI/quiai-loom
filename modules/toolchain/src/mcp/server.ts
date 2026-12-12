@@ -14,9 +14,11 @@ import { IpcClient } from '../ipc/client.js';
 import { addWorkspaceTodo, editWorkspaceTodo, formatTodosCompact, listWorkspaceTodos } from '../tools/todos.js';
 import { asHistoryCaller } from '../../runtime/operation-history.mjs';
 import { formatSourcesCompact, listConfiguredSources, reportBackParams } from '../tools/sources-registry.js';
+import { globalSourcesFile, sourceGroupsFile } from '../tools/global-sources.js';
 import { liveSourceRule, sourceCatalog } from '../tools/source-awareness.js';
 import { FEISHU_TASK_TIMEOUT_MS, feishuTaskFailure } from '../tools/feishu-tasks.js';
 import { ShadowWorkspace } from '../workspace/shadow-workspace.js';
+import { LocalPluginStorage } from '../plugins/storage.js';
 
 function parseArgValue(argv: string[], flag: string): string | undefined {
   const idx = argv.indexOf(flag);
@@ -32,6 +34,8 @@ export function mcpCaller(explicit?: string, clientName?: string): AgentCaller {
   if (/^(?:(?:google[ ._-])?antigravity(?:[ ._-](?:ide|client|cli|mcp[ ._-]client))?|agy)$/i.test(identity)) {
     return 'antigravity';
   }
+  if (/^workbuddy$/i.test(identity)) return 'workbuddy';
+  if (/^(?:dsh|deepseek[ ._-]harness)$/i.test(identity)) return 'deepseek';
   return (configured as AgentCaller | undefined) ?? 'unknown';
 }
 
@@ -139,39 +143,13 @@ export function createShadowMcpServer(
 
   const server = new McpServer({
     name: 'quiteer-loom-toolchain',
-    version: '0.3.9',
+    version: '0.4.0',
   }, { instructions: liveSourceRule });
 
-  const sentrySettings = path.join(os.homedir(), '.config', 'quiteer-loom', 'plugin-settings',
-    workspace.paths.projectHash, 'sentry-observability.json');
-  let refreshSentry: (() => void) | undefined;
+  const settingsBase = path.join(os.homedir(), '.config', 'quiteer-loom', 'plugin-settings');
+  const localSettings = path.join(settingsBase, workspace.paths.projectHash);
+  const pluginStorage = new LocalPluginStorage(workspace.paths.projectRoot, path.join(workspace.paths.rootDir, 'plugins'), localSettings);
   if (isEnabled('plugins')) {
-    const callSentry = (action: string) => async (input: Record<string,string | undefined>) => {
-      const result = await client.call<{ ok: boolean }>('plugin_command',
-        { command: 'plugin_sentry', id: 'sentry-observability', action, input, caller: 'mcp' }, 310_000)
-        .catch(() => ({ ok: false, incomplete: true, code: 'PLUGIN_RUNTIME_UNAVAILABLE' }));
-      return { isError: !result.ok, content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
-    };
-    const readOnly = { readOnlyHint: true, destructiveHint: false };
-    const tools = [
-      server.tool('sentry-observability_list_issues', 'List issues from configured Sentry projects.', {
-        status: z.enum(['unresolved','resolved','ignored']).optional(), sort: z.enum(['freq','date','user']).optional(),
-        environment: z.string().optional(), release: z.string().optional(),
-      }, readOnly, callSentry('sentry_list_issues')),
-      server.tool('sentry-observability_get_crash_packet', 'Read the latest event as JSON and Markdown.', {
-        issueId: z.string().regex(/^\d+$/),
-      }, readOnly, callSentry('sentry_get_crash_packet')),
-      server.tool('sentry-observability_release_regressions', 'List unresolved issues first seen in a release.', {
-        release: z.string().min(1), environment: z.string().optional(),
-      }, readOnly, callSentry('sentry_release_regressions')),
-    ];
-    refreshSentry = () => {
-      let enabled = false;
-      try { enabled = JSON.parse(readFileSync(sentrySettings, 'utf8')).enabled === true; }
-      catch { /* Missing settings, plugin disabled by default. */ }
-      for (const tool of tools) if (tool.enabled !== enabled) enabled ? tool.enable() : tool.disable();
-    };
-    refreshSentry();
     server.tool('dbhub_schema', 'Inspect database object names through the DBHub read-only Schema probe.', {
       objectType: z.enum(['schema', 'table', 'view', 'column', 'procedure', 'function', 'index']).optional(),
       pattern: z.string().max(128).optional().describe('SQL LIKE pattern for matching object names'),
@@ -389,7 +367,7 @@ export function createShadowMcpServer(
   );
 
   // The desktop can register, rename or remove a source while a stdio client stays connected.
-  const catalogFile = path.join(workspace.paths.rootDir, 'sources.json');
+  const catalogFiles = [path.join(workspace.paths.rootDir, 'sources.json'), globalSourcesFile(), sourceGroupsFile()];
   const refreshDescription = () => {
     const description = pullDescription();
     if (description !== pullTool.description) pullTool.update({ description });
@@ -397,16 +375,14 @@ export function createShadowMcpServer(
   server.server.oninitialized = () => {
     caller = mcpCaller(caller, server.server.getClientVersion()?.name);
     connectedHealth = client.health().catch(() => undefined);
-    watchFile(catalogFile, { persistent: false, interval: 500 }, refreshDescription);
+    for (const file of catalogFiles) watchFile(file, { persistent: false, interval: 500 }, refreshDescription);
     watchFile(gitSettings, { persistent: false, interval: 250 }, refreshGitTools);
     refreshGitTools();
-    if (refreshSentry) watchFile(sentrySettings, { persistent: false, interval: 250 }, refreshSentry);
     refreshDescription();
   };
   server.server.onclose = () => {
-    unwatchFile(catalogFile, refreshDescription);
+    for (const file of catalogFiles) unwatchFile(file, refreshDescription);
     unwatchFile(gitSettings, refreshGitTools);
-    if (refreshSentry) unwatchFile(sentrySettings, refreshSentry);
   };
 
   // 2.7 修复完成后回填外部表格（如飞书多维表格）的状态与备注
@@ -493,14 +469,16 @@ export function createShadowMcpServer(
     },
   );
 
-  const gitSettings = path.join(path.dirname(sentrySettings), 'git-safety.json');
+  const gitSettings = path.join(localSettings, 'git-safety.json');
   const refreshGitTools = () => {
     let enabled = false;
-    try { enabled = JSON.parse(readFileSync(gitSettings, 'utf8')).enabled === true; }
-    catch (error) { enabled = (error as NodeJS.ErrnoException).code === 'ENOENT'; }
+    try { enabled = pluginStorage.read('git-safety', true).enabled; }
+    catch { /* Do not advertise tools from unreadable settings. */ }
     for (const tool of [snapshotTool, listLocksTool, releaseLockTool, overlapsTool]) {
       const available = enabled && (tool !== snapshotTool || isEnabled('snapshots'));
-      if (tool.enabled !== available) available ? tool.enable() : tool.disable();
+      if (tool.enabled === available) continue;
+      if (available) tool.enable();
+      else tool.disable();
     }
   };
   refreshGitTools();

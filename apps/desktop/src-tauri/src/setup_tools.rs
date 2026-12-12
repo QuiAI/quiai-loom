@@ -103,11 +103,12 @@ pub fn detect_installed_agents() -> String {
     let antigravity = home.join(".gemini").exists();
     let codex = home.join(".codex").exists();
     let cursor = home.join(".cursor").exists();
+    let workbuddy = home.join(".workbuddy").is_dir();
     let deepseek = env::var_os("DSH_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".dsh")).is_dir();
 
     format!(
-        r#"{{"claude-code":{},"antigravity":{},"codex":{},"cursor":{},"deepseek":{}}}"#,
-        claude, antigravity, codex, cursor, deepseek
+        r#"{{"claude-code":{},"antigravity":{},"codex":{},"cursor":{},"deepseek":{},"workbuddy":{}}}"#,
+        claude, antigravity, codex, cursor, deepseek, workbuddy
     )
 }
 
@@ -124,17 +125,20 @@ pub fn write_agent_config_with_backup(
     let claude_user = target_path == "~/.claude.json";
     let claude_hooks = target_path == "~/.claude/settings.json";
     let custom = env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
-    let full_path = if claude_user {
+    let workbuddy = target_path == "~/.workbuddy/mcp.json";
+    let full_path = if workbuddy {
+        home_dir().join(".workbuddy").join("mcp.json")
+    } else if claude_user {
         custom.unwrap_or_else(home_dir).join(".claude.json")
     } else if claude_hooks {
         custom.unwrap_or_else(|| home_dir().join(".claude")).join("settings.json")
     } else { expand_target_path(target_path, project_root) };
-    let claude = claude_user || claude_hooks;
-    if claude {
+    let merge_profile = claude_user || claude_hooks || workbuddy;
+    if merge_profile {
         let abs = std::path::absolute(&full_path).map_err(|e| e.to_string())?;
         let dest = shadow_core::workspace::physical_destination(&abs).map_err(|e| e.to_string())?;
         let host = fs::canonicalize(project_root).map_err(|e| e.to_string())?;
-        if dest.starts_with(host) || full_path.is_symlink() { return Err("Claude 配置目标必须位于宿主项目外且不是符号链接。".into()); }
+        if dest.starts_with(host) || full_path.is_symlink() { return Err("客户端配置目标必须位于宿主项目外且不是符号链接。".into()); }
     }
     let before = match fs::read_to_string(&full_path) {
         Ok(text) => Some(text),
@@ -142,10 +146,10 @@ pub fn write_agent_config_with_backup(
         Err(e) => return Err(e.to_string()),
     };
     let merged;
-    let content = if claude {
+    let content = if merge_profile {
         let original = before.as_deref().unwrap_or("");
         merged = if claude_hooks { harness_json::merge_hooks(original, content)? }
-            else { harness_json::claude_profile(original, content)? };
+            else { harness_json::merge_mcp_profile(original, content)? };
         &merged
     } else { content };
     let payload = serde_json::json!([{ "file": full_path, "before": before, "after": content }]).to_string();
@@ -383,6 +387,20 @@ pub fn history_request(request: &str) -> Result<String, String> {
     run_toolchain_args("history", &["--input", "-"], Some(request), None)
 }
 
+pub fn plugin_resources(action: &str, id: Option<&str>, progress: Option<tauri::ipc::Channel<String>>) -> Result<String, String> {
+    let mut args = vec!["resources", action];
+    match (action, id) {
+        ("status" | "check", None) => {}
+        ("install" | "rollback" | "cancel", Some(name @ ("dbhub" | "context7" | "graphify" | "web-electron-verify"))) => args.push(name),
+        _ => return Err("无效的插件资源请求".to_owned()),
+    }
+    args.push("--json");
+    if progress.is_some() {
+        args.push("--progress");
+    }
+    run_toolchain_args("plugin", &args, None, progress)
+}
+
 fn run_feishu_args(
     args: &[&str],
     input: Option<&str>,
@@ -432,7 +450,7 @@ fn run_toolchain_args(
         return Err(if message.is_empty() { "操作未完成，请重试。".to_owned() } else { message });
     }
     if let Some(reader) = reader {
-        return reader.join().map_err(|_| "无法读取飞书授权结果".to_string())?;
+        return reader.join().map_err(|_| "无法读取工作台操作结果".to_string())?;
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { PluginMarket } from '../../../toolchain/src/plugins/market.js';
 import { ShadowWorkspace } from '../../../toolchain/src/workspace/shadow-workspace.js';
+import { pythonCandidates } from '../src/engine.mjs';
 import { projectCache } from '../src/cache.mjs';
 
 const entry = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
@@ -38,11 +39,34 @@ test('doctor and build return structured failure when Graphify is unavailable', 
     assert.equal(exit, 1);
     assert.equal(body.code, 'PLUGIN_RUNTIME_UNAVAILABLE');
     assert.equal(body.incomplete, true);
-    assert.match(body.installCmd, /uv tool install.*graphifyy/);
+    assert.doesNotMatch(JSON.stringify(body), /installCmd|uv tool install|pip install/);
     assert.deepEqual(body.checks.map((check: { status: string }) => check.status), ['fail', 'fail']);
+    assert.equal(body.checks[0].missingRequired, 'component');
+    assert.equal(body.checks[1].missingRequired, undefined);
   }
   assert.deepEqual(fs.readdirSync(project), []);
   assert.equal(cli(['query', 'path', 'one']).body.code, 'INVALID_PLUGIN_REQUEST');
+});
+
+test('an executable that rejects the probe cannot establish a missing Python or Graphify installation', t => {
+  const { cli } = fixture(t);
+  const { exit, body } = cli(['doctor'], process.execPath);
+  assert.equal(exit, 1);
+  assert.equal(body.code, 'PLUGIN_RUNTIME_UNAVAILABLE');
+  assert.ok(body.checks.every((item: { missingRequired?: string }) => !item.missingRequired));
+});
+
+test('Graphify reuses existing Python tools and falls back to a self-contained runtime', t => {
+  const { dir, project } = fixture(t);
+  const tool = path.join(dir, 'graphifyy', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  const managed = path.join(dir, 'runtime');
+  const executable = path.join(managed, 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3');
+  fs.mkdirSync(path.dirname(tool), { recursive: true });
+  fs.writeFileSync(tool, '');
+  const candidates = pythonCandidates({ UV_TOOL_DIR: dir }, managed);
+  assert.deepEqual(candidates.slice(-2), [[tool, []], [executable, ['-s']]]);
+  assert.deepEqual(pythonCandidates({ QUITEER_GRAPHIFY_PYTHON: tool }, managed), [[tool, []], [executable, ['-s']]]);
+  assert.deepEqual(fs.readdirSync(project), []);
 });
 
 test('rejects a linked cache ancestor and linked or hardlinked output files', t => {

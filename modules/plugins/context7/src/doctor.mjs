@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { managedResourceRoot } from '../../../toolchain/runtime/plugin-resources.mjs';
+import { installedNodeBin, resolveNodeBin } from '../../../toolchain/runtime/managed-node-bin.mjs';
 
 const packageName = '@upstash/context7-mcp';
-const installCmd = `npm i -g ${packageName}`;
-export const npxArgs = ['-y', packageName];
 
 export function findExecutable(name, env = process.env, platform = process.platform) {
   const windows = platform === 'win32';
@@ -22,35 +22,40 @@ export function findExecutable(name, env = process.env, platform = process.platf
   }
 }
 
-export function doctor({ config = {} } = {}, {
-  nodeVersion = process.versions.node, env = process.env, lookup = name => findExecutable(name, env),
+export function context7Command({
+  env = process.env, lookup = name => findExecutable(name, env), root = managedResourceRoot('context7'),
 } = {}) {
+  const name = 'context7-mcp';
+  const installed = lookup(name);
+  const local = installed && installedNodeBin(path.dirname(installed), packageName, name);
+  const script = local || resolveNodeBin(root, packageName, name);
+  if (script) return { file: process.execPath, args: [script] };
+  if (!installed) return;
+  // Keep compatibility with user-provided batch wrappers, never run an install command.
+  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(installed)) {
+    return { file: path.join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'), args: ['/d', '/c', name] };
+  }
+  return { file: installed, args: [] };
+}
+
+export function doctor({ config = {} } = {}, options = {}) {
+  const { nodeVersion = process.versions.node, env = process.env } = options;
   const [major, minor, patch] = nodeVersion.split('.').map(Number);
   const nodeReady = major > 20 || major === 20 && (minor > 18 || minor === 18 && patch >= 1);
-  const mcp = lookup('context7-mcp');
-  const npx = lookup('npx');
-  const cli = lookup('ctx7');
+  const mcp = context7Command(options);
   const key = config.CONTEXT7_API_KEY || env.CONTEXT7_API_KEY;
-
   return [
     {
       key: 'node', label: 'Node.js', status: nodeReady ? 'pass' : 'fail', version: nodeVersion,
-      ...(!nodeReady && { detail: 'Context7 MCP requires Node.js 20.18.1 or newer.' }),
+      ...(!nodeReady && { missingRequired: 'component', detail: 'Context7 需要 Node.js 20.18.1 或更高版本。' }),
     },
     {
-      key: 'mcp', label: 'Context7 MCP', status: mcp ? 'pass' : npx ? 'warn' : 'fail',
-      ...(mcp ? { detail: 'Found context7-mcp on PATH.' } : npx
-        ? { detail: 'npx can fetch Context7 MCP on first use.', installCmd: `npx ${npxArgs.join(' ')}` }
-        : { detail: 'Neither context7-mcp nor npx was found on PATH.', installCmd }),
-    },
-    {
-      key: 'cli', label: 'ctx7 CLI', status: cli ? 'pass' : 'warn',
-      detail: cli ? 'Found ctx7 on PATH.' : 'The optional Context7 CLI was not found on PATH.',
-      ...(!cli && { installCmd: 'npm i -g ctx7' }),
+      key: 'mcp', label: 'Context7 MCP', status: mcp ? 'pass' : 'fail',
+      ...(!mcp && { missingRequired: 'component', detail: '未找到 Context7 MCP，请在插件市场下载运行资源。' }),
     },
     {
       key: 'api-key', label: 'Context7 API Key', status: 'pass',
-      detail: key ? 'Configured.' : 'Optional key is unset.',
+      detail: key ? '已配置。' : '未设置可选的 API Key。',
     },
   ];
 }

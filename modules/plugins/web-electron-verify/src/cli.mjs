@@ -68,16 +68,19 @@ export async function run(argv, dependencies = {}) {
     fs.rmSync(cachePath, { recursive: true, force: true });
     return { ok: true, command, cachePath };
   }
-  const config = readConfig(configPath, values['cdp-endpoint'] === undefined ? {} : { cdpEndpoint: values['cdp-endpoint'] });
-  const { backend, tool, checks } = await (dependencies.inspect ?? inspect)(config, { cwd: path.dirname(fileURLToPath(import.meta.url)),
-    env: dependencies.env });
+  const config = readConfig(configPath, { cdpEndpoint: values['cdp-endpoint'] ?? '' });
+  const { backend, tool, checks, endpoint = config.cdpEndpoint, ambiguous } = await (dependencies.inspect ?? inspect)(config, { cwd: path.dirname(fileURLToPath(import.meta.url)),
+    env: dependencies.env, projectRoot, url: values.url, componentsOnly: command === 'doctor' });
   if (command === 'doctor' && checks.some(check => check.status === 'fail')) {
-    throw new VerifyError('DOCTOR_FAILED', 'Verification dependencies or CDP are unavailable.', { id, checks });
+    throw new VerifyError('DOCTOR_FAILED', 'Verification dependencies are unavailable.', { id, checks });
   }
   if (command === 'doctor') return { ok: true, command, id, backend, checks };
-  if (!backend) throw new VerifyError('BACKEND_MISSING', 'Install a capture backend using doctor.', { checks });
-  if (checks.some(check => check.key === 'cdp' && check.status === 'fail')) {
-    throw new VerifyError('CDP_UNAVAILABLE', 'Start a Chromium or Electron instance with CDP enabled.', { checks });
+  if (!backend) throw new VerifyError('BACKEND_MISSING', '未找到可用的验证工具，请在插件市场下载运行资源。', { checks });
+  const failure = checks.find(check => check.key === 'cdp' && check.status === 'fail');
+  if (failure) {
+    const hint = ambiguous ? failure.detail
+      : '请先复用目标调试实例，用 --cdp-endpoint 指定其地址。若需启动受控实例，添加 --remote-debugging-port=9222 后重试。';
+    throw new VerifyError(ambiguous ? 'CDP_AMBIGUOUS' : 'CDP_UNAVAILABLE', hint, { checks });
   }
   if (!config.reuseRunningInstance && !values['fresh-instance']) {
     throw new VerifyError('FRESH_INSTANCE_REQUIRED', 'Start a fresh instance and confirm it with --fresh-instance.',
@@ -91,14 +94,14 @@ export async function run(argv, dependencies = {}) {
     fs.mkdirSync(output, { mode: 0o700 });
     const screenshotPath = path.join(output, 'screenshot.png');
     const capture = dependencies.capture ?? (backend === 'playwright-cli' ? capturePlaywright : captureMcp);
-    const result = await capture(tool, { cwd: work, endpoint: config.cdpEndpoint, url: values.url, command, screenshotPath });
+    const result = await capture(tool, { cwd: work, endpoint, url: values.url, command, screenshotPath });
     if (typeof result?.url !== 'string') throw new VerifyError('INCOMPLETE_CAPTURE', 'Could not identify the page.');
     const page = new URL(result.url);
     const summary = { command, backend, page: page.protocol === 'file:' ? 'file:' : page.origin };
-    if (command === 'attach-check') return { ok: true, ...summary };
+    if (command === 'attach-check') return { ok: true, ...summary, endpoint };
     if (!Array.isArray(result.consoleLogs)) throw new VerifyError('INCOMPLETE_CAPTURE', 'Console data is missing.');
     const consoleErrors = result.consoleLogs.filter(record => ['error', 'assert'].includes(record.level));
-    const metadata = { version: 1, ...summary, input: { endpoint: config.cdpEndpoint, page: summary.page,
+    const metadata = { version: 1, ...summary, input: { endpoint, page: summary.page,
       selectedByUrl: Boolean(values.url), pageUrlSha256: digest(result.url) }, observedSince: 'attachment',
       browser: checks.find(check => check.key === 'cdp')?.version, consoleErrorCount: consoleErrors.length };
     let files;

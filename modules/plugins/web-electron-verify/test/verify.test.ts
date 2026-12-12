@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { PluginMarket } from '../../../toolchain/src/plugins/market.js';
 import { ShadowWorkspace } from '../../../toolchain/src/workspace/shadow-workspace.js';
 import { run } from '../src/cli.mjs';
-import { probeCdp } from '../src/doctor.mjs';
+import { doctor, inspect, probeCdp, resolveCdp } from '../src/doctor.mjs';
 import { parseConsole, parseNetwork } from '../src/mcp.mjs';
 import { manifest, normalizeConfig, workspace } from '../src/workspace.mjs';
 
@@ -23,6 +23,16 @@ function fixture(t: TestContext) {
   const env = { SHADOW_TOOLCHAIN_CACHE_DIR: path.join(root, 'cache') };
   return { root, project, env, home: root, ...workspace(project, env, root) };
 }
+
+test('global plugin CLI uses its own CDP settings and a separate capture cache', t => {
+  const { env, home, cachePath, configPath } = fixture(t);
+  const service = path.join(home, '.config', 'quiteer-loom', 'global-service');
+  fs.mkdirSync(service, { recursive: true });
+  const global = workspace(service, env, home);
+  assert.equal(global.configPath, path.join(home, '.config', 'quiteer-loom', 'plugin-settings', 'global', manifest.id + '.json'));
+  assert.notEqual(global.configPath, configPath);
+  assert.notEqual(global.cachePath, cachePath);
+});
 
 test('registers a v1 drawer and recommends it for each supported stack', async t => {
   const { root, project, cachePath, env } = fixture(t);
@@ -42,7 +52,7 @@ test('registers a v1 drawer and recommends it for each supported stack', async t
   }
   assert.equal(cachePath, path.join(loom.paths.rootDir, 'plugins', manifest.id));
   assert.deepEqual(normalizeConfig(), {
-    cdpEndpoint: 'http://127.0.0.1:9222', preferCliOverMcp: true, reuseRunningInstance: true,
+    cdpEndpoint: '', preferCliOverMcp: true, reuseRunningInstance: true,
   });
 });
 
@@ -60,6 +70,49 @@ test('validates actual CDP discovery and rejects HTTP impostors', async t => {
   assert.equal(await probeCdp(endpoint), 'Chrome/123');
   assert.equal(await probeCdp(endpoint + '/wrong'), undefined);
   assert.throws(() => normalizeConfig({ cdpEndpoint: 'http://user:password@127.0.0.1/' }), { code: 'CONFIG_INVALID' });
+});
+
+test('managed verification CLIs run with bundled Node, while CDP still requires a real connection', async t => {
+  const { root, project } = fixture(t);
+  const config = normalizeConfig({ cdpEndpoint: 'http://127.0.0.1:1', devCommand: 'custom dev' });
+  const env = { PATH: '', SystemRoot: process.env.SystemRoot };
+  const offline = await doctor(config, { cwd: root, env, root });
+  assert.ok(offline.some(check => check.key === 'backend' && check.status === 'fail'));
+  assert.ok(!offline.some(check => check.key === 'cdp'));
+  const missing = await inspect(config, { cwd: root, env, root });
+  assert.equal(missing.backend, undefined);
+  assert.ok(missing.checks.some(check => check.key === 'backend' && check.status === 'fail'));
+  assert.deepEqual(missing.checks.filter(check => check.missingRequired === 'component').map(check => check.key), ['backend']);
+  assert.doesNotMatch(JSON.stringify(missing.checks), /installCmd|npm install|custom dev/);
+  for (const [pkg, name, version] of [
+    ['@playwright/cli', 'playwright-cli', '0.1.26'],
+    ['chrome-devtools-mcp', 'chrome-devtools-mcp', '1.16.0'],
+  ]) {
+    const directory = path.join(root, 'node_modules', pkg);
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ name: pkg, version, bin: { [name]: 'tool.cjs' } }));
+    const checkEnv = name === 'chrome-devtools-mcp'
+      ? 'if (process.env.CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS !== "1" || process.env.CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS !== "1") process.exit(3);'
+      : '';
+    if (name === 'playwright-cli') {
+      fs.writeFileSync(path.join(directory, 'tool.cjs'), 'process.exit(1);');
+      const broken = await inspect(config, { cwd: root, env, root });
+      assert.ok(broken.checks.some(check => check.key === 'backend' && check.status === 'fail'));
+      assert.ok(broken.checks.every(check => !check.missingRequired));
+    }
+    fs.writeFileSync(path.join(directory, 'tool.cjs'), checkEnv + 'if (process.argv[2] === "--version") console.log(' + JSON.stringify(version) + ');');
+  }
+  const checks = await doctor(config, { cwd: root, env, root, probe: () => assert.fail('idle probe') });
+  assert.deepEqual(checks.map(check => check.status), ['pass', 'pass']);
+  for (const preferCliOverMcp of [true, false]) {
+    const result = await inspect({ ...config, preferCliOverMcp }, { cwd: root, env, root });
+    assert.equal(result.backend, preferCliOverMcp ? 'playwright-cli' : 'chrome-devtools-mcp');
+    assert.equal(result.tool.file, process.execPath);
+    assert.deepEqual(result.checks.map(check => check.status), ['pass', 'pass', 'fail']);
+    assert.ok(result.checks.every(check => !check.missingRequired));
+    assert.match(result.checks.find(check => check.key === 'cdp')!.detail!, /CDP/);
+  }
+  assert.deepEqual(fs.readdirSync(project), []);
 });
 
 const fakeInspect = async () => ({ backend: 'playwright-cli', tool: {}, checks: [{ key: 'cdp', status: 'pass' }] });
@@ -136,4 +189,44 @@ test('interprets Chrome DevTools bridge errors and rejects unknown response form
     [{ method: 'POST', url: 'http://test/', status: 503, failure: null },
      { method: 'GET', url: 'http://test/', status: null, failure: 'net::ERR_FAILED' }]);
   assert.throws(() => parseNetwork('Unexpected server output'));
+});
+
+test('auto discovery selects only a unique project CDP instance and honors a fixed address', async t => {
+  const setup = fixture(t);
+  const endpoints: string[] = [];
+  for (const url of ['https://one.test/', 'https://two.test/']) {
+    const server = createServer((request, response) => {
+      response.end(JSON.stringify(request.url === '/json/list' ? [{ type: 'page', url }]
+        : { Browser: 'Chrome/123', webSocketDebuggerUrl: 'ws://127.0.0.1/devtools/browser/id' }));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => server.close());
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    endpoints.push('http://127.0.0.1:' + address.port);
+  }
+  const scripts = { dev: 'electron --remote-debugging-port=' + new URL(endpoints[0]).port,
+    test: 'electron --remote-debugging-port ' + new URL(endpoints[1]).port };
+  fs.writeFileSync(path.join(setup.project, 'package.json'), JSON.stringify({ scripts }));
+  const probe = async (address: string) => endpoints.includes(address) ? probeCdp(address) : undefined;
+  const options = { projectRoot: setup.project, probe };
+  assert.equal((await resolveCdp('', options)).ambiguous, true);
+  assert.equal((await resolveCdp(endpoints[0], options)).endpoint, endpoints[0]);
+  assert.equal((await resolveCdp('http://127.0.0.1:1', options)).endpoint, undefined);
+  const url = 'https://two.test/';
+  const legacy = JSON.stringify({ values: { cdpEndpoint: 'http://127.0.0.1:1' } });
+  fs.mkdirSync(path.dirname(setup.configPath), { recursive: true });
+  fs.writeFileSync(setup.configPath, legacy);
+  const result = await run(['attach-check', '--project', setup.project, '--url', url], {
+    ...setup,
+    inspect: async (config: { cdpEndpoint: string }, args: { projectRoot: string; url: string }) =>
+      ({ ...await fakeInspect(), ...await resolveCdp(config.cdpEndpoint, { ...args, probe }) }),
+    capture: async (_: unknown, input: { endpoint: string }) => {
+      assert.equal(input.endpoint, endpoints[1]);
+      return { url };
+    },
+  });
+  assert.equal(result.endpoint, endpoints[1]);
+  assert.equal(fs.readFileSync(setup.configPath, 'utf8'), legacy);
 });

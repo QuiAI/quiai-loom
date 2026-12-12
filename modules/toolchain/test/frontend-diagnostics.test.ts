@@ -7,6 +7,9 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { PluginListItem, PluginStatusResult, TelemetrySnapshot } from '@shadow/protocol';
+import { createDiagnosticsWorkspace } from '../../plugins/frontend-diagnostics/src/index.js';
+import { loadFrontendDiagnostics } from '../src/plugins/frontend-diagnostics-adapter.js';
+import { ensureShadowOxlintConfig } from '../../plugins/frontend-diagnostics/src/oxlint-migrator.js';
 import { OxlintEngine, parseOxlintJsonOutput } from '../../plugins/frontend-diagnostics/src/oxlint-engine.js';
 import { ShadowToolchainDaemon } from '../src/daemon/daemon.js';
 import { DiagnosticsStore } from '../src/diagnostics/store.js';
@@ -19,7 +22,7 @@ function fixture(t: TestContext) {
   fs.mkdirSync(project);
   const cache = path.join(tmp, 'cache');
   // Windows can retain the checker process's working directory briefly after stop().
-  t.after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 5 }));
   return { project, cache };
 }
 
@@ -31,6 +34,25 @@ function report(files: string[]) {
     stderr: '',
   };
 }
+
+test('only the background workspace scan gets a longer deadline with bounded parallelism', async t => {
+  const { project, cache } = fixture(t);
+  const calls: [boolean, number][] = [];
+  const engine = new OxlintEngine(new ShadowWorkspace(project, cache), new DiagnosticsStore(project), {
+    binaryPath: 'controlled-oxlint',
+    run: async (_bin, args, _cwd, _signal, timeoutMs) => {
+      calls.push([args.includes('--threads=2'), timeoutMs]);
+      return report([]);
+    },
+  });
+  engine.start();
+  try {
+    await engine.lintFiles(undefined, true);
+    await engine.lintFiles();
+    await engine.lintFiles(['entry.ts']);
+    assert.deepEqual(calls, [[true, 120_000], [false, 30_000], [false, 30_000]]);
+  } finally { engine.stop(); }
+});
 
 for (const { title, oldFull, newFile, expected } of [
   { title: 'keeps a newly introduced error', oldFull: [], newFile: ['entry.ts'], expected: ['entry.ts'] },
@@ -149,6 +171,94 @@ test('non-frontend repositories are not recommended and do not start diagnostic 
   }
 });
 
+test('flat config migration loads the host plugin alias and ignores only disabled plugin namespaces', async t => {
+  const { project, cache } = fixture(t);
+  fs.mkdirSync(cache);
+  const source = path.join(project, 'eslint.config.mjs');
+  fs.writeFileSync(source, [
+    'const probe = { rules: { check: { meta: { schema: [] }, create(ctx) {',
+    '  return { Program(node) { ctx.report({ node, message: "rule from the host plugin" }); } };',
+    '} } } };',
+    'export default [{ plugins: { localprobe: probe }, rules: { "localprobe/check": "error" } },',
+    '{ files: ["**/*.js"], rules: { "@babel/no-invalid-this": "off", "flowtype/no-types-missing-file-annotation": 0 } },',
+    '{ files: ["**/skip.js"], rules: { "localprobe/check": "off" } }];',
+  ].join('\n'));
+  fs.writeFileSync(path.join(project, 'entry.js'), 'export const x = 1;');
+  fs.writeFileSync(path.join(project, 'skip.js'), 'export const y = 2;');
+  const workspace = createDiagnosticsWorkspace(project, cache);
+  // Emulate the previous content-only cache to ensure an upgrade repairs it.
+  const { createHash } = await import('node:crypto');
+  fs.writeFileSync(path.join(cache, '.oxlintrc.source.hash'), createHash('sha256').update(fs.readFileSync(source)).digest('hex').slice(0, 16));
+  fs.writeFileSync(workspace.paths.oxlintConfigPath, '{"jsPlugins":["eslint-plugin-stale"]}');
+  const migrated = await ensureShadowOxlintConfig(workspace);
+  assert.equal(migrated.mode, 'migrated', migrated.warning);
+  assert.equal((await ensureShadowOxlintConfig(workspace)).mode, 'cached');
+  const store = new DiagnosticsStore(project);
+  const engine = new OxlintEngine(workspace, store);
+  engine.start(migrated.configPath);
+  try {
+    const result = await engine.lintFiles(['entry.js', 'skip.js']);
+    assert.equal(result.lintFailure, undefined);
+    const reported = store.query({ sources: ['oxlint'] }).filter(d => d.message.includes('rule from the host plugin'));
+    assert.deepEqual(reported.map(d => path.basename(d.file)), ['entry.js']);
+    assert.deepEqual(fs.readdirSync(project).toSorted(), ['entry.js', 'eslint.config.mjs', 'skip.js']);
+  } finally { engine.stop(); }
+});
+
+test('flat config migration resolves renamed plugin rules through meta.name and preserves file overrides', async t => {
+  const { project, cache } = fixture(t);
+  fs.mkdirSync(cache);
+  fs.writeFileSync(path.join(project, 'eslint.config.mjs'), [
+    'function makePlugin(name) { return { meta: { name }, rules: { check: { meta: { schema: [] }, create(ctx) {',
+    '  return { Program(node) { ctx.report({ node, message: name }); } };',
+    '} } } }; }',
+    'const plain = makePlugin("eslint-plugin-actual");',
+    'const scoped = makePlugin("@fixture/eslint-plugin-extra");',
+    'export default [',
+    '  { plugins: { custom: plain, another: scoped, repeatedAlias: scoped, short: makePlugin("@fixture/short") } },',
+    '  { rules: { "custom/check": "error", "another/check": "error", "short/check": "warn" } },',
+    '  { files: ["**/skip.js"], rules: { "custom/check": "off", "another/check": [0], "short/check": ["off"] } },',
+    '];',
+  ].join('\n'));
+  fs.writeFileSync(path.join(project, 'entry.js'), 'export const x = 1;');
+  fs.writeFileSync(path.join(project, 'skip.js'), 'export const y = 2;');
+  const workspace = createDiagnosticsWorkspace(project, cache);
+  const migrated = await ensureShadowOxlintConfig(workspace);
+  assert.equal(migrated.mode, 'migrated', migrated.warning);
+  const store = new DiagnosticsStore(project);
+  const engine = new OxlintEngine(workspace, store);
+  engine.start(migrated.configPath);
+  try {
+    const result = await engine.lintFiles(['entry.js', 'skip.js']);
+    assert.equal(result.lintFailure, undefined);
+    const reported = store.query({ sources: ['oxlint'] });
+    assert.deepEqual(reported.map(d => path.basename(d.file) + ':' + d.message).toSorted(),
+      ['entry.js:@fixture/eslint-plugin-extra', 'entry.js:@fixture/short', 'entry.js:eslint-plugin-actual']);
+  } finally { engine.stop(); }
+});
+
+test('invalid host lint configuration stays incomplete without tripping the circuit, and can be repaired', async t => {
+  const { project, cache } = fixture(t);
+  fs.writeFileSync(path.join(project, 'entry.ts'), 'debugger;');
+  const config = path.join(project, '.oxlintrc.json');
+  fs.writeFileSync(config, '{"jsPlugins":["eslint-plugin-loom-missing"],"rules":{"loom-missing/rule":"error"}}');
+  const daemon = new ShadowToolchainDaemon({ projectRoot: project, cacheBaseDir: cache, enableTypecheck: false });
+  try {
+    await daemon.start();
+    const ipc = new IpcClient(daemon.workspace.paths.socketPath);
+    for (let i = 0; i < 3; i++) {
+      assert.ok((await ipc.triggerLint({ files: ['entry.ts'] })).lintFailure);
+    }
+    const status = await ipc.call<{ result: PluginStatusResult }>('plugin_command', { command: 'plugin_status' });
+    assert.equal(status.result.plugins.find(plugin => plugin.id === 'frontend-diagnostics')?.consecutiveFailures, 0);
+    assert.ok((await ipc.getDiagnostics({ fresh: true, sources: ['oxlint'] })).lintFailure);
+    fs.writeFileSync(config, '{"rules":{"no-debugger":"error"}}');
+    const repaired = await ipc.getDiagnostics({ fresh: true, sources: ['oxlint'] });
+    assert.equal(repaired.lintFailure, undefined);
+    assert.equal(repaired.diagnostics.length, 1);
+  } finally { await daemon.stop(); }
+});
+
 test('failed foreground lint trips the diagnostics circuit while the daemon stays available', async t => {
   const { project, cache } = fixture(t);
   fs.writeFileSync(path.join(project, 'entry.ts'), 'export const x = 1;');
@@ -199,12 +309,17 @@ test('#228 project fresh checks inherited Oxlint rules even before watcher deliv
     assert.equal(changed.lintFailure, undefined);
     assert.deepEqual(changed.diagnostics.map(d => [d.file, d.severity]), [['entry.ts', 'error']]);
     assert.match(changed.diagnostics[0].code, /no-debugger/);
+    const { FrontendDiagnostics } = await loadFrontendDiagnostics();
+    const freshness = t.mock.method(FrontendDiagnostics.prototype, 'getFreshness');
     assert.equal(await ready(), false);
+    assert.equal(freshness.mock.callCount(), 0, 'an error already rules out acceptance without a project scan');
     setRule('off');
     const fixed = await ipc.getDiagnostics({ fresh: true, sources: ['oxlint'] });
     assert.equal(fixed.lintFailure, undefined);
     assert.equal(fixed.summary.errorCount, 0);
     assert.equal(await ready(), true);
+    assert.ok(freshness.mock.callCount() >= 2, 'fresh and zero-error acceptance both require coverage checks');
+    freshness.mock.restore();
 
     fs.writeFileSync(path.join(project, 'config/base.json'), '{"extends":["../.oxlintrc.json"]}');
     const invalid = await ipc.getDiagnostics({ fresh: true });

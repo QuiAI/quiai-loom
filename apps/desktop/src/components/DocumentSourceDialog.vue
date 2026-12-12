@@ -6,6 +6,7 @@ import {
   SCheckbox,
   SClipboard,
   SDialog,
+  SIcon,
   SInput,
   SSegment,
   STag,
@@ -23,8 +24,11 @@ import {
   type WorkspaceSourceItem,
 } from '../composables/useShadowBridge';
 import DesktopPaneEmpty from './DesktopPaneEmpty.vue';
+import { pluginIcon } from './plugins/pluginIcons';
+import type { LibrarySource } from '@shadow/protocol';
+import { inspectLibrarySource } from '../services/globalSources';
 
-const props = defineProps<{ projectRoot: string; source: WorkspaceSourceItem; inline?: boolean }>();
+const props = defineProps<{ projectRoot: string; source: WorkspaceSourceItem; inline?: boolean; libraryEntry?: LibrarySource }>();
 const emit = defineEmits<{
   close: [];
   requestConfirm: [value: { title: string; message: string; danger: boolean; confirmLabel: string; onConfirm: () => Promise<void> }];
@@ -36,8 +40,21 @@ const error = ref('');
 const loginStatus = ref('');
 const busy = ref(false);
 const lanhu = computed(() => props.source.kind === 'lanhu');
+function catalogAction(action: 'get' | 'sync' | 'enqueue' | 'enqueue-refresh' | 'retry-failed' | 'cancel' | 'page',
+  options?: { selectedUrls?: string[]; pageUrl?: string }) {
+  return props.libraryEntry
+    ? inspectLibrarySource(props.libraryEntry, action, options)
+    : manageLanhuCatalog(props.projectRoot, props.source.alias, action, options);
+}
 const catalog = ref<LanhuCatalogState | null>(null);
 const queue = ref<LanhuQueueState | null>(null);
+const syncBlocked = ref<Awaited<ReturnType<typeof manageLanhuCatalog>>['syncBlocked']>();
+const localMode = computed(() => {
+  if (syncBlocked.value === 'circuit_open') return '仅查看本地资料。更新前请在此来源的插件详情中恢复同步。';
+  if (syncBlocked.value === 'disabled') return '仅查看本地资料。此来源所属范围未启用蓝湖。';
+  if (syncBlocked.value) return '仅查看本地资料。暂时无法确认同步状态。';
+  return '';
+});
 const selectedUrls = ref<string[]>([]);
 const expandedKeys = ref<string[]>([]);
 const treeFilter = ref('');
@@ -154,9 +171,13 @@ function collectFolderKeys(nodes: LanhuTreeNode[]): string[] {
   return allFolders;
 }
 
+function isSynced(page: LanhuCatalogPage) {
+  return Boolean(page.syncedAt) && page.blankConfirmedBy !== 'user';
+}
+
 const treeItems = computed<LanhuTreeNode[]>(() => buildLanhuTree(
   (catalog.value?.pages ?? []).filter(page => treeScope.value === 'all'
-    || (treeScope.value === 'selected' ? selectedUrlSet.value.has(page.url) : Boolean(page.syncedAt))), treeFilter.value,
+    || (treeScope.value === 'selected' ? selectedUrlSet.value.has(page.url) : isSynced(page))), treeFilter.value,
 ));
 
 const effectiveExpandedKeys = computed<string[]>({
@@ -207,7 +228,7 @@ function toggleNodeExpanded(folderKey: string) {
     : [...expandedKeys.value, folderKey];
 }
 
-const syncedTotal = computed(() => (catalog.value?.pages ?? []).filter(p => Boolean(p.syncedAt)).length);
+const syncedTotal = computed(() => (catalog.value?.pages ?? []).filter(isSynced).length);
 
 const activePreviewPage = computed(() => pageByUrl.value.get(activePreviewUrl.value));
 
@@ -224,26 +245,13 @@ const parsedPreviewBlocks = computed(() => {
 
 const failedPages = computed<LanhuFailedPage[]>(() => {
   if (queue.value?.running) return [];
-  if (queue.value?.failedPages?.length) return queue.value.failedPages;
-  return catalog.value?.failedPages ?? [];
+  // A completed queue may cover only one page. The catalog owns the full retry list.
+  return catalog.value?.failedPages ?? queue.value?.failedPages ?? [];
 });
-const failuresByUrl = computed(() => new Map(failedPages.value.map(page => [page.url, page.reason || '上次同步失败'])));
-
-const failedAlertDescription = computed(() => {
-  if (!failedPages.value.length) return '';
-  const base = queue.value?.lastError || `上次队列有 ${failedPages.value.length} 页未拉取成功。`;
-  const sampleNames = failedPages.value
-    .slice(0, 3)
-    .map(page => page.title.split(' / ').at(-1)?.trim() || page.title);
-  const suffix = failedPages.value.length > 3 ? ` 等 ${failedPages.value.length} 页` : '';
-  return `${base} 失败页面：${sampleNames.join('、')}${suffix}`;
-});
-
-const showSeparateError = computed(() =>
-  Boolean(error.value) &&
-  !(lanhu.value && !queue.value?.running && failedPages.value.length > 0 && error.value === queue.value?.lastError),
-);
-
+const failuresByUrl = computed(() => new Map(failedPages.value.map(page => [
+  page.url, page.reason?.includes('Target page, context or browser has been closed')
+    ? '上次拉取中断，可手动重试。' : page.reason || '上次同步未完成',
+])));
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
@@ -294,7 +302,8 @@ function scheduleQueuePoll(autoOpenUrls?: string[]) {
   queuePollTimer = setTimeout(async () => {
     if (disposed) return;
     try {
-      const res = await manageLanhuCatalog(props.projectRoot, props.source.alias, 'get');
+      const res = await catalogAction('get');
+      syncBlocked.value = res.syncBlocked;
       if (res.catalog) catalog.value = res.catalog;
       queue.value = res.queue ?? null;
       updateDeadline(res.nextPullAt, res.serviceNextPullAt);
@@ -304,7 +313,8 @@ function scheduleQueuePoll(autoOpenUrls?: string[]) {
         return;
       }
       if (res.queue?.lastError) {
-        error.value = res.queue.lastError;
+        // Only an operation initiated here should raise a new alert.
+        if (autoOpenUrls && !res.queue.cancelled) error.value = res.queue.lastError;
         status.value = res.compactText;
       } else if (res.queue && res.queue.completed > 0) {
         status.value = `已完成队列拉取，本次同步 ${res.queue.completed} 页${res.queue.skipped ? `（跳过已缓存 ${res.queue.skipped} 页）` : ''}。`;
@@ -329,7 +339,8 @@ async function loadCatalog(syncNow = false) {
   error.value = '';
   if (syncNow) status.value = '正在拉取蓝湖目录树…';
   try {
-    const res = await manageLanhuCatalog(props.projectRoot, props.source.alias, syncNow ? 'sync' : 'get');
+    const res = await catalogAction(syncNow ? 'sync' : 'get');
+    syncBlocked.value = res.syncBlocked;
     catalog.value = res.catalog ?? null;
     queue.value = res.queue ?? null;
     if (res.catalog) {
@@ -355,7 +366,7 @@ async function pullSelected(refresh = false) {
   error.value = '';
   const urls = selectedPages.value.map(p => p.url);
   try {
-    const res = await manageLanhuCatalog(props.projectRoot, props.source.alias, refresh ? 'enqueue-refresh' : 'enqueue', { selectedUrls: urls });
+    const res = await catalogAction(refresh ? 'enqueue-refresh' : 'enqueue', { selectedUrls: urls });
     if (res.catalog) {
       catalog.value = res.catalog;
       selectedUrls.value = [...res.catalog.selectedUrls];
@@ -379,7 +390,7 @@ async function retryFailedPages() {
   error.value = '';
   const retryUrls = failedPages.value.map(p => p.url);
   try {
-    const res = await manageLanhuCatalog(props.projectRoot, props.source.alias, 'retry-failed');
+    const res = await catalogAction('retry-failed');
     if (res.catalog) catalog.value = res.catalog;
     queue.value = res.queue ?? null;
     updateDeadline(res.nextPullAt, res.serviceNextPullAt);
@@ -396,7 +407,7 @@ async function retryFailedPages() {
 
 async function cancelQueue() {
   try {
-    const res = await manageLanhuCatalog(props.projectRoot, props.source.alias, 'cancel');
+    const res = await catalogAction('cancel');
     queue.value = res.queue ?? null;
     status.value = res.compactText;
   } catch (e) {
@@ -415,11 +426,11 @@ async function previewCachedPage(page: LanhuCatalogPage) {
   previewPending.value = Boolean(page.syncedAt);
   if (!page.syncedAt) return;
   try {
-    const res = await manageLanhuCatalog(props.projectRoot, props.source.alias, 'page', { pageUrl: page.url });
+    const res = await catalogAction('page', { pageUrl: page.url });
     if (disposed || revision !== previewRevision) return;
     previewTitle.value = res.page?.title ?? page.title;
     preview.value = res.page?.body ?? '';
-    previewBlank.value = res.page?.blank === true && res.page.body === '';
+    if (res.page?.blank === true && res.page.body === '') previewBlank.value = true;
     screenshotPath.value = res.page?.screenshotPath ?? '';
   } catch (e) {
     if (!disposed && revision === previewRevision) error.value = String(e);
@@ -447,7 +458,9 @@ async function run(action: 'read' | 'refresh' | 'start' | 'finish' | 'status' | 
     previewTitle.value = '';
   }
   try {
-    const result = await inspectWorkspaceDocument(props.projectRoot, props.source.alias, action);
+    const result = props.libraryEntry
+      ? await inspectLibrarySource(props.libraryEntry, action === 'refresh' ? 'read' : action, { confirmed: action === 'forget' })
+      : await inspectWorkspaceDocument(props.projectRoot, props.source.alias, action);
     if (action === 'read' || action === 'refresh') {
       preview.value = result.compactText;
       previewTitle.value = '文档正文';
@@ -466,7 +479,8 @@ async function run(action: 'read' | 'refresh' | 'start' | 'finish' | 'status' | 
 }
 
 function forget() {
-  emit('requestConfirm', { title: '清除本站登录？', message: '此工作区中同一站点的链接都将需要重新登录。',
+  emit('requestConfirm', { title: '清除本站登录？', message: props.libraryEntry
+    ? '全局资料库中同一站点的链接都需要重新登录。' : '此工作区中同一站点的链接都将需要重新登录。',
     danger: true, confirmLabel: '清除登录', onConfirm: () => run('forget') });
 }
 
@@ -481,17 +495,22 @@ onMounted(async () => {
     v-bind="inline ? { 'aria-label': '蓝湖原型工作区' } : { open: true, title: source.label, class: 'loom-dialog' }"
     @update:open="(open: boolean) => { if (!open && !busy) emit('close') }">
     <div class="section-stack" :aria-busy="busy">
+      <header v-if="inline" class="loom-workspace-heading">
+        <h2>{{ source.label }}</h2>
+        <SButton variant="ghost" size="sm" :disabled="busy" @click="emit('close')">收起来源</SButton>
+      </header>
       <div class="lanhu-topbar">
         <div class="inline-group">
           <STag v-if="catalog?.updatedAt" variant="soft" size="sm" :title="formatFullSyncTime(catalog.updatedAt)">
             缓存更新于 {{ formatSyncTime(catalog.updatedAt) }}
           </STag>
-          <STag v-if="serviceRemaining" color="warning" variant="soft" size="sm">HTTP 429 · {{ serviceRemaining }} 分钟后重试</STag>
+          <span v-if="localMode" class="muted">{{ localMode }}</span>
+          <STag v-else-if="serviceRemaining" color="warning" variant="soft" size="sm">HTTP 429 · {{ serviceRemaining }} 分钟后重试</STag>
           <span v-if="!lanhu || !catalog || queue?.running" class="muted" role="status">{{ busy ? (status || '处理中…') : status }}</span>
         </div>
-        <div class="inline-group">
+        <div v-if="!localMode" class="inline-group">
           <SButton v-if="lanhu && failedPages.length" variant="outline" size="sm" :disabled="busy || serviceRemaining > 0" @click="retryFailedPages">
-            仅重试失败页 ({{ failedPages.length }})
+            重试未完成页 ({{ failedPages.length }})
           </SButton>
           <SButton v-if="lanhu" class="loom-primary-action" size="sm" :disabled="busy || queue?.running || serviceRemaining > 0" @click="loadCatalog(true)">同步目录</SButton>
           <SButton v-else class="loom-primary-action" size="sm" :disabled="busy" @click="run('read')">试读文档</SButton>
@@ -502,8 +521,7 @@ onMounted(async () => {
       </div>
 
       <p v-if="loginStatus === '等待完成登录'" class="muted" role="status">请在独立浏览器中登录并保持窗口打开，再点击「完成登录」。</p>
-      <SAlert v-if="showSeparateError" color="destructive" :description="error" role="alert" />
-      <SAlert v-if="lanhu && failedPages.length" color="destructive" variant="soft" :description="failedAlertDescription" role="alert" />
+      <SAlert v-if="error" color="destructive" :description="error" role="alert" />
       <SAlert v-if="lanhu && queue?.running" color="info" variant="soft" :description="`已完成 ${queue.completed} / ${queue.total} 页`">
         <template #trailing><SButton size="sm" variant="outline" @click="cancelQueue">停止队列</SButton></template>
       </SAlert>
@@ -516,16 +534,17 @@ onMounted(async () => {
               :items="[{ value: 'all', label: '全部' }, { value: 'selected', label: '已勾选' }, { value: 'synced', label: '已同步' }]" />
           </header>
           <div class="lanhu-pane-body">
-            <DesktopPaneEmpty v-if="!treeItems.length" :description="catalog?.pages.length ? '没有匹配的目录或页面' : '同步目录后可在这里选择原型页面'" />
+            <DesktopPaneEmpty v-if="!treeItems.length" :description="catalog?.pages.length ? '没有匹配的目录或页面' : localMode ? '暂无本地目录' : '同步目录后可在这里选择原型页面'" />
             <STree v-else v-model:expanded="effectiveExpandedKeys" :items="treeItems" multiple aria-label="原型页面">
               <template #item="{ item }">
                 <STreeItem :value="item.value" :level="item.level" disabled-select disabled-toggle>
                   <div class="lanhu-tree-row" :data-active="item.value === activePreviewUrl"
                     :style="{ paddingInlineStart: `${(item.level - 1) * .8}rem` }">
-                    <SButton v-if="item.data.isFolder" size="xs" variant="ghost"
+                    <SButton v-if="item.data.isFolder" class="lanhu-folder-toggle" size="sm" variant="ghost" color="secondary"
                       :aria-label="effectiveExpandedKeys.includes(item.value) ? '收起目录' : '展开目录'"
-                      :aria-expanded="effectiveExpandedKeys.includes(item.value)" @click.stop="toggleNodeExpanded(item.value)">
-                      {{ effectiveExpandedKeys.includes(item.value) ? '▾' : '▸' }}
+                      :aria-expanded="effectiveExpandedKeys.includes(item.value)" @click.stop="toggleNodeExpanded(item.value)"
+                      @keydown.enter.stop @keydown.space.stop>
+                      <SIcon :icon="pluginIcon('lucide:chevron-right')" aria-hidden="true" />
                     </SButton>
                     <SCheckbox :model-value="isNodeChecked(item.data)" :indeterminate="isNodeIndeterminate(item.data)"
                       shape="square" size="sm" :disabled="busy" :aria-label="'勾选 ' + item.data.label"
@@ -536,9 +555,9 @@ onMounted(async () => {
                     </SButton>
                     <span v-else class="lanhu-tree-label" :title="item.data.label">{{ item.data.label }}</span>
                     <span v-if="item.data.isFolder" class="lanhu-tree-count">{{ item.data.leafCount }}</span>
-                    <STag v-else-if="failuresByUrl.has(item.value)" color="destructive" variant="soft" size="sm" :title="failuresByUrl.get(item.value)">失败</STag>
-                    <STag v-else-if="item.data.page?.syncedAt" :color="item.data.page.blank ? 'accent' : 'success'" variant="soft" size="sm"
-                      :title="formatFullSyncTime(item.data.page.syncedAt)">{{ item.data.page.blank ? '空白页' : '已同步' }}</STag>
+                    <STag v-else-if="failuresByUrl.has(item.value)" variant="soft" size="sm" :title="failuresByUrl.get(item.value)">{{ item.data.page?.syncedAt ? '有缓存 · 待更新' : '待重试' }}</STag>
+                    <STag v-else-if="item.data.page?.syncedAt && !item.data.page.blank" color="success" variant="soft" size="sm"
+                      :title="formatFullSyncTime(item.data.page.syncedAt)">已同步</STag>
                   </div>
                 </STreeItem>
               </template>
@@ -557,31 +576,31 @@ onMounted(async () => {
           <header class="lanhu-pane-head">
             <div class="inline-group">
               <strong>{{ activePreviewPage?.title || '原型缓存预览' }}</strong>
-              <span v-if="activePreviewPage?.charCount != null" class="muted">{{ activePreviewPage.charCount }} 字</span>
+              <span v-if="activePreviewPage?.charCount != null && !activePreviewPage.blank" class="muted">{{ activePreviewPage.charCount }} 字</span>
             </div>
             <SInput v-if="preview" v-model="previewSearch" size="sm" placeholder="搜索当前页解析内容…" :control-props="{ 'aria-label': '搜索当前页解析内容' }" clearable />
           </header>
           <div class="loom-lanhu-canvas">
             <DesktopPaneEmpty v-if="previewPending" description="正在读取本地缓存…" />
             <DesktopPaneEmpty v-else-if="!activePreviewPage" description="选择目录中的页面查看本地缓存" />
-            <DesktopPaneEmpty v-else-if="previewBlank" description="原型已同步，此页为已确认的空白页。" />
+            <DesktopPaneEmpty v-else-if="previewBlank" description="此页为空" />
             <DesktopPaneEmpty v-else-if="!parsedPreviewBlocks.length" :description="previewSearch ? '没有匹配的内容片段' : failuresByUrl.get(activePreviewUrl) || (activePreviewPage.syncedAt ? '页面缓存没有可显示的正文' : '该页面尚未拉取到本地')" />
             <article v-else class="loom-lanhu-preview-text" aria-label="缓存正文">
               <p v-for="(block, index) in parsedPreviewBlocks" :key="index">{{ block }}</p>
             </article>
           </div>
           <footer class="loom-lanhu-footer">
-            <SClipboard v-if="screenshotPath" class="loom-cache-path" size="sm" variant="outline"
-              :value="screenshotPath" :copy-text="screenshotPath" copied-text="已复制截图路径" :title="screenshotPath" aria-label="复制本地截图路径" />
             <div class="inline-group">
               <SButton v-if="activePreviewPage" size="sm" variant="outline" @click="openPreviewPageUrl(activePreviewPage)">打开原页</SButton>
               <SClipboard v-if="preview.trim()" size="sm" variant="outline" :value="preview" copy-text="复制缓存正文" copied-text="已复制正文" />
+              <SClipboard v-if="screenshotPath" size="sm" variant="outline" :value="screenshotPath"
+                copy-text="复制路径" copied-text="已复制路径" title="复制本地截图路径" aria-label="复制本地截图路径" />
             </div>
           </footer>
         </section>
       </div>
-      <div v-if="lanhu && catalog?.pages.length" class="inline-group loom-source-actions">
-        <SButton variant="ghost" size="sm" :disabled="busy" @click="emit('close')">收起来源</SButton>
+      <div v-if="lanhu && !localMode && catalog?.pages.length" class="inline-group loom-source-actions">
+        <SButton v-if="!inline" variant="ghost" size="sm" :disabled="busy" @click="emit('close')">收起来源</SButton>
         <SButton v-if="!queue?.running && selectedPages.some(page => page.syncedAt !== undefined)" variant="outline" size="sm"
           :disabled="busy || remaining > 0" @click="pullSelected(true)">
           {{ remaining ? `刷新所选（${remaining} 分钟后）` : '刷新所选页面' }}

@@ -56,7 +56,19 @@ test('doctor reports SDK versions, selected device, MCP handshake, and VM state'
   const config = configValues({ targetDeviceId: 'emulator', vmServiceUri: 'http://127.0.0.1:12345/key/' });
   const context = { projectRoot: project, config, cachePath };
   const calls: string[] = [];
+  const basic = await doctor(context, {
+    resolve: (name: string) => name,
+    run: async (name: string, args: string[]) => {
+      assert.deepEqual(args, ['--version']);
+      return { stdout: name === 'dart' ? 'Dart SDK version: 3.12.0' : 'Flutter 3.44.0', stderr: '' };
+    },
+    probe: async () => ({ version: '1.0.0' }),
+    checkAgent: () => assert.fail('no client inspection'),
+    session: () => assert.fail('no session probe'),
+  });
+  assert.deepEqual(basic.map(check => [check.key, check.status]), [['flutter', 'pass'], ['dart', 'pass'], ['dartMcp', 'pass']]);
   const checks = await doctor(context, {
+    extended: true,
     resolve: (command: string) => command,
     run: async (command: string, args: string[], cwd: string) => {
       assert.equal(cwd, cachePath);
@@ -86,16 +98,37 @@ test('missing SDKs and official agent plugin produce copyable guidance', async t
   t.mock.method(os, 'homedir', () => root);
   const checks = await doctor({ projectRoot: project, cachePath, config: configValues({}) }, {
     resolve: () => { throw new FlutterError('SDK_NOT_FOUND', 'SDK not found.'); },
-    platform: 'darwin',
+    platform: 'darwin', extended: true,
   });
   const byKey = Object.fromEntries(checks.map(check => [check.key, check]));
   for (const key of ['flutter', 'dart', 'dartMcp']) {
     assert.equal(byKey[key].status, 'fail');
     assert.equal(byKey[key].installCmd, 'brew install --cask flutter');
   }
+  assert.deepEqual(checks.filter(item => item.missingRequired).map(item => [item.key, item.missingRequired]),
+    [['flutter', 'component'], ['dart', 'component']]);
   assert.equal(byKey.agentPlugin.status, 'warn');
   assert.match(byKey.agentPlugin.installCmd, /codex plugin .*flutter\/agent-plugins/);
   assert.equal(byKey.session.status, 'warn');
+});
+
+test('an inaccessible SDK or a failed command does not indicate a missing component', async t => {
+  const { root, project, cachePath } = fixture(t);
+  const flutterBin = path.join(root, 'blocked.exe');
+  const access = fs.accessSync;
+  t.mock.method(fs, 'accessSync', (file: fs.PathLike, mode?: number) => {
+    if (file === flutterBin) throw Object.assign(new Error('blocked'), { code: 'EACCES' });
+    return access(file, mode);
+  });
+  const context = { projectRoot: project, cachePath, config: configValues({ flutterBin }) };
+  const checkAgent = () => ({ status: 'warn' });
+  const inaccessible = await doctor(context, { checkAgent });
+  assert.equal(inaccessible[0].status, 'fail');
+  assert.ok(inaccessible.every(item => !item.missingRequired));
+  const timeout = () => { throw new FlutterError('SDK_TIMEOUT', 'Timed out.'); };
+  const failed = await doctor(context, { resolve: (name: string) => name, run: timeout, probe: timeout, checkAgent });
+  assert.equal(failed[0].status, 'fail');
+  assert.ok(failed.every(item => !item.missingRequired));
 });
 
 function fakeSdk(root: string) {
@@ -143,7 +176,11 @@ test('market doctor probes the SDK subprocess and cache clear stays outside host
     ok: false, code: 'VM_SERVICE_NOT_CONFIGURED', incomplete: true, status: 'not-configured',
     message: 'Set vmServiceUri to the VM Service URI printed by the chosen flutter run session.',
   });
-  assert.ok(fs.existsSync(path.join(cachePath, 'session-status.json')));
+  const ephemeral = spawnSync(process.execPath, [entry, 'session-status', '--stdin', '--project', project], {
+    encoding: 'utf8', cwd: project, input: 'invalid-session-secret', env: { ...process.env, SHADOW_TOOLCHAIN_CACHE_DIR: cache },
+  });
+  assert.equal(JSON.parse(ephemeral.stdout).code, 'INVALID_VM_SERVICE_URI');
+  assert.doesNotMatch(fs.readFileSync(path.join(cachePath, 'session-status.json'), 'utf8'), /invalid-session-secret/);
   const sibling = path.join(path.dirname(cachePath), 'other-plugin');
   fs.mkdirSync(sibling);
   const result = await market.command({ command: 'plugin_cache_clear', id });

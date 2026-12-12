@@ -5,15 +5,18 @@ import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
 import StarterKit from '@tiptap/starter-kit';
 import { EditorContent, useEditor } from '@tiptap/vue-3';
-import { SButton, SCard, SDialog, SInput, SLabel, SSegment, STag, SToolbar, SToolbarButton } from '@vean/ui';
+import { SButton, SCard, SDialog, SInput, SLabel, SSegment, SSelect, STag, SToolbar, SToolbarButton } from '@vean/ui';
 import type { Editor } from '@tiptap/core';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { ConfirmationRequest } from './ConfirmActionDialog.vue';
-import { todoAttachmentPreview, type TodoAttachmentItem, type TodoAttachmentUpload, type WorkspaceTodoItem } from '../composables/useShadowBridge';
+import { todoAttachmentPreview, type TodoAttachmentItem, type TodoAttachmentUpload } from '../composables/useShadowBridge';
+import type { ScopedTodo } from './WorkspaceTodoList.vue';
+import { availableTodoScope, restoredTodoScope, scopedTodoKey, type TodoScopeItem } from './todoScope';
 import TodoImagePreview from './TodoImagePreview.vue';
 
 export interface TodoDraftPayload {
   creationKey?: string;
+  scope?: string;
   title: string;
   contentHtml: string;
   note: string;
@@ -38,7 +41,9 @@ export interface TodoSubmission {
 
 const props = defineProps<{
   open: boolean;
-  editingTodo?: WorkspaceTodoItem | null;
+  editingTodo?: ScopedTodo | null;
+  scope: string;
+  scopes: TodoScopeItem[];
   draftKey: string;
   saveError?: string;
   save: (payload: TodoSubmission) => Promise<boolean>;
@@ -46,6 +51,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: [];
+  'update:scope': [value: string];
   draftChange: [hasDraft: boolean];
   previewImage: [src: string];
   requestConfirm: [request: ConfirmationRequest];
@@ -62,6 +68,10 @@ const images = computed(() => [
 ]);
 const draftSavedText = ref('');
 const saving = ref(false);
+const scopeAvailable = computed(() => !!props.editingTodo || availableTodoScope(props.scope, props.scopes));
+function selectScope(value: unknown) {
+  if (!saving.value && !props.editingTodo && availableTodoScope(value, props.scopes)) emit('update:scope', value);
+}
 const fileInputRef = ref<HTMLInputElement | null>(null);
 let opener: HTMLElement | null = null;
 watch(() => props.open, open => {
@@ -233,7 +243,7 @@ const editor = useEditor({
 });
 
 function persistDraft(): boolean {
-  if (!props.open || props.editingTodo) return true;
+  if (!props.open || props.editingTodo || !editor.value) return true;
   const html = editor.value?.getHTML() ?? '';
   const plain = editor.value?.getText().trim() ?? '';
   if (pendingImages.value || inlineImageError.value) return false;
@@ -246,6 +256,7 @@ function persistDraft(): boolean {
     } else {
       const payload: TodoDraftPayload = {
         creationKey,
+        scope: props.scope,
         title: title.value, contentHtml: html, note: plain, priority: priority.value, status: status.value,
         attachments: attachments.value.map(({ name, mimeType, dataBase64 }) => ({ name, mimeType, dataBase64 })),
         savedAt: new Date().toLocaleTimeString(),
@@ -293,6 +304,8 @@ function hydrateModal(): void {
     const raw = localStorage.getItem(props.draftKey);
     if (raw) {
       const saved = JSON.parse(raw) as TodoDraftPayload;
+      const scope = restoredTodoScope(saved.scope, props.scope);
+      if (scope !== props.scope) emit('update:scope', scope);
       creationKey = saved.creationKey ?? newCreationKey();
       title.value = saved.title || '';
       priority.value = saved.priority || 'normal';
@@ -310,27 +323,28 @@ function hydrateModal(): void {
 }
 
 watch(
-  () => [props.open, props.editingTodo?.id, props.draftKey, editor.value] as const,
+  [() => props.open, () => props.editingTodo && scopedTodoKey(props.editingTodo), () => props.draftKey, editor],
   ([isOpen]) => {
     ++editorSession;
     pendingImages.value = 0;
     inlineReads.clear();
     failedInlineReads.clear();
     inlineImageError.value = '';
-    if (isOpen) {
+    if (isOpen && editor.value) {
       hydrateModal();
-      if (editor.value) captureInlineImages(editor.value);
+      captureInlineImages(editor.value);
     }
   },
   { immediate: true },
 );
 
-watch([title, priority, status], () => {
+// A destination change belongs to the current draft. Never rehydrate the editor for it.
+watch([title, priority, status, () => props.scope], () => {
   if (props.open && !props.editingTodo) persistDraft();
-});
+}, { flush: 'post' });
 
 async function handleSubmit(): Promise<void> {
-  if (!title.value.trim() || saving.value || pendingImages.value || inlineImageError.value || !editor.value) return;
+  if (!scopeAvailable.value || !title.value.trim() || saving.value || pendingImages.value || inlineImageError.value || !editor.value) return;
   const html = editor.value?.getHTML() ?? '';
   const plain = editor.value?.getText().trim() ?? '';
   const payload: TodoSubmission = {
@@ -350,10 +364,11 @@ async function handleSubmit(): Promise<void> {
     keepAttachmentIds: savedAttachments.value.length !== (props.editingTodo?.attachments?.length ?? 0)
       ? savedAttachments.value.map(file => file.id) : undefined,
   };
-  const draftKey = props.draftKey;
+  const session = editorSession;
+  const scope = props.scope;
   saving.value = true;
   try {
-    if (!await props.save(payload) || props.draftKey !== draftKey || props.editingTodo?.id !== payload.id) return;
+    if (!await props.save(payload) || editorSession !== session || props.scope !== scope) return;
     if (!props.editingTodo) clearDraft();
     emit('close');
   } finally {
@@ -417,7 +432,7 @@ onBeforeUnmount(() => {
   <SDialog
     @close-auto-focus="restoreOpener"
     :open="open"
-    :title="editingTodo ? '编辑 ' + editingTodo.id : '新建工作区待办'"
+    :title="editingTodo ? '编辑 ' + editingTodo.id : '新建待办'"
     :description="draftSavedText || undefined"
     :popup-props="{ onKeydown: handleShortcut }"
     :ui="{ content: 'field-focus-gutter' }"
@@ -426,15 +441,28 @@ onBeforeUnmount(() => {
   >
     <div class="composer-fields">
       <p v-if="saveError || draftError || inlineImageError" role="alert">{{ saveError || draftError || inlineImageError }}</p>
-      <div class="composer-field">
-        <SLabel for="todo-title">标题</SLabel>
-        <SInput
-          v-model="title"
-          size="md"
-          placeholder="输入待办标题"
-          :control-props="{ id: 'todo-title', 'aria-label': '待办标题', autofocus: true }"
-        />
+      <div class="composer-heading">
+        <div class="composer-field">
+          <SLabel for="todo-title">标题</SLabel>
+          <SInput
+            v-model="title"
+            size="md"
+            placeholder="输入待办标题"
+            :control-props="{ id: 'todo-title', 'aria-label': '待办标题', autofocus: true }"
+          />
+        </div>
+        <div v-if="editingTodo" class="composer-field">
+          <span class="composer-label">待办归属</span>
+          <span class="composer-owner" :title="editingTodo.projectRoot || editingTodo.workspace">{{ editingTodo.workspace }}</span>
+        </div>
+        <div v-else class="composer-field">
+          <SLabel for="todo-scope">待办归属</SLabel>
+          <SSelect :model-value="scopeAvailable ? scope : undefined" :items="scopes" :disabled="saving"
+            :trigger-props="{ id: 'todo-scope', 'aria-label': '待办归属' }" placeholder="请选择归属"
+            @update:model-value="selectScope" />
+        </div>
       </div>
+      <p v-if="!scopeAvailable" role="alert">草稿原属的工作区已不可用，请重新选择待办归属。</p>
 
       <div class="composer-priority">
         <div class="composer-field">
@@ -547,7 +575,7 @@ onBeforeUnmount(() => {
             class="loom-primary-action"
             size="sm"
             title="Ctrl+Enter / Cmd+Enter 快速提交"
-            :disabled="!title.trim() || saving || !!pendingImages || !!inlineImageError || !editor"
+            :disabled="!scopeAvailable || !title.trim() || saving || !!pendingImages || !!inlineImageError || !editor"
             @click="handleSubmit"
           >
             {{ editingTodo ? '保存修改' : '保存待办' }}
@@ -559,6 +587,12 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.composer-heading { display: grid; grid-template-columns: minmax(0, 2fr) minmax(10rem, 1fr); gap: 1rem; }
+.composer-owner { align-self: center; overflow-wrap: anywhere; }
+.composer-heading :deep(#todo-scope) { inline-size: 100%; min-inline-size: 0; }
+@media (max-width: 32rem) {
+  .composer-heading { grid-template-columns: minmax(0, 1fr); gap: .625rem; }
+}
 .composer-priority { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; }
 .attachment-list .attachment-item {
   display: flex;

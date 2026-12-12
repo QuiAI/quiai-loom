@@ -39,12 +39,30 @@ function npmBinary(dir) {
   return path.join(dir, 'node_modules', '@larksuite', 'cli', 'bin', binary);
 }
 
-function candidates() {
+function searchDirs() {
   const dirs = (process.env.PATH || '').split(path.delimiter).filter(p => path.isAbsolute(p));
   if (win && process.env.APPDATA) dirs.push(path.join(process.env.APPDATA, 'npm'));
   if (!win) dirs.push('/usr/local/bin', '/opt/homebrew/bin');
+  return dirs;
+}
+
+// A failed version check cannot distinguish a missing installation from an
+// existing launcher that timed out or could not be read.
+export function isLarkCliMissing() {
+  const files = [managedCli];
+  for (const dir of searchDirs()) {
+    files.push(path.join(dir, binary));
+    if (win) files.push(npmBinary(dir), path.join(dir, 'lark-cli.cmd'));
+  }
+  return files.every(file => {
+    try { fs.lstatSync(file); return false; }
+    catch (error) { return error.code === 'ENOENT' || error.code === 'ENOTDIR'; }
+  });
+}
+
+function candidates() {
   const paths = new Set([managedCli]);
-  for (const dir of dirs) {
+  for (const dir of searchDirs()) {
     const exe = path.join(dir, binary);
     if (fs.existsSync(exe)) {
       try {

@@ -11,7 +11,7 @@ import { parseLoomPluginManifest, PLUGIN_SECRET_MASK } from '@shadow/protocol';
 import { PluginMarket } from '../../../toolchain/src/plugins/market.js';
 import { ShadowWorkspace } from '../../../toolchain/src/workspace/shadow-workspace.js';
 import { scanDependencies } from '../src/dependencies.mjs';
-import { doctor } from '../src/doctor.mjs';
+import { context7Command, doctor } from '../src/doctor.mjs';
 
 const manifest = parseLoomPluginManifest(JSON.parse(fs.readFileSync(new URL('../plugin.json', import.meta.url), 'utf8')));
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
@@ -34,16 +34,30 @@ test('validates the v1 L1 manifest and optional secret', () => {
   ]);
 });
 
-test('doctor returns copyable commands when local tools are absent', () => {
-  const missing = doctor({}, { nodeVersion: '22.13.0', env: {}, lookup: () => undefined });
+test('doctor requires a local or managed MCP, never a package manager or optional CLI', () => {
+  const missing = doctor({}, { nodeVersion: '22.13.0', env: {}, root: '', lookup: () => undefined });
   assert.equal(missing.find(item => item.key === 'mcp')?.status, 'fail');
-  assert.equal(missing.find(item => item.key === 'mcp')?.installCmd, 'npm i -g @upstash/context7-mcp');
-  assert.equal(missing.find(item => item.key === 'cli')?.installCmd, 'npm i -g ctx7');
-  const fallback = doctor({}, { nodeVersion: '20.18.0', env: {}, lookup: name => name === 'npx' ? name : undefined });
+  assert.deepEqual(missing.filter(item => item.missingRequired === 'component').map(item => item.key), ['mcp']);
+  assert.doesNotMatch(JSON.stringify(missing), /installCmd|npm|npx/);
+  const fallback = doctor({}, { nodeVersion: '20.18.0', env: {}, root: '', lookup: name => name === 'npx' ? name : undefined });
   assert.equal(fallback.find(item => item.key === 'node')?.status, 'fail');
-  assert.equal(fallback.find(item => item.key === 'mcp')?.installCmd, 'npx -y @upstash/context7-mcp');
-  const local = doctor({}, { nodeVersion: '20.18.1', env: {}, lookup: name => name === 'context7-mcp' ? name : undefined });
-  assert.equal(local.find(item => item.key === 'mcp')?.status, 'pass');
+  assert.equal(fallback.find(item => item.key === 'node')?.missingRequired, 'component');
+  assert.equal(fallback.find(item => item.key === 'mcp')?.status, 'fail');
+  const local = doctor({}, { nodeVersion: '20.18.1', env: {}, root: '', lookup: name => name === 'context7-mcp' ? name : undefined });
+  assert.ok(local.every(check => check.status === 'pass'));
+  assert.ok(local.every(check => !check.missingRequired));
+});
+
+test('rejects missing or escaping package bins', t => {
+  const { root, project } = fixture(t);
+  const dir = path.join(root, 'node_modules', '@upstash', 'context7-mcp');
+  fs.mkdirSync(dir, { recursive: true });
+  const escaped = path.join(project, 'unrelated.cjs');
+  fs.writeFileSync(escaped, 'throw Error()');
+  for (const bin of ['not-here.cjs', path.relative(dir, escaped), escaped]) {
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: '@upstash/context7-mcp', bin }));
+    assert.equal(context7Command({ root, env: {} }), undefined);
+  }
 });
 
 test('the live market recommends plain Node, stores Context7 cache outside the project and masks secrets', async t => {
@@ -61,7 +75,7 @@ test('the live market recommends plain Node, stores Context7 cache outside the p
   assert.equal(saved.values.CONTEXT7_API_KEY, PLUGIN_SECRET_MASK);
   const result = await market.command({ command: 'plugin_doctor', id: 'context7' });
   assert.doesNotMatch(JSON.stringify(result), new RegExp(secret));
-  assert.match(JSON.stringify(result), /Configured\./);
+  assert.match(JSON.stringify(result), /已配置/);
   assert.equal(market.runtime.state('context7').cachePath, path.join(workspace.paths.rootDir, 'plugins', 'context7'));
   assert.deepEqual(fs.readdirSync(project), ['package.json']);
   const envChecks = doctor({}, { env: { CONTEXT7_API_KEY: secret }, lookup: () => undefined });
@@ -144,5 +158,33 @@ test('bridge uses the enabled project settings and starts the local MCP in its s
   const child = launch();
   assert.equal(child.status, 0, child.stderr);
   assert.equal(child.stdout.trim(), 'bridge ready');
+
+  fs.unlinkSync(path.join(bin, process.platform === 'win32' ? 'context7-mcp.cmd' : 'context7-mcp'));
+  const base = path.join(home, '.config', 'quiteer-loom', 'tools', 'plugin-resources', 'context7');
+  const sha256 = 'b'.repeat(64);
+  const resource = path.join(base, sha256);
+  const pkg = path.join(resource, 'node_modules', '@upstash', 'context7-mcp');
+  fs.mkdirSync(pkg, { recursive: true });
+  fs.writeFileSync(path.join(base, 'active.json'), JSON.stringify({ active: sha256 }));
+  fs.writeFileSync(path.join(resource, '.installed.json'), JSON.stringify({
+    id: 'context7', version: '4.9.9', target: process.platform + '-' + process.arch, sha256,
+  }));
+  fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({
+    name: '@upstash/context7-mcp', version: '4.9.9', bin: { 'context7-mcp': 'start.cjs' },
+  }));
+  fs.copyFileSync(script, path.join(pkg, 'start.cjs'));
+  const managed = launch();
+  assert.equal(managed.status, 0, managed.stderr);
+  assert.equal(managed.stdout.trim(), 'bridge ready');
+
+  // A leftover PATH wrapper with no local package must not mask the installed runtime.
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(bin, 'context7-mcp.cmd'), '@exit /b 42\r\n');
+  } else {
+    fs.writeFileSync(path.join(bin, 'context7-mcp'), '#!/bin/sh\nexit 42\n', { mode: 0o700 });
+  }
+  const staleShim = launch();
+  assert.equal(staleShim.status, 0, staleShim.stderr);
+  assert.equal(staleShim.stdout.trim(), 'bridge ready');
   assert.deepEqual(fs.readdirSync(project), []);
 });

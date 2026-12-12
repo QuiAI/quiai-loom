@@ -48,7 +48,7 @@ function doctorResult(checks) {
 
 async function invoke(action, context) {
   switch (action) {
-    case 'doctor': return doctorResult(await doctor(context));
+    case 'doctor': return doctorResult(await doctor(context, { extended: context.extended }));
     case 'devices': return devices(context);
     case 'session-status':
     case 'runtime-errors':
@@ -59,12 +59,13 @@ async function invoke(action, context) {
 
 async function run() {
   const { values, positionals } = parseArgs({
-    options: { project: { type: 'string' } }, allowPositionals: true,
+    options: { project: { type: 'string' }, extended: { type: 'boolean' }, stdin: { type: 'boolean' } }, allowPositionals: true,
   });
   const [action] = positionals;
-  if (positionals.length !== 1 || !capabilities.has(action) && action !== 'market-doctor') {
+  if ((values.stdin && !['session-status', 'runtime-errors'].includes(action)) ||
+      (values.extended && action !== 'doctor') || positionals.length !== 1 || !capabilities.has(action) && action !== 'market-doctor') {
     throw new FlutterError('INVALID_PLUGIN_REQUEST',
-      'Usage: node cli.mjs doctor|devices|session-status|runtime-errors|mcp-snippet [--project path]');
+      'Usage: node cli.mjs doctor [--extended]|devices|session-status [--stdin]|runtime-errors [--stdin]|mcp-snippet [--project path]');
   }
 
   if (action === 'market-doctor') {
@@ -86,10 +87,14 @@ async function run() {
 
   const { projectRoot, storage } = workspace(values.project ?? process.cwd());
   const config = configValues(storage.read(id, false).values);
+  if (values.stdin) {
+    config.vmServiceUri = fs.readFileSync(0, 'utf8').trim();
+    if (!config.vmServiceUri || config.vmServiceUri.length > 16384) throw new FlutterError('INVALID_VM_SERVICE_URI', 'Invalid session input.');
+  }
   const cachePath = storage.ensureCache(id);
   let output;
   try {
-    output = { ok: true, result: await invoke(action, { projectRoot, cachePath, config }) };
+    output = { ok: true, result: await invoke(action, { projectRoot, cachePath, config, extended: values.extended }) };
   } catch (error) {
     output = failure(error);
   }

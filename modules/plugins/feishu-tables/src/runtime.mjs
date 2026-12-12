@@ -1,5 +1,5 @@
 import { readSecrets, requestTenantAccessToken } from './auth.mjs';
-import { getCliInstallation, findLarkCli } from './install-lark-cli.mjs';
+import { getCliInstallation, findLarkCli, isLarkCliMissing } from './install-lark-cli.mjs';
 import { getLarkCliStatus, larkRequest, runLarkCli } from './lark-cli-adapter.mjs';
 
 const userInfo = '/open-apis/authen/v1/user_info';
@@ -56,12 +56,14 @@ function credentialCheck(credentials, saved, cli) {
 
 export async function doctor({ config, cachePath, signal }, {
   installation = getCliInstallation, cliStatus = getLarkCliStatus, cliRequest = larkRequest,
-  savedSecrets = readSecrets, fetchImpl = fetch, cliExecutable = findLarkCli,
+  savedSecrets = () => readSecrets(undefined, null), fetchImpl = fetch, cliExecutable = findLarkCli,
+  cliMissing = isLarkCliMissing,
 } = {}) {
-  const saved = savedSecrets();
+  const stored = savedSecrets();
+  const saved = stored ?? {};
   const credentials = workspaceCredentials(config);
   const run = (args, options) => runLarkCli(args, { ...options, cwd: cachePath, signal });
-  const binary = await installation().catch(() => null);
+  const binary = await installation().catch(() => undefined);
   const cliAvailable = Boolean(binary && await cliExecutable());
   const cli = cliAvailable && ['auto', 'lark-cli'].includes(credentials.mode)
     ? await cliStatus(run).catch(() => null) : null;
@@ -72,12 +74,14 @@ export async function doctor({ config, cachePath, signal }, {
   const cliRequired = credentials.mode === 'lark-cli';
   const checks = [{ key: 'node', label: 'Node.js', status: 'pass', version: process.versions.node }, {
     key: 'lark-cli', label: '飞书 CLI', status: cliAvailable ? 'pass' : cliRequired ? 'fail' : 'warn',
+    ...(stored && cliRequired && binary === null && cliMissing() && { missingRequired: 'component' }),
     ...(cliAvailable && /^v?\d+\.\d+\.\d+$/.test(binary.version) ? { version: binary.version } : {}),
     ...(!cliAvailable && { detail: '未找到兼容的飞书 CLI。', installCmd: 'shadow-check feishu install' }),
   }];
   const auth = credentialCheck(credentials, saved, cli);
   checks.push({
     key: 'credentials', label: '飞书凭据', status: auth.detail ? 'fail' : 'pass',
+    ...(stored && auth.detail && credentials.mode === 'self-built' && { missingRequired: 'configuration' }),
     ...(auth.detail && { detail: auth.detail, installCmd: auth.installCmd }),
   });
 
