@@ -38,7 +38,8 @@ test('desktop checks, connects and retries only unresolved tools through the rea
       args.action, root, process.execPath, args.disabled, JSON.stringify({ codex: true, cursor: true })], { env })).stdout;
   });
   await page.evaluate(() => { window.__TAURI_INTERNALS__ = { invoke: window.desktopInvoke }; });
-  await open('AI 接入');
+  await open('工具');
+  await page.getByRole('button', { name: 'AI 接入与技能' }).click();
   await page.getByRole('button', { name: '一键接入已安装工具' }).click();
   const summary = page.locator('.loom-ai p[role=status]');
   await summary.filter({ hasText: '已接入 1 个工具，1 个保留了你的个人配置' }).waitFor();

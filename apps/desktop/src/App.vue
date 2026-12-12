@@ -5,7 +5,8 @@ import { usePluginMarketplace } from './composables/usePluginMarketplace';
 import { createPluginMarketplaceApi } from './services/pluginMarketplaceApi';
 import { watchDisabledPlugin } from './composables/useShadowBridge';
 import { useRoleOnboarding } from './composables/useRoleOnboarding';
-import { type RolePreset, baseTabs, metaFor } from './modules/pluginCatalogMeta';
+import { mainTabs, monitorTabs, sectionFor, validPins, pinLimit } from './modules/navigation';
+import { type RolePreset, metaFor } from './modules/pluginCatalogMeta';
 import SourceLibraryPage from './components/SourceLibraryPage.vue';
 import { sourcePages } from './modules/source-pages';
 import { enterPopover } from './popover-focus';
@@ -109,6 +110,7 @@ const urlParams = new URLSearchParams(window.location.search);
 const PluginMarketplace = defineAsyncComponent(() => import('./components/plugins/PluginMarketplace.vue'));
 const TodoComposerModal = defineAsyncComponent(() => import('./components/TodoComposerModal.vue'));
 const startup = defineProps<{ hadPreferences: boolean }>();
+const themeOpen = ref(false);
 const activeTab = ref('overview');
 const desktopVersion = import.meta.env.DEV ? 'v0.4.0 开发版' : 'v0.4.0';
 const activeAgent = ref<AgentAdapterId>('claude-code');
@@ -168,12 +170,17 @@ const detailId = ref('');
 const enabledPlugins = computed(() => marketplace.runtimePlugins.value.filter(p => p.enabled));
 const enabled = (id: string) => enabledPlugins.value.some(p => p.id === id);
 const frontendDiagnosticsEnabled = computed(() => enabled('frontend-diagnostics'));
-const sourceTabs = computed(() => sourcePages.flatMap(page => {
-  const tab = marketplace.workspaceTabs.value.find(item => item.id === page.pluginPage);
-  if (page.pluginPage && !tab) return [];
-  return [{ id: page.id, label: page.label, notice: tab?.notice }];
+const tools = computed(() => enabledPlugins.value
+  .filter(plugin => metaFor(plugin.id)?.page !== 'feishu-cli')
+  .map(plugin => {
+    const meta = metaFor(plugin.id);
+    const id = meta?.page ?? (plugin.navSlot ? 'plugin/' + plugin.navSlot.route : 'detail:' + plugin.id);
+    return { id, label: meta?.label ?? plugin.navSlot?.title ?? plugin.name, state: marketState(plugin) };
+  }));
+const pinnedTools = computed(() => marketplace.pins.value.flatMap(id => {
+  const tool = tools.value.find(item => item.id === id);
+  return tool ? [{ id, label: tool.label, notice: tool.state.attention ? tool.state.label : undefined }] : [];
 }));
-const toolTabs = computed(() => marketplace.sortedTabs.value.filter(tab => !tab.id.startsWith('sources-')));
 function pluginForPage(id: string) {
   const route = sourcePages.find(page => page.id === id)?.pluginPage ?? id;
   return marketplace.runtimePlugins.value.find(p =>
@@ -472,7 +479,6 @@ async function connectAndStart(): Promise<void> {
       diagnosticNotice.value || `${h.summary.errorCount} 错误 · ${h.summary.warningCount} 警告 (${h.projectHash})`,
     );
 
-    showToast(diagnosticNotice.value ? '本地服务已连接，' + diagnosticNotice.value : '本地服务已连接，已同步诊断结果');
   } catch (err) {
     if (targetRoot !== projectRoot.value) return;
     health.value = null;
@@ -1232,9 +1238,10 @@ function handleDeleteTodo(todo: ScopedTodo): void {
   });
 }
 
-const sourcePage = computed(() => sourcePages.find(page => page.id === activeTab.value));
+const sourcePage = computed(() => sourcePages.find(page => page.id === (activeTab.value === 'feishu-cli' ? 'sources-feishu' : activeTab.value)));
 const pageDetails: Record<string, { title: string; description: string }> = {
   ...Object.fromEntries(sourcePages.map(page => [page.id, { title: page.label, description: page.description }])),
+  tools: { title: '已启用工具', description: '当前范围的工具' },
   cockpit: { title: '托管驾驶舱', description: 'Agent 调用、诊断趋势和跨会话文件锁' },
   toolchain: { title: '项目诊断', description: '本地服务与当前仓库的诊断结果' },
   workspaces: { title: '工作区配置', description: '当前工作区用于代码诊断、Git 和项目工具。资料库与待办独立筛选。' },
@@ -1250,13 +1257,25 @@ const pageDetails: Record<string, { title: string; description: string }> = {
   setup: { title: '接入 AI 工具', description: '选择集成能力，写入时会备份原配置' },
   settings: { title: '设置', description: '外观、通知与本机存储' },
 };
-const systemTabs = [
-  { id: 'workspaces', label: '工作区管理' },
-  { id: 'settings', label: '设置' },
-];
-const toolShortcuts = [
-  { id: 'git-safety', label: 'Git 安全' },
-];
+const systemTabs = [{ id: 'settings', label: '设置' }];
+const section = computed(() => sectionFor(activeTab.value));
+const aiPage = computed(() => ['setup', 'skills-hub'].includes(activeTab.value));
+const subTabs = computed(() => {
+  if (section.value === 'library') return [{ id: 'library', label: '全部资料' }, ...sourcePages];
+  if (section.value === 'cockpit') return monitorTabs;
+  if (section.value !== 'tools') return [];
+  const count = displayedMarket.value.plugins.value.length;
+  return [
+    { id: 'tools', label: '已启用工具' },
+    { id: 'setup', label: 'AI 接入与技能' },
+    { id: 'plugins-hub', label: count ? '全部插件（' + count + '）' : '全部插件' },
+  ];
+});
+const selectedSubTab = computed(() => {
+  if (activeTab.value === 'feishu-cli') return 'sources-feishu';
+  if (aiPage.value) return 'setup';
+  return section.value === 'tools' && activeTab.value !== 'plugins-hub' ? 'tools' : activeTab.value;
+});
 const hasCockpit = computed(() => enabledPlugins.value.some(p => {
   const group = p.category;
   return group === 'dev-diagnostics' || group === 'dev-ops' || p.id === 'ai-harness';
@@ -1267,14 +1286,15 @@ function availableSection(id: string) {
   if (id === 'git-safety') return enabled('git-safety');
   return true;
 }
-const primaryTabs = computed(() => baseTabs.filter(tab => availableSection(tab.id)).map(tab =>
+const primaryTabs = computed(() => mainTabs.map(tab =>
   tab.id === 'todos' && todosLoaded.value ? { ...tab, count: todos.value.filter(todo => todo.status !== 'done').length } : tab,
 ));
-const visibleTools = computed(() => toolShortcuts.filter(tab => availableSection(tab.id)).map(tab => {
-  const owner = enabledPlugins.value.find(plugin => plugin.id === tab.id);
-  const state = owner && marketState(owner);
-  return state?.attention ? { ...tab, notice: state.label } : tab;
-}));
+const needsSetup = computed(() => !availableSection(activeTab.value) ||
+  (activeTab.value === 'setup' && !enabled('ai-harness')) ||
+  (activeTab.value === 'sources-lanhu' && !enabled('lanhu-design')) ||
+  (activeTab.value === 'port-radar' && !enabled('port-radar')) ||
+  (activeTab.value === 'feishu-cli' && !enabled('quiteer-plugin-feishu-tables')) ||
+  (activeTab.value === 'toolchain' && !frontendDiagnosticsEnabled.value));
 const storageIssue = computed(() => activePlugin.value && lanhuStorageError(activePlugin.value));
 const activeSlot = computed(() => activePlugin.value?.enabled && activePlugin.value.navSlot &&
   activeTab.value === 'plugin/' + activePlugin.value.navSlot.route ? activePlugin.value : undefined);
@@ -1284,8 +1304,10 @@ const pluginBlocked = computed(() => {
   return storageIssue.value || plugin?.status === 'circuit_open' || plugin?.conflictNotice;
 });
 const destinations = computed(() => [
-  ...primaryTabs.value, ...sourceTabs.value, ...systemTabs,
-  ...visibleTools.value.filter(tab => tab.id !== 'git-safety'),
+  ...primaryTabs.value.filter(tab => tab.id !== 'cockpit'), ...sourcePages, ...systemTabs,
+  ...monitorTabs.map(tab => tab.id === 'cockpit' ? { ...tab, keywords: '监控' } : tab),
+  { id: 'setup', label: 'AI 接入', keywords: 'ai-harness' }, { id: 'skills-hub', label: '技能库', keywords: 'Skills' },
+  { id: 'workspaces', label: '工作区管理' }, { id: 'plugins-hub', label: '插件市场' },
 ]);
 const currentWorktree = computed(() => worktrees.value.find(tree => normalizeWorkspacePath(tree.path) === normalizeWorkspacePath(projectRoot.value)));
 const runtimeSnapshot = computed(() => marketplace.result.value?.source === 'ipc' ? marketplace.result.value.snapshot : undefined);
@@ -1300,7 +1322,7 @@ const paletteCommands = computed<PaletteCommand[]>(() => [
   ...(snapshotReady.value ? [{
     id: 'snapshot', group: '快捷操作' as const, label: '创建 Git 快照', icon: 'lucide:git-branch', keywords: '创建快照',
   }] : []),
-  ...pluginPaletteCommands(marketplace.runtimePlugins.value),
+  ...pluginPaletteCommands(marketplace.runtimePlugins.value).filter(command => command.id !== 'page:setup' && command.id !== 'page:sources-lanhu'),
 ]);
 
 function changeMarketScope(value: string) {
@@ -1322,6 +1344,7 @@ function showPlugin(id: string) {
 async function executePaletteCommand(id: string) {
   if (id.startsWith('disable:')) {
     const result = await marketplace.run({ action: 'set-enabled', pluginId: id.slice(8), enabled: false });
+    if (result && !result.warning && activePlugin.value?.id === id.slice(8) && !activePlugin.value.enabled) switchTab('overview');
     if (!result || result.warning) showToast(marketplace.error.value || '插件状态更新失败');
     return;
   }
@@ -1340,17 +1363,13 @@ async function executePaletteCommand(id: string) {
 }
 
 function switchTab(id: string, keepPluginScope = false): void {
+  if (id.startsWith('detail:')) return showPlugin(id.slice(7));
   if (id === 'plugins-hub' && !keepPluginScope) marketRoot.value = '';
   if (id !== 'overview' && !Object.hasOwn(pageDetails, id) && !marketplace.workspaceTabs.value.some(tab => tab.id === id)) return;
   detailId.value = '';
   const owner = pluginForPage(id);
-  if (!projectRoot.value && ['toolchain', 'git-safety', 'setup', 'cockpit'].includes(id)) {
-    showToast('使用此功能前，请在「工作区管理」中选择工作区');
-    id = 'overview';
-  }
-  if (!availableSection(id) || (owner && !owner.enabled)) id = 'overview';
   activeTab.value = id;
-  if (owner?.status === 'circuit_open') return;
+  if (needsSetup.value || owner?.status === 'circuit_open') return;
   if (id === 'todos') void refreshTodos();
   if (id === 'cockpit') void refreshShieldState();
   if (id === 'workspaces') void initWorkspaces().then(() => refreshWorkspaceFoldersHealth(selectedWorkspace.value));
@@ -1386,7 +1405,7 @@ function confirmKillPid(port: ListeningPortEntry) {
   });
 }
 
-watchDisabledPlugin(() => activePlugin.value, () => {
+watchDisabledPlugin(() => ['setup', 'feishu-cli'].includes(activeTab.value) || sourcePage.value ? undefined : activePlugin.value, () => {
   switchTab('overview');
   showToast('插件已禁用，已返回工作台');
 });
@@ -1440,7 +1459,8 @@ function remember<T>(key: string, model: Ref<T>, valid: (value: T) => boolean = 
   const initial = JSON.stringify(model.value);
   loadPreference.push(saved => {
     try {
-      const value = JSON.parse(saved[key] ?? initial);
+      const parsed = JSON.parse(saved[key] ?? initial);
+      const value = key === 'pinnedPluginTabs' ? validPins(parsed) : parsed;
       if (typeof value === typeof model.value && valid(value)) model.value = value;
     } catch { /* Keep the default for obsolete preferences. */ }
   });
@@ -1468,6 +1488,10 @@ async function loadPreferences(restoreTheme = false) {
   const dbSettings = await dbGetAllSettings();
   preferencesReady = false;
   for (const apply of loadPreference) apply(dbSettings);
+  if (aiView.value === 'skills') {
+    if (activeTab.value === 'setup') activeTab.value = 'skills-hub';
+    aiView.value = 'clients';
+  }
   if (restoreTheme || dbSettings.notify === '0' || dbSettings.notify === '1') {
     notificationsEnabled.value = dbSettings.notify !== '0';
     localStorage.setItem('quiteer_notify', notificationsEnabled.value ? '1' : '0');
@@ -1637,20 +1661,14 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
 
 <template>
   <SConfigProvider :key="themeRevision" persist-theme :toast="{ position: 'bottom-right' }">
-  <DesktopShell :tabs="primaryTabs" :tools="visibleTools" :system="systemTabs" :dynamic-tabs="toolTabs" :source-tabs="sourceTabs"
-    :pins="marketplace.pins.value" @arrange="marketplace.arrange" :active="activeTab"
+  <DesktopShell :tabs="primaryTabs" :system="systemTabs" :dynamic-tabs="pinnedTools"
+    :projects="workspaceSelectItems" :project="currentScopeLabel" :online="!!health && !loading"
+    @reconnect="connectAndStart" @select="selectWorkspaceFolder" @add="switchTab('workspaces'); handlePickWorkspaceDir()"
+    :pins="marketplace.pins.value" @arrange="(id, action) => marketplace.arrange(id, action, pinnedTools.map(item => item.id))" :active="activeTab"
     :destinations="destinations" :version="desktopVersion"
     :shortcuts-enabled="shortcutsEnabled" :commands="paletteCommands" @navigate="switchTab" @execute="executePaletteCommand">
-    <template #update>
-      <DesktopUpdater v-if="isTauriRuntime()" ref="desktopUpdater" />
-    </template>
     <template #actions>
-      <SButton v-if="projectRoot && !sourcePage && !['library', 'todos', 'feishu-cli'].includes(activeTab)" class="loom-sync" :data-online="Boolean(health) && !loading"
-        :title="loading ? '正在连接本地服务' : health ? '本地服务在线，点击重新连接' : '连接本地服务'" size="sm" variant="ghost" :aria-busy="loading" :disabled="loading" @click="connectAndStart">
-        <span class="loom-status-dot" :data-active="Boolean(health)" aria-hidden="true" />
-        {{ loading ? '连接中' : health ? '已连接' : '连接项目' }}
-      </SButton>
-      <DesktopThemeControls />
+      <DesktopThemeControls v-model:open="themeOpen" />
       <SPopover placement="bottom-end">
         <template #trigger>
           <SButton variant="ghost" size="sm" aria-label="桌面通知" title="桌面通知" @keydown.tab="enterPopover"><SIcon :icon="pluginIcon('lucide:bell')" /></SButton>
@@ -1663,21 +1681,29 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
       </SPopover>
     </template>
     <template #status>
+      <DesktopUpdater v-if="isTauriRuntime()" ref="desktopUpdater" />
       <span v-if="!isTauriRuntime()">浏览器预览</span>
       <span v-if="runtimeSnapshot?.isolationProtected !== undefined"><i class="loom-status-dot" :data-active="runtimeSnapshot.isolationProtected" aria-hidden="true" />
         {{ runtimeSnapshot?.isolationProtected ? '异常保护已开启' : '异常保护待确认' }}
       </span>
       <span v-if="enabled('ai-harness') && syncedTools.length" class="loom-status-summary">{{ syncedTools.join(' · ') }} 已同步</span>
       <span class="loom-status-spacer" />
-      <SButton size="xs" variant="ghost" class="current-scope" aria-label="当前工作区" :title="projectRoot || '全局'"
-        @click="switchTab('workspaces')">
-        <SIcon :icon="navigationIcon('workspaces')" aria-hidden="true" />
-        <span>{{ currentScopeLabel }}</span>
-      </SButton>
       <span v-if="runtimeSnapshot?.kpis" class="loom-cache-size">插件缓存 {{ formatBytes(runtimeSnapshot.kpis.cacheBytes) }}</span>
       <span v-if="health && daemonLatency !== null && !sourcePage && !['library', 'todos', 'feishu-cli'].includes(activeTab)" class="loom-latency">本地服务 {{ daemonLatency }} ms</span>
     </template>
 
+    <SAlert v-if="projectRoot && !health && !loading" class="service-warning" role="alert" color="warning" title="本地服务未连接，部分项目工具暂不可用">
+      <SButton size="sm" variant="outline" @click="connectAndStart">重新连接</SButton>
+      <details v-if="errorMsg"><summary>查看连接详情</summary>{{ errorMsg }}</details>
+    </SAlert>
+    <div v-if="subTabs.length" class="section-tabs" role="group" aria-label="页面导航">
+      <SButton v-for="tab in subTabs" :key="tab.id" size="sm" variant="ghost"
+        :aria-pressed="selectedSubTab === tab.id" @click="switchTab(tab.id)">{{ tab.label }}</SButton>
+    </div>
+    <div v-if="aiPage" class="section-tabs" role="group" aria-label="AI 工具">
+      <SButton size="sm" variant="ghost" :aria-pressed="activeTab === 'setup'" @click="switchTab('setup')">AI 接入</SButton>
+      <SButton size="sm" variant="ghost" :aria-pressed="activeTab === 'skills-hub'" @click="switchTab('skills-hub')">技能库</SButton>
+    </div>
     <div v-if="!pluginBlocked && ['cockpit', 'workspaces', 'git-safety'].includes(activeTab)" class="loom-section-heading">
       <DesktopPageHeader :title="pageDetails[activeTab].title" :description="pageDetails[activeTab].description" />
     </div>
@@ -1700,12 +1726,43 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
           </div>
         </SCard>
       </section>
+      <section v-else-if="needsSetup" class="page-content">
+        <SCard :scrollable="false">
+          <p>{{ !projectRoot && activeTab !== 'feishu-cli' ? '请先选择项目，再使用此功能。' : '请先在插件市场启用相关工具。' }}</p>
+          <SButton v-if="!projectRoot && activeTab !== 'feishu-cli'" size="sm" @click="switchTab('workspaces')">工作区管理</SButton>
+          <SButton v-else size="sm" @click="openCurrentPlugins">管理插件</SButton>
+        </SCard>
+      </section>
+      <section v-else-if="activeTab === 'tools'" class="page-content">
+        <header class="loom-workspace-heading"><h1>已启用工具</h1><small>最多钉选 {{ pinLimit }} 个工具</small></header>
+        <SAlert v-if="marketplace.error.value" color="warning" :description="marketplace.error.value">
+          <SButton size="sm" @click="marketplace.refresh()">重新读取</SButton>
+        </SAlert>
+        <div v-if="tools.length" class="tool-grid">
+          <div v-for="tool in tools" :key="tool.id" class="tool-entry">
+            <div><SButton variant="ghost" size="sm" @click="switchTab(tool.id)">{{ tool.label }}</SButton>
+              <small>{{ tool.state.label }}</small></div>
+            <SButton v-if="sectionFor(tool.id) === 'tools'" size="sm" variant="outline"
+              :disabled="!marketplace.pins.value.includes(tool.id) && marketplace.pins.value.length >= pinLimit"
+              @click="marketplace.arrange(tool.id, 'pin')">{{ marketplace.pins.value.includes(tool.id) ? '取消钉选' : '钉选到侧栏' }}</SButton>
+          </div>
+        </div>
+        <SEmpty v-else-if="!marketplace.error.value" :description="marketplace.busy.value ? '正在读取工具…' : '暂无独立工具，资料源可在「资料」中查看'">
+          <SButton size="sm" @click="openCurrentPlugins">选择插件</SButton>
+        </SEmpty>
+        <div v-if="marketplace.pins.value.length > pinnedTools.length" class="inline-group">
+          <template v-for="id in marketplace.pins.value" :key="id">
+            <SButton v-if="!tools.some(tool => tool.id === id)" size="sm" variant="ghost"
+              @click="marketplace.arrange(id, 'pin')">取消钉选 {{ pageDetails[id]?.title ?? id }}（当前不可用）</SButton>
+          </template>
+        </div>
+      </section>
       <GlobalOverview v-else-if="activeTab === 'overview' && !projectRoot" :todos="todos" :todo-error="todoReadError"
         :plugins="enabledPlugins" :plugin-error="plainText(marketplace.error.value)" :loading="marketplace.busy.value"
         @navigate="switchTab" @detail="showPlugin" @toggle-todo="handleToggleTodoStatus" @add-todo="openCreateTodoModal"
         @retry-todos="refreshTodos" @retry-plugins="marketplace.refresh" />
       <WorkspaceOverview v-else-if="activeTab === 'overview'"
-        :todo-read-error="todoReadError" :project="folderBasename(projectRoot)" :workspace="activeWorkspace?.name"
+        :todo-read-error="todoReadError" :project="folderBasename(projectRoot)"
         :snapshots="snapshots" :diagnostics="diagResult" :is-git="Boolean(currentWorktree)"
         :plugins="marketplace.plugins.value" :sources="activeWorkspace?.sources ?? []" :root="projectRoot"
         :feishu-session="feishuSession" :port-count="portsRead ? ports.length : undefined" :ai-label="isTauriRuntime() ? clients.label : ''"
@@ -1713,8 +1770,8 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
         :plugin-busy="marketplace.busy.value" @recover="recoverPlugin"
         @preset="onboardingOpen = true" @detail="showPlugin" :snapshot-ready="snapshotReady" @snapshot="handleCreateSnapshot"
         @scan="runLintNow" @toggle-todo="handleToggleTodoStatus" @add-todo="openCreateTodoModal"
-        :diagnostic-notice="diagnosticNotice" :check-error="selfCheckError" :health="health" :telemetry="telemetry" :todos="todos" :checks="selfCheck" :connecting="loading"
-        @pick="switchTab('workspaces')" @connect="connectAndStart" @recheck="triggerSelfCheck(true)"
+        :diagnostic-notice="health ? diagnosticNotice : ''" :check-error="selfCheckError" :health="health" :telemetry="telemetry" :todos="todos" :checks="selfCheck" :connecting="loading"
+        @recheck="triggerSelfCheck(true)"
         @navigate="switchTab"
       />
 
@@ -1726,14 +1783,14 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
 
       <OperationHistory v-else-if="activeTab === 'history'" :project-root="projectRoot" :plugins="marketplace.plugins.value" @request-confirm="requestConfirm" @restored="refreshRestoredData" />
       <DesktopDiagnostics v-else-if="activeTab === 'toolchain' && frontendDiagnosticsEnabled" :result="diagResult" :health="health"
-        :notice="diagnosticNotice" :history="telemetry?.convergenceHistory ?? []" :preflight="preflight" :error="errorMsg || lintError || diagResult?.lintFailure || null"
+        :notice="health ? diagnosticNotice : ''" :history="telemetry?.convergenceHistory ?? []" :preflight="preflight" :error="health ? lintError || diagResult?.lintFailure || null : null"
         :project="projectRoot" :scanning="scanning" :loading="loading"
         @connect="connectAndStart" @scan="runLintNow"
         @copy="(value, label) => copyText('diagnostic', value, label)"
         @stop="requestConfirm({ title: '停止本地服务？', message: '仅停止当前仓库的本地服务。', confirmLabel: '停止', danger: true, onConfirm: stopCurrentDaemon })"
       />
 
-      <DesktopSettings @presets="openCurrentPlugins" @onboard="onboardingOpen = true" v-else-if="activeTab === 'settings'" :project-root="projectRoot" :version="desktopVersion"
+      <DesktopSettings @theme="themeOpen = true" @presets="openCurrentPlugins" @onboard="onboardingOpen = true" v-else-if="activeTab === 'settings'" :project-root="projectRoot" :version="desktopVersion"
         :notifications-enabled="notificationsEnabled" :shortcuts-enabled="shortcutsEnabled" :native="isTauriRuntime()"
         :cache-bytes="runtimeSnapshot?.kpis?.cacheBytes" @notifications="toggleNotifications"
         @shortcuts="shortcutsEnabled = $event" @workspaces="switchTab('workspaces')" @update="desktopUpdater?.show()"
@@ -1741,9 +1798,7 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
       <section v-else-if="activeTab === 'workspaces'" class="page-content">
         <div class="inline-group workspace-selection">
           <strong>当前工作区</strong>
-          <SSelect :key="currentScopeLabel" :model-value="projectRoot || globalOption" :title="projectRoot || '全局'"
-            :items="workspaceSelectItems" size="sm" placeholder="全局" :trigger-props="{ 'aria-label': '选择工作区' }"
-            @update:model-value="value => selectWorkspaceFolder(String(value ?? ''))" />
+          <span>{{ currentScopeLabel }}</span>
           <span v-if="currentWorktree" class="loom-branch">
             <SIcon :icon="pluginIcon('lucide:git-branch')" aria-hidden="true" />{{ currentWorktree.branch || '分离 HEAD' }}
           </span>
@@ -1917,26 +1972,26 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
 
       </section>
 
-      <SourceLibraryPage v-else-if="sourcePage || activeTab === 'library'" :key="sourcePage?.id ?? 'library'"
+      <SourceLibraryPage v-else-if="sourcePage || activeTab === 'library' || activeTab === 'feishu-cli'" :key="sourcePage?.id ?? 'library'"
         :page="sourcePage" :workspaces="workspaces" :ready="registryReady" :error="registryError"
         :save-source="storeSource" :delete-source="deleteSource"
         @notify="showToast" @request-confirm="requestConfirm">
         <SButton v-if="sourcePage?.id === 'sources-feishu'" variant="outline" size="sm"
-          @click="switchTab('feishu-cli')">打开飞书 CLI</SButton>
+          :aria-expanded="activeTab === 'feishu-cli'" @click="switchTab(activeTab === 'feishu-cli' ? 'sources-feishu' : 'feishu-cli')">连接与账号设置</SButton>
+        <template #account>
+          <section v-if="activeTab === 'feishu-cli'" class="account-settings" aria-label="连接与账号设置">
+            <header class="loom-workspace-heading"><h2>飞书 CLI</h2>
+              <SButton size="sm" variant="ghost" @click="switchTab('sources-feishu')">收起设置</SButton>
+            </header>
+            <FeishuConnection :session="feishuSession" :progress="feishuProgress" :action="feishuAction"
+              :error="feishuError || feishuSession.error || ''" @bind="handleStartFeishuQr" @logout="handleLogoutFeishu"
+              @install="handleInstallFeishuCli" @uninstall="handleUninstallFeishuCli" @check="runFeishuAction('check')"
+              @open="url => openWorkspaceSourceLink(url).catch(err => showToast(String(err)))"
+              @copy="url => copyText('feishu-grant', url, '授权链接')" />
+            <FeishuTasksCard :session="feishuSession" />
+          </section>
+        </template>
       </SourceLibraryPage>
-
-      <section v-else-if="activeTab === 'feishu-cli'" class="page-content">
-        <header class="loom-workspace-heading">
-          <h1>飞书 CLI</h1>
-          <SButton variant="outline" size="sm" @click="switchTab('sources-feishu')">查看飞书资料</SButton>
-        </header>
-        <FeishuConnection :session="feishuSession" :progress="feishuProgress" :action="feishuAction"
-          :error="feishuError || feishuSession.error || ''" @bind="handleStartFeishuQr" @logout="handleLogoutFeishu"
-          @install="handleInstallFeishuCli" @uninstall="handleUninstallFeishuCli" @check="runFeishuAction('check')"
-          @open="url => openWorkspaceSourceLink(url).catch(err => showToast(String(err)))"
-          @copy="url => copyText('feishu-grant', url, '授权链接')" />
-        <FeishuTasksCard :session="feishuSession" />
-      </section>
 
       <section v-else-if="activeSlot" class="page-content">
         <DesktopPageHeader :title="activeSlot.navSlot!.title" :description="activeSlot.description" />
@@ -2061,9 +2116,9 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
 
       <section v-else-if="activeTab === 'setup'" class="page-content loom-ai">
         <header class="loom-workspace-heading loom-ai-heading">
-          <h1>AI 接入与 Skills</h1>
+          <h1>AI 接入</h1>
           <SSegment v-model="aiView" size="sm" :list-props="{ 'aria-label': 'AI 接入视图' }"
-            :items="[{ value: 'clients', label: 'AI 客户端 (' + clientGuides.length + ')' }, { value: 'skills', label: 'Skills' }, { value: 'mcp', label: 'MCP 端点' }]" />
+            :items="[{ value: 'clients', label: 'AI 客户端 (' + clientGuides.length + ')' }, { value: 'mcp', label: 'MCP 端点' }]" />
           <SButton v-if="isTauriRuntime()" class="loom-primary-action" size="sm" :variant="clients.ready ? 'outline' : undefined"
             :disabled="autoHarness.busy.value" @click="refreshClients">
             <SIcon :icon="pluginIcon('lucide:refresh-cw')" />{{ clients.label }}
@@ -2089,8 +2144,6 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
             <SButton size="sm" variant="outline" @click="showClientConfig(guide.id)">查看配置</SButton>
           </SCard>
         </div>
-        <SkillsLibrary embedded v-if="aiView === 'skills'" :project-root="projectRoot" :key="projectRoot"
-          @notify="showToast" @request-confirm="requestConfirm" />
         <SCard v-if="isTauriRuntime()" :scrollable="false">
           <div class="panel-heading">
             <SLabel for="auto-harness">启动时自动接入 AI 工具</SLabel>

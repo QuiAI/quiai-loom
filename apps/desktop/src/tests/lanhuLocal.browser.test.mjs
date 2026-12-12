@@ -19,7 +19,8 @@ test('opening a saved Lanhu source only reads local state and does not replay a 
   }])));
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/?project=C%3A%2Ffixtures%2Fcatalog');
   const nav = page.getByRole('navigation', { name: '工作台主导航' });
-  await nav.getByRole('button', { name: '蓝湖原型', exact: true }).click();
+  await nav.getByRole('button', { name: '资料', exact: true }).click();
+  await page.getByRole('button', { name: '蓝湖原型', exact: true }).click();
   const open = page.getByRole('button', { name: '查看目录', exact: true });
   await open.waitFor();
   const screenshotPath = ['C:', 'fixtures', '.cache', 'plugins', 'lanhu-design', 'a'.repeat(64), 'pages', 'b'.repeat(64), 'screenshot.png'].join('\\');

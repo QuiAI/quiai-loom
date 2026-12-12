@@ -12,7 +12,7 @@ test('background installation leaves navigation available and local copies suppo
   page.setDefaultTimeout(5000);
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/?project=C%3A%2Ffixtures%2Fcatalog');
   const nav = page.getByRole('navigation', { name: '工作台主导航' });
-  const skills = nav.getByRole('button', { name: '技能库', exact: true });
+  const skills = nav.getByRole('button', { name: '工具', exact: true });
   await skills.waitFor();
   await page.evaluate(() => {
     const ids = ['quiteer-shadow','node-experimental-check','node-test-runner','vue-best-practices',
@@ -48,6 +48,8 @@ test('background installation leaves navigation available and local copies suppo
     };
   });
   await skills.click();
+  await page.getByRole('button', { name: 'AI 接入与技能' }).click();
+  await page.getByRole('button', { name: '技能库', exact: true }).click();
   const button = name => page.getByRole('button', { name, exact: true });
   await button('精选安装').click();
   const card = page.locator('.skills-tile').filter({ hasText: '原生测试运行器' });

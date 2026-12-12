@@ -14,6 +14,7 @@ defineProps<{
   cacheBytes?: number;
 }>();
 const emit = defineEmits<{
+  theme: [];
   presets: [];
   onboard: [];
   notifications: [];
@@ -55,13 +56,14 @@ onMounted(async () => {
 
     <SCard :scrollable="false" class="loom-settings-group">
       <div class="loom-settings-item loom-settings-appearance">
-        <strong>外观主题</strong>
+        <strong>外观与主色</strong>
         <div class="loom-settings-themes" role="group" aria-label="外观主题">
           <SButton v-for="item in themes" :key="item.id" variant="ghost" size="sm"
             :aria-pressed="mode === item.id" @click="setMode(item.id)">
             <SIcon :icon="pluginIcon(item.icon)" aria-hidden="true" />
             {{ item.label }}
           </SButton>
+          <SButton variant="outline" size="sm" @click="emit('theme')">调整主色</SButton>
         </div>
       </div>
       <div class="loom-settings-item">
@@ -83,7 +85,7 @@ onMounted(async () => {
     </SCard>
 
     <section>
-      <h2>工作区与插件</h2>
+      <h2>当前项目与岗位预设</h2>
       <SCard :scrollable="false" class="loom-settings-group">
         <div class="loom-settings-item loom-settings-project">
           <div class="loom-settings-label">
@@ -106,13 +108,13 @@ onMounted(async () => {
       </SCard>
     </section>
 
-    <section>
+    <details>
+      <summary>高级与排查</summary>
       <div class="loom-settings-heading">
         <h2>本机存储</h2>
         <small v-if="cacheBytes !== undefined">插件缓存 {{ formatBytes(cacheBytes) }}</small>
       </div>
       <SCard :scrollable="false" class="loom-settings-group">
-        <details><summary>高级与技术详情</summary>
         <dl class="loom-settings-paths">
           <dt>默认缓存目录</dt>
           <dd><code>~/.cache/shadow-toolchain</code></dd>
@@ -126,9 +128,8 @@ onMounted(async () => {
             </dd>
           </template>
         </dl>
-        </details>
         <SAlert v-if="statsError" title="无法读取数据库信息" :description="statsError" color="warning" role="alert" />
       </SCard>
-    </section>
+    </details>
   </div>
 </template>

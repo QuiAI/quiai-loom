@@ -61,7 +61,8 @@ test('desktop startup always offers a way out of a stalled or failed launch', { 
       { id: 'two', name: '其他组', path: '/other', sources: [] },
     ])));
     await page.goto(url + '/?project=%2Fbase');
-    await page.getByRole('navigation').getByRole('button', { name: '工作区管理' }).first().click();
+    await page.getByRole('button', { name: /切换项目/ }).click();
+    await page.getByRole('button', { name: '工作区管理', exact: true }).click();
     await page.getByText('本地服务已连接').first().waitFor();
     await page.evaluate(() => {
       window.starts = [];
@@ -83,11 +84,12 @@ test('desktop startup always offers a way out of a stalled or failed launch', { 
         },
       };
     });
-    await page.locator('[title*="点击重新连接"]').click();
+    await page.getByRole('button', { name: /切换项目/ }).click();
+    await page.locator('.project-menu').getByText('重新连接').click();
     await page.getByText('已手动停止', { exact: false }).first().waitFor();
     await page.locator('.record-row').filter({ hasText: '已手动停止' }).getByRole('button', { name: '重新连接', exact: true }).click();
     await page.locator('.record-row').filter({ hasText: '/im' }).getByText('本地服务已连接').waitFor();
-    await page.getByRole('button', { name: '其他组', exact: true }).click();
+    await page.getByRole('main').getByRole('button', { name: '其他组', exact: true }).click();
     await page.getByRole('button', { name: '启动本地服务', exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(() => window.starts), [
       ['/base', false], ['/im', true], ['/contacts', true], ['/im', false],
@@ -98,7 +100,8 @@ test('desktop startup always offers a way out of a stalled or failed launch', { 
     const page = await open(t);
     const project = 'C:/fixtures/' + 'very-long-path/'.repeat(14) + 'base';
     await page.goto(url + '/?project=' + encodeURIComponent(project));
-    await page.getByRole('button', { name: 'AI 接入', exact: true }).first().click();
+    await page.getByRole('button', { name: '工具', exact: true }).click();
+    await page.getByRole('button', { name: 'AI 接入与技能' }).click();
     await page.getByText('MCP 端点', { exact: true }).click();
     const config = page.locator('#client-configuration');
     await config.getByText('Antigravity', { exact: true }).click();

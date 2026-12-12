@@ -18,7 +18,7 @@ test('shared components expose install progress, cancellation, retry, update and
       { id: 'fixture', name: 'Vue 桌面项目', path: 'C:/fixtures/vue-desktop', sources: [] },
     ])));
     await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/?project=C%3A%2Ffixtures%2Fvue-desktop');
-    const market = page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '插件市场', exact: true });
+    const market = page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '工具', exact: true });
     await market.waitFor();
     await page.evaluate(() => {
       const item = { id: 'dbhub', target: 'win32-x64', available: '2.1.0', bytes: 19893085, update: false };
@@ -54,6 +54,7 @@ test('shared components expose install progress, cancellation, retry, update and
       };
     });
     await market.click();
+    await page.getByRole('button', { name: /^全部插件/ }).click();
     const card = page.locator('.marketplace-card').filter({ has: page.getByRole('heading', { name: 'DBHub', exact: true }) });
     const before = await card.getByRole('switch').getAttribute('aria-checked');
     await card.getByRole('button', { name: '插件详情' }).click();
