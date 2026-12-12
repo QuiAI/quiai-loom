@@ -180,6 +180,13 @@ pub async fn plugin_logs(
 }
 
 #[tauri::command]
+pub async fn plugin_data(
+    state: State<'_, ManagedDaemons>, project_root: String, id: String, input: Value,
+) -> Result<Value, Value> {
+    Ok(call(state, project_root, "desktop_data", json!({ "id": id, "input": input })).await)
+}
+
+#[tauri::command]
 pub async fn plugin_sentry(
     state: State<'_, ManagedDaemons>, project_root: String, action: String, input: Option<Value>,
 ) -> Result<Value, Value> {

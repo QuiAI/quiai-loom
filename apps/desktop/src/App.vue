@@ -76,6 +76,8 @@ import {
 } from './composables/useShadowBridge';
 import { buildAgentAdapterGuides, computeDisabledCapabilities, DEFAULT_AGENT_BUNDLE_OPTIONS, selectExternalMcp, type AgentAdapterId } from './modules/agent-adapters';
 import { DESKTOP_MODULES } from './modules/registry';
+import SentryPage from './components/plugins/SentryPage.vue';
+import DatabasePage from './components/plugins/DatabasePage.vue';
 import SkillsLibrary from './components/SkillsLibrary.vue';
 import GlobalOverview from './components/GlobalOverview.vue';
 import FeishuTasksCard from './components/FeishuTasksCard.vue';
@@ -178,12 +180,13 @@ const enabledPlugins = computed(() => marketplace.runtimePlugins.value.filter(p 
 const enabled = (id: string) => enabledPlugins.value.some(p => p.id === id);
 const frontendDiagnosticsEnabled = computed(() => enabled('frontend-diagnostics'));
 const tools = computed(() => enabledPlugins.value
-  .filter(plugin => metaFor(plugin.id)?.page !== 'feishu-cli')
+  .filter(plugin => metaFor(plugin.id)?.page || plugin.navSlot)
   .map(plugin => {
     const meta = metaFor(plugin.id);
     const id = meta?.page ?? (plugin.navSlot ? 'plugin/' + plugin.navSlot.route : 'detail:' + plugin.id);
     return { id, label: meta?.label ?? plugin.navSlot?.title ?? plugin.name, state: marketState(plugin) };
   }));
+const background = computed(() => enabledPlugins.value.filter(plugin => metaFor(plugin.id)?.surface === 'detail-only'));
 const pinnedTools = computed(() => marketplace.pins.value.flatMap(id => {
   const tool = tools.value.find(item => item.id === id);
   return tool ? [{ id, label: tool.label, notice: tool.state.attention ? tool.state.label : undefined }] : [];
@@ -659,7 +662,7 @@ watch([projectRoot, portRadarEnabled], ([, available]) => {
   portsError.value = '';
   portsRead.value = false;
   ports.value = [];
-  if (available && activeTab.value === 'port-radar' && isTauriRuntime()) void refreshPorts();
+  if (available && detailId.value === 'port-radar' && isTauriRuntime()) void refreshPorts();
 });
 watch(() => enabled('quiteer-plugin-feishu-tables'), async on => {
   if (on && isTauriRuntime()) feishuSession.value = await getFeishuSessionStatus();
@@ -1276,16 +1279,15 @@ const pageDetails: Record<string, { title: string; description: string }> = {
   ...Object.fromEntries(sourcePages.map(page => [page.id, { title: page.label, description: page.description }])),
   tools: { title: '已启用工具', description: '当前范围的工具' },
   cockpit: { title: '托管驾驶舱', description: 'Agent 调用、诊断趋势和跨会话文件锁' },
-  toolchain: { title: '项目诊断', description: '本地服务与当前仓库的诊断结果' },
+  dbhub: { title: 'DBHub', description: '只读预览表结构与样例数据' },
+  'sentry-observability': { title: 'Sentry', description: '查看近期未解决异常' },
   workspaces: { title: '工作区配置', description: '当前工作区用于代码诊断、Git 和项目工具。资料库与待办独立筛选。' },
   runtime: { title: '运行时监控', description: '查询插件运行状态与 AI 工具调用' },
   todos: { title: '待办队列', description: '任务、截图与处理进度' },
   'plugins-hub': { title: '插件', description: '发现插件、体检依赖并查看运行状态' },
-  'port-radar': { title: '端口与进程', description: '查看本机监听端口和占用端口的进程' },
   'feishu-cli': { title: '飞书组件', description: '账号授权、组件安装和任务同步' },
   library: { title: '资料库', description: '登记和查找链接' },
   'skills-hub': { title: '技能库', description: '管理技能安装范围与上下文占用' },
-  'git-safety': { title: 'Git 安全', description: '创建并查看当前仓库的安全快照' },
   setup: { title: '接入 AI 工具', description: '选择集成能力，写入时会备份原配置' },
   settings: { title: '设置', description: '外观、通知与本机存储' },
 };
@@ -1313,9 +1315,8 @@ const hasCockpit = computed(() => enabledPlugins.value.some(p => {
   return group === 'dev-diagnostics' || group === 'dev-ops' || p.id === 'ai-harness';
 }));
 function availableSection(id: string) {
-  if (!projectRoot.value && ['cockpit', 'toolchain', 'git-safety', 'setup'].includes(id)) return false;
+  if (!projectRoot.value && ['cockpit', 'setup'].includes(id)) return false;
   if (id === 'cockpit') return hasCockpit.value;
-  if (id === 'git-safety') return enabled('git-safety');
   return true;
 }
 const primaryTabs = computed(() => mainTabs.map(tab =>
@@ -1324,8 +1325,7 @@ const primaryTabs = computed(() => mainTabs.map(tab =>
 const needsSetup = computed(() => !availableSection(activeTab.value) ||
   (activeTab.value === 'setup' && !enabled('ai-harness')) ||
   (activeTab.value === 'sources-lanhu' && !enabled('lanhu-design')) ||
-  (activeTab.value === 'port-radar' && !enabled('port-radar')) ||
-  (activeTab.value === 'toolchain' && !frontendDiagnosticsEnabled.value));
+  (['dbhub', 'sentry-observability'].includes(activeTab.value) && !enabled(activeTab.value)));
 const storageIssue = computed(() => activePlugin.value && lanhuStorageError(activePlugin.value));
 const activeSlot = computed(() => activePlugin.value?.enabled && activePlugin.value.navSlot &&
   activeTab.value === 'plugin/' + activePlugin.value.navSlot.route ? activePlugin.value : undefined);
@@ -1369,6 +1369,11 @@ function openCurrentPlugins() {
   switchTab('plugins-hub', true);
 }
 
+function inspectTool(id: string) {
+  if (id === 'port-radar' && portRadarEnabled.value) void refreshPorts();
+  if (id === 'git-safety' && gitSafetyEnabled.value) void refreshGitSafety();
+}
+
 function showPlugin(id: string) {
   openCurrentPlugins();
   detailId.value = id;
@@ -1397,6 +1402,7 @@ async function executePaletteCommand(id: string) {
 
 function switchTab(id: string, keepPluginScope = false): void {
   if (id.startsWith('detail:')) return showPlugin(id.slice(7));
+  if (['toolchain', 'port-radar', 'git-safety'].includes(id)) return showPlugin(id === 'toolchain' ? 'frontend-diagnostics' : id);
   if (id === 'feishu-cli') id = 'sources-feishu';
   if (id === 'plugins-hub' && !keepPluginScope) marketRoot.value = rememberedMarket();
   if (id !== 'overview' && !Object.hasOwn(pageDetails, id) && !marketplace.workspaceTabs.value.some(tab => tab.id === id)) return;
@@ -1407,12 +1413,11 @@ function switchTab(id: string, keepPluginScope = false): void {
   if (id === 'todos') void refreshTodos();
   if (id === 'cockpit') void refreshShieldState();
   if (id === 'workspaces') void initWorkspaces().then(() => refreshWorkspaceFoldersHealth(selectedWorkspace.value));
-  if (id === 'port-radar') void refreshPorts();
   if (id === 'setup') {
     void loadRules();
     if (!autoHarness.busy.value) void autoHarness.run('status');
   }
-  if (id === 'git-safety' || id === 'overview') void refreshGitSafety();
+  if (id === 'overview') void refreshGitSafety();
 }
 
 watch(gitSafetyEnabled, available => {
@@ -1425,7 +1430,7 @@ watch(gitSafetyEnabled, available => {
     overlapWarnings.value = [];
     return;
   }
-  if (activeTab.value === 'overview' || activeTab.value === 'git-safety') void refreshGitSafety();
+  if (activeTab.value === 'overview' || detailId.value === 'git-safety') void refreshGitSafety();
   if (activeTab.value === 'cockpit') void refreshShieldState();
 });
 
@@ -1733,7 +1738,7 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
       <SButton size="sm" variant="ghost" :aria-pressed="activeTab === 'setup'" @click="switchTab('setup')">AI 接入</SButton>
       <SButton size="sm" variant="ghost" :aria-pressed="activeTab === 'skills-hub'" @click="switchTab('skills-hub')">技能库</SButton>
     </div>
-    <div v-if="!pluginBlocked && ['cockpit', 'workspaces', 'git-safety'].includes(activeTab)" class="loom-section-heading">
+    <div v-if="!pluginBlocked && ['cockpit', 'workspaces'].includes(activeTab)" class="loom-section-heading">
       <DesktopPageHeader :title="pageDetails[activeTab].title" :description="pageDetails[activeTab].description" />
     </div>
       <SAlert v-if="registryError" title="工作区读取失败" :description="plainText(registryError)" color="warning" role="alert">
@@ -1767,6 +1772,7 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
         <SAlert v-if="marketplace.error.value" color="warning" :description="marketplace.error.value">
           <SButton size="sm" @click="marketplace.refresh()">重新读取</SButton>
         </SAlert>
+        <h2 class="panel-title">独立专属页 · {{ tools.length }}</h2>
         <div v-if="tools.length" class="tool-grid">
           <div v-for="tool in tools" :key="tool.id" class="tool-entry">
             <div><SButton variant="ghost" size="sm" @click="switchTab(tool.id)">{{ tool.label }}</SButton>
@@ -1776,9 +1782,13 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
               @click="marketplace.arrange(tool.id, 'pin')">{{ marketplace.pins.value.includes(tool.id) ? '取消钉选' : '钉选到侧栏' }}</SButton>
           </div>
         </div>
-        <SEmpty v-else-if="!marketplace.error.value" :description="marketplace.busy.value ? '正在读取工具…' : '暂无独立工具，资料源可在「资料」中查看'">
+        <SEmpty v-else-if="!marketplace.error.value" :description="marketplace.busy.value ? '正在读取工具…' : '暂无已启用的专属页'">
           <SButton size="sm" @click="openCurrentPlugins">选择插件</SButton>
         </SEmpty>
+        <header class="loom-workspace-heading"><h2 class="panel-title">后台工具 · {{ background.length }}</h2>
+          <SButton size="sm" variant="outline" @click="openCurrentPlugins">管理后台工具</SButton></header>
+        <p class="muted">启用后供 AI 按需调用，可在全部插件中管理开关。</p>
+        <div class="inline-group"><STag v-for="item in background" :key="item.id" variant="soft" size="sm">{{ metaFor(item.id)?.label }}</STag></div>
         <div v-if="marketplace.pins.value.length > pinnedTools.length" class="inline-group">
           <template v-for="id in marketplace.pins.value" :key="id">
             <SButton v-if="!tools.some(tool => tool.id === id)" size="sm" variant="ghost"
@@ -1810,13 +1820,8 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
         @refresh-activity="pollLiveCockpit" @refresh-locks="refreshShieldState" @unlock="handleForceUnlock"
       />
 
-      <DesktopDiagnostics v-else-if="activeTab === 'toolchain' && frontendDiagnosticsEnabled" :result="diagResult" :health="health"
-        :notice="health ? diagnosticNotice : ''" :history="telemetry?.convergenceHistory ?? []" :preflight="preflight" :error="health ? lintError || diagResult?.lintFailure || null : null"
-        :project="projectRoot" :scanning="scanning" :loading="loading"
-        @connect="connectAndStart" @scan="runLintNow"
-        @copy="(value, label) => copyText('diagnostic', value, label)"
-        @stop="requestConfirm({ title: '停止本地服务？', message: '仅停止当前仓库的本地服务。', confirmLabel: '停止', danger: true, onConfirm: stopCurrentDaemon })"
-      />
+      <SentryPage v-else-if="activeTab === 'sentry-observability'" :key="projectRoot" :root="projectRoot" @created="refreshTodos" />
+      <DatabasePage v-else-if="activeTab === 'dbhub'" :key="projectRoot" :root="projectRoot" />
 
       <DesktopSettings @theme="themeOpen = true" @presets="openCurrentPlugins" @onboard="onboardingOpen = true" v-else-if="activeTab === 'settings'" :project-root="projectRoot" :version="desktopVersion"
         :notifications-enabled="notificationsEnabled" :shortcuts-enabled="shortcutsEnabled" :native="isTauriRuntime()"
@@ -2035,113 +2040,124 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
         :current="!separateMarket" :local-overrides="localOverrides" @scope="changeMarketScope" @defaults-changed="projectRoot && marketplace.refresh()"
         :detail-id="detailId" @closed="detailId = ''" :runtime="activeTab === 'runtime'"
         @workspace="switchTab" @confirm="requestConfirm" @notify="showToast"
-        @copy="(value, label) => copyText('marketplace', value, label)" />
-
-      <section v-else-if="activeTab === 'port-radar'" class="page-content">
-        <header class="loom-page-heading">
-          <div><h1>端口与进程雷达</h1><p>本机 TCP 监听端点</p></div>
-          <div class="inline-group port-filters">
-            <SSegment
-              :model-value="portFilterMode"
-              :items="[{ value: 'dev', label: '仅开发进程' }, { value: 'all', label: portsRead ? `全部 (${ports.length})` : '全部' }]"
-              size="sm"
-              @update:model-value="(val) => (portFilterMode = val as 'dev' | 'all')"
-            />
-            <SInput
-              v-model="portSearch"
-              size="sm"
-              class="search-field"
-              placeholder="搜索地址、端口、PID 或进程…" :control-props="{ 'aria-label': '搜索监听端口' }"
-              clearable
-            />
-            <SButton color="primary" size="sm" :disabled="!portRadarEnabled || portsLoading" @click="refreshPorts"><SIcon :icon="pluginIcon('lucide:refresh-cw')" /> 刷新扫描</SButton>
-          </div>
-        </header>
-        <SAlert v-if="portsError" title="端口扫描未完成" :description="portsError" color="warning" role="alert" />
-        <p v-else-if="portsLoading" role="status">正在扫描本机监听端口…</p>
-        <DesktopMetrics v-else-if="portsRead" label="监听端口指标" :items="portMetrics" />
-        <SCard v-if="!portsLoading && !portsError" :scrollable="false" class="port-results">
-          <SEmpty
-            v-if="filteredPorts.length === 0"
-            size="sm"
-            :description="!portRadarEnabled ? '请在插件中心启用此工作区的端口雷达' : ports.length === 0 ? '暂无检测到监听端口，点击右上角「刷新扫描」刷新' : '当前筛选下无匹配端口，可切换上方筛选条件或「全部」查看'"
+        @copy="(value, label) => copyText('marketplace', value, label)" @inspect="inspectTool">
+        <template #default="{ id }">
+          <DesktopDiagnostics v-if="id === 'frontend-diagnostics' && frontendDiagnosticsEnabled" :result="diagResult" :health="health"
+            :notice="health ? diagnosticNotice : ''" :history="telemetry?.convergenceHistory ?? []" :preflight="preflight" :error="health ? lintError || diagResult?.lintFailure || null : null"
+            :project="projectRoot" :scanning="scanning" :loading="loading"
+            @connect="connectAndStart" @scan="runLintNow"
+            @copy="(value, label) => copyText('diagnostic', value, label)"
+            @stop="requestConfirm({ title: '停止本地服务？', message: '仅停止当前仓库的本地服务。', confirmLabel: '停止', danger: true, onConfirm: stopCurrentDaemon })"
           />
-          <STable v-else
-            :data="filteredPorts"
-            :columns="portColumns"
-            :row-key="(row) => row.pid + '-' + row.port + '-' + row.address"
-            :content-props="{ 'aria-label': '端口与进程雷达' }"
-            :ui="{ scroll: 'table-scroll' }"
-            size="sm"
-            bordered
-            rounded
-          >
-            <template #port="{ row: p }">
-              <span class="mono"><strong>:{{ p.port }}</strong></span>
-            </template>
-            <template #command="{ row: p }">
-              <span class="mono">{{ p.command }}</span>
-            </template>
-            <template #pid="{ row: p }">
-              <span class="mono muted">{{ p.pid }}</span>
-            </template>
-            <template #address="{ row: p }">
-              <span class="mono muted">{{ p.address }}</span>
-            </template>
-            <template #canTerminate="{ row: p }">
-              <div class="inline-group port-actions">
-              <SButton size="sm" variant="outline" @click="openPort(p)">打开 HTTP</SButton>
-              <SButton size="sm" variant="outline" @click="copyText('port', p.address, '监听地址')">复制地址</SButton>
-              <STag v-if="!p.canTerminate" color="accent" variant="soft" size="sm" title="系统核心进程受保护，不建议终止">系统保护</STag>
-                <SButton
-                  v-else
-                  variant="outline"
-                  color="destructive"
+
+          <section v-else-if="id === 'port-radar' && portRadarEnabled" class="page-content">
+            <header class="loom-page-heading">
+              <div><h1>端口与进程雷达</h1><p>本机 TCP 监听端点</p></div>
+              <div class="inline-group port-filters">
+                <SSegment
+                  :model-value="portFilterMode"
+                  :items="[{ value: 'dev', label: '仅开发进程' }, { value: 'all', label: portsRead ? `全部 (${ports.length})` : '全部' }]"
                   size="sm"
-                  @click="confirmKillPid(p)"
-                >
-                  结束进程
+                  @update:model-value="(val) => (portFilterMode = val as 'dev' | 'all')"
+                />
+                <SInput
+                  v-model="portSearch"
+                  size="sm"
+                  class="search-field"
+                  placeholder="搜索地址、端口、PID 或进程…" :control-props="{ 'aria-label': '搜索监听端口' }"
+                  clearable
+                />
+                <SButton color="primary" size="sm" :disabled="!portRadarEnabled || portsLoading" @click="refreshPorts"><SIcon :icon="pluginIcon('lucide:refresh-cw')" /> 刷新扫描</SButton>
+              </div>
+            </header>
+            <SAlert v-if="portsError" title="端口扫描未完成" :description="portsError" color="warning" role="alert" />
+            <p v-else-if="portsLoading" role="status">正在扫描本机监听端口…</p>
+            <DesktopMetrics v-else-if="portsRead" label="监听端口指标" :items="portMetrics" />
+            <SCard v-if="!portsLoading && !portsError" :scrollable="false" class="port-results">
+              <SEmpty
+                v-if="filteredPorts.length === 0"
+                size="sm"
+                :description="!portRadarEnabled ? '请在插件中心启用此工作区的端口雷达' : ports.length === 0 ? '暂无检测到监听端口，点击右上角「刷新扫描」刷新' : '当前筛选下无匹配端口，可切换上方筛选条件或「全部」查看'"
+              />
+              <STable v-else
+                :data="filteredPorts"
+                :columns="portColumns"
+                :row-key="(row) => row.pid + '-' + row.port + '-' + row.address"
+                :content-props="{ 'aria-label': '端口与进程雷达' }"
+                :ui="{ scroll: 'table-scroll' }"
+                size="sm"
+                bordered
+                rounded
+              >
+                <template #port="{ row: p }">
+                  <span class="mono"><strong>:{{ p.port }}</strong></span>
+                </template>
+                <template #command="{ row: p }">
+                  <span class="mono">{{ p.command }}</span>
+                </template>
+                <template #pid="{ row: p }">
+                  <span class="mono muted">{{ p.pid }}</span>
+                </template>
+                <template #address="{ row: p }">
+                  <span class="mono muted">{{ p.address }}</span>
+                </template>
+                <template #canTerminate="{ row: p }">
+                  <div class="inline-group port-actions">
+                  <SButton size="sm" variant="outline" @click="openPort(p)">打开 HTTP</SButton>
+                  <SButton size="sm" variant="outline" @click="copyText('port', p.address, '监听地址')">复制地址</SButton>
+                  <STag v-if="!p.canTerminate" color="accent" variant="soft" size="sm" title="系统核心进程受保护，不建议终止">系统保护</STag>
+                    <SButton
+                      v-else
+                      variant="outline"
+                      color="destructive"
+                      size="sm"
+                      @click="confirmKillPid(p)"
+                    >
+                      结束进程
+                    </SButton>
+                  </div>
+                </template>
+              </STable>
+            </SCard>
+          </section>
+
+          <section v-else-if="id === 'git-safety' && gitSafetyEnabled" class="page-content">
+            <SCard :scrollable="false" :header-props="{ class: 'panel-heading' }">
+              <template #header>
+                <div>
+                  <h2 class="panel-title">创建安全快照</h2>
+                  <div class="muted">在 AI 批量改代码前一键存盘，不产生多余 commit、不污染 git status 与分支历史。</div>
+                </div>
+                <SButton variant="pure" size="sm" @click="refreshGitSafety">刷新快照</SButton>
+              </template>
+              <div class="inline-group">
+                <SInput v-model="snapshotLabel" size="sm" class="search-field" placeholder="快照标签（如 before-refactor）" clearable />
+                <SButton color="primary" size="sm" :disabled="!worktrees.length || !snapshotReady" @click="handleCreateSnapshot">
+                  立即打安全快照
                 </SButton>
               </div>
-            </template>
-          </STable>
-        </SCard>
-      </section>
+            </SCard>
+
+            <SCard :scrollable="false" title="历史安全快照">
+              <SEmpty v-if="!snapshots.length" size="sm"
+                :description="worktrees.length ? '当前仓库暂无安全快照，可在上方创建。' : '请先选择本地 Git 仓库。'" />
+              <SList v-else class="record-list">
+                <SListItem v-for="snap in snapshots" :key="snap.refName" class="git-list-item">
+                  <div class="inline-group">
+                    <strong>{{ snap.label }}</strong>
+                    <STag variant="soft" size="sm" class="mono">{{ snap.sha.slice(0, 8) }}</STag>
+                  </div>
+                  <code>{{ snap.refName }}</code>
+                </SListItem>
+              </SList>
+            </SCard>
+          </section>
+
+        </template>
+      </PluginMarketplace>
 
       <SkillsLibrary v-else-if="activeTab === 'skills-hub'" :project-root="projectRoot" :key="projectRoot"
         @notify="showToast" @request-confirm="requestConfirm" />
-
-      <section v-else-if="activeTab === 'git-safety'" class="page-content">
-        <SCard :scrollable="false" :header-props="{ class: 'panel-heading' }">
-          <template #header>
-            <div>
-              <h2 class="panel-title">创建安全快照</h2>
-              <div class="muted">在 AI 批量改代码前一键存盘，不产生多余 commit、不污染 git status 与分支历史。</div>
-            </div>
-            <SButton variant="pure" size="sm" @click="refreshGitSafety">刷新快照</SButton>
-          </template>
-          <div class="inline-group">
-            <SInput v-model="snapshotLabel" size="sm" class="search-field" placeholder="快照标签（如 before-refactor）" clearable />
-            <SButton color="primary" size="sm" :disabled="!worktrees.length || !snapshotReady" @click="handleCreateSnapshot">
-              立即打安全快照
-            </SButton>
-          </div>
-        </SCard>
-
-        <SCard :scrollable="false" title="历史安全快照">
-          <SEmpty v-if="!snapshots.length" size="sm"
-            :description="worktrees.length ? '当前仓库暂无安全快照，可在上方创建。' : '请先选择本地 Git 仓库。'" />
-          <SList v-else class="record-list">
-            <SListItem v-for="snap in snapshots" :key="snap.refName" class="git-list-item">
-              <div class="inline-group">
-                <strong>{{ snap.label }}</strong>
-                <STag variant="soft" size="sm" class="mono">{{ snap.sha.slice(0, 8) }}</STag>
-              </div>
-              <code>{{ snap.refName }}</code>
-            </SListItem>
-          </SList>
-        </SCard>
-      </section>
 
       <section v-else-if="activeTab === 'setup'" class="page-content loom-ai">
         <header class="loom-workspace-heading loom-ai-heading">

@@ -27,6 +27,8 @@ export function pluginMessage(message: string) {
 }
 
 const purposes: Record<string, string> = {
+  'sentry-observability': '查看未解决的异常和堆栈摘要，将报错转成项目待办。',
+  dbhub: '查看数据表、字段结构和前 20 行只读样例。',
   'ai-harness': '让本机 AI 工具使用当前项目的检查和协作功能。',
   'frontend-diagnostics': '检查项目中的代码规范和类型错误。',
   'flutter-dart': '查看 Flutter 设备、调试状态和运行错误。',

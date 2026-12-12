@@ -11,13 +11,13 @@ test('legacy destinations keep their primary section', () => {
 });
 
 test('restored pins and manual pinning share a three-item limit', () => {
-  const ids = ['toolchain', 'port-radar', 'git-safety', 'setup'];
+  const ids = ['dbhub', 'sentry-observability', 'plugin/custom', 'setup'];
   assert.deepEqual(validPins(['feishu-cli', null, 'toolchain', ...ids]), ids.slice(0, 3));
   assert.deepEqual(validPins({}), []);
   const market = usePluginMarketplace(() => undefined);
   for (const id of ids) market.arrange(id, 'pin');
   assert.deepEqual(market.pins.value, ids.slice(0, 3).reverse());
-  market.arrange('port-radar', 'pin');
+  market.arrange('sentry-observability', 'pin');
   market.arrange('setup', 'pin');
-  assert.deepEqual(market.pins.value, ['setup', 'git-safety', 'toolchain']);
+  assert.deepEqual(market.pins.value, ['setup', 'plugin/custom', 'dbhub']);
 });

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import PluginResourceControls from './PluginResourceControls.vue';
+import { metaFor } from '../../modules/pluginCatalogMeta';
 import { computed } from 'vue';
 import { SButton, SCard, SIcon, SSwitch, STag } from '@vean/ui';
 import { pluginIcon } from './pluginIcons';
@@ -52,7 +53,7 @@ const diagnosis = computed(() => marketProblem(props.plugin));
           title="重新允许插件调用，不会自动重试之前的操作" :disabled="busy" @click="emit('recover')">一键恢复</SButton>
         <SButton v-if="diagnosis && !isolated && !storageError && !plugin.conflictNotice" size="sm" :disabled="busy"
           @click="emit('open', 'doctor')">重新检查</SButton>
-        <SButton v-if="current && plugin.uiSurface === 'workspace-page' && plugin.workspacePage && plugin.enabled && !state.attention"
+        <SButton v-if="current && metaFor(plugin.id)?.page && plugin.enabled && (!state.attention || (!isolated && ['dbhub','sentry-observability'].includes(plugin.id)))"
           size="sm" color="primary" :disabled="busy" @click="emit('workspace')">{{ lanhuLocalOnly(plugin) ? '查看本地原型' : '进入管理页' }}</SButton>
       </div>
     </footer>

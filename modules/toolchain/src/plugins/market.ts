@@ -15,6 +15,7 @@ import {
   FRONTEND_DIAGNOSTICS_ID, FRONTEND_DIAGNOSTICS_MANIFEST, hasFrontendConfig, isFrontendConfig, loadFrontendDiagnostics,
 } from './frontend-diagnostics-adapter.js';
 import { devopsManifest, doctorGitSafety, doctorPortRadar, GIT_SAFETY_ID, PORT_RADAR_ID, loadGitSafety } from './devops-adapter.js';
+import { desktopData } from './desktop-data.js';
 import { LocalPluginStorage } from './storage.js';
 import { LANHU_MANIFEST, loadLanhuAdapter, loadPluginModule } from './adapters.js';
 import { LANHU_PLUGIN_ID, LanhuDeferredError, lanhuCooldown, migrateSnapshots, resetLanhuQueues } from '../tools/lanhu-policy.js';
@@ -30,6 +31,7 @@ const sentryManifest = new URL(
   toolchainParent,
 );
 const loadSentry = () => loadPluginModule<{
+  desktopIssues(ctx: PluginRuntimeContext, input: Record<string,string>): Promise<unknown>;
   SentryHttpError: new (status: number) => Error & { status: number };
   doctor(ctx: PluginRuntimeContext): Promise<PluginDoctorCheck[]>;
   execute(ctx: PluginRuntimeContext, action: string, input: Record<string,string>): Promise<{ issues?: {id:string; project:string; title:string}[]; packet?: object; markdown?: string }>;
@@ -473,6 +475,15 @@ export class PluginMarket {
         throw new PluginError(error.code, original.message);
       }
       throw error;
+    }
+  }
+
+  async desktopData(id: unknown, input: unknown) {
+    try {
+      return { ok: true, result: await desktopData(this.runtime, this.storage, id, input, loadSentry,
+        () => loadPluginModule<typeof import('../../../plugins/dbhub/src/bridge.mjs')>(DBHUB_BRIDGE)) };
+    } catch {
+      return { ok: false, message: '无法读取数据，请检查连接设置后重试。' };
     }
   }
 

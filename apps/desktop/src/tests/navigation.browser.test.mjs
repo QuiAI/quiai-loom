@@ -20,7 +20,7 @@ test('desktop sections, project recovery and keyboard shortcuts', async t => {
   await button('工具').click();
   const tabs = page.getByRole('group', { name: '页面导航' });
   assert.deepEqual(await tabs.getByRole('button').allTextContents(), ['已启用工具', 'AI 接入与技能', '全部插件（12）']);
-  assert.equal(await page.locator('.tool-entry').filter({ hasText: '飞书' }).count(), 0);
+  assert.equal(await page.locator('.tool-entry').filter({ hasText: '飞书' }).count(), 1);
   await button('监控').click();
   assert.deepEqual(await tabs.getByRole('button').allTextContents(), ['驾驶舱', '服务与插件运行态']);
   for (const name of ['服务与插件运行态', '驾驶舱']) {
@@ -48,11 +48,14 @@ test('desktop sections, project recovery and keyboard shortcuts', async t => {
   await page.getByRole('group', { name: '主题设置' }).waitFor();
   await page.keyboard.press('Escape');
   await button('工作台').click();
-  await page.evaluate(() => {
-    window.__TAURI_INTERNALS__ = { invoke: async () => { throw new Error('offline'); } };
-  });
   await nav.locator('.project-switch').click();
-  await page.locator('.project-menu').getByText('重新连接').click();
+  const reconnect = page.locator('.project-menu').getByText('重新连接');
+  // Simulate a disconnect on the actual click. Earlier injection lets the
+  // periodic health check remove this online-only action during animation.
+  await reconnect.evaluate(button => button.addEventListener('click', () => {
+    window.__TAURI_INTERNALS__ = { invoke: async () => { throw new Error('offline'); } };
+  }, { capture: true, once: true }));
+  await reconnect.click();
   await page.locator('.service-warning').waitFor();
   await button('监控').click();
   await button('服务与插件运行态').click();

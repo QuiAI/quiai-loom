@@ -66,7 +66,7 @@ const pluginStates = computed(() => enabled.value.map(plugin => {
   const issue = 'kind' in state ? state.kind : undefined;
   return {
     problem: marketProblem(plugin), id: plugin.id, label: meta?.page === 'feishu-cli' ? '飞书资料' : meta?.label ?? plugin.name, state, issue,
-    page: issue === 'doctor' && plugin.id === 'ai-harness' ? meta?.page
+    page: issue === 'doctor' && ['ai-harness', 'dbhub', 'sentry-observability'].includes(plugin.id) ? meta?.page
       : (issue && !lanhuLocalOnly(plugin)) || lanhuStorageError(plugin) ? undefined : meta?.page,
     action: meta?.primaryAction,
   };
@@ -193,12 +193,12 @@ function snapshotDate(label: string) {
               <SIcon class="tool-icon" :icon="navigationIcon(card.page ?? 'plugins-hub')" aria-hidden="true" />
               <div class="row-label">
                 <h3 class="item-title">{{ card.label }}</h3>
-                <p class="detail">{{ card.page && widgets[card.id] ? widgets[card.id].summary : card.state.label }}</p>
+                <p class="detail">{{ widgets[card.id] ? widgets[card.id].summary : card.state.label }}</p>
               </div>
               <div class="tool-actions">
                 <SButton v-if="card.page && card.id === 'ai-harness' && aiLabel" size="sm" :disabled="aiBusy" @click="emit('clients')">{{ aiLabel }}</SButton>
-                <SButton v-if="card.page && card.id === 'git-safety'" size="sm" variant="outline" color="secondary" :disabled="!isGit || !snapshotReady" @click="emit('snapshot')">创建快照</SButton>
-                <SButton v-if="card.page && card.id === 'frontend-diagnostics' && health" size="sm" variant="outline" color="secondary" :disabled="connecting" @click="emit('scan')">{{ diagnosticNotice ? '立即扫描' : '重新诊断' }}</SButton>
+                <SButton v-if="card.id === 'git-safety'" size="sm" variant="outline" color="secondary" :disabled="!isGit || !snapshotReady" @click="emit('snapshot')">创建快照</SButton>
+                <SButton v-if="card.id === 'frontend-diagnostics' && health" size="sm" variant="outline" color="secondary" :disabled="connecting" @click="emit('scan')">{{ diagnosticNotice ? '立即扫描' : '重新诊断' }}</SButton>
                 <SButton size="sm" variant="ghost" color="secondary" :aria-label="card.page ? card.action : '打开' + card.label + '详情'" :title="card.action || card.label"
                   @click="card.page ? emit('navigate', card.page) : emit('detail', card.id)">
                   <SIcon :icon="navigationIcon('next')" aria-hidden="true" />

@@ -109,7 +109,6 @@ try {
   await nav.getByRole('button', { name: '工具', exact: true }).click();
   await children.getByRole('button', { name: /^全部插件/ }).click();
   await page.getByRole('region', { name: '插件中心' }).getByRole('heading', { name: /^插件市场/ }).waitFor();
-  const hasPortRadar = await page.locator('.marketplace-card').filter({ has: page.getByRole('heading', { name: /端口雷达/ }) }).count() > 0;
   await page.getByRole('button', { name: '刷新插件', exact: true }).click();
   await page.getByRole('heading', { name: '已发现插件 (2)' }).waitFor();
   assert.equal(await page.getByRole('heading', { name: /任务包列表/ }).count(), 0);
@@ -230,7 +229,7 @@ try {
     await freshNav.getByRole('button', { name:'设置', exact:true }).click();
     await fresh.getByRole('button', { name:'重新引导' }).click();
     await onboarding.getByRole('button', { name:'测试验收' }).click();
-    const preview = '将启用 飞书 · 蓝湖原型' + (hasPortRadar ? ' · 端口雷达' : '');
+    const preview = '将启用 飞书 · 蓝湖原型';
     await onboarding.getByText(preview, { exact: true }).waitFor();
     await onboarding.getByRole('button', { name:'先以最小工作台进入' }).click();
     await fresh.reload();

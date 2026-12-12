@@ -61,7 +61,8 @@ test('desktop distinguishes verified clean, offline, failed engines and recovery
     await page.goto(server.resolvedUrls.local[0] + '?project=' + encodeURIComponent(project));
     const nav = label => page.getByRole('navigation').getByRole('button', { name: label, exact: true });
     await nav('工具').click();
-    await page.locator('.tool-entry').getByText('代码诊断').click();
+    await page.getByRole('button', { name: '管理后台工具' }).click();
+    await page.locator('.marketplace-card').getByRole('button', { name: '插件详情' }).click();
     const diagnostics = page.locator('.diagnostics-page');
     const title = diagnostics.locator('header p');
     await title.filter({ hasText: '诊断已就绪' }).waitFor();
@@ -83,7 +84,8 @@ test('desktop distinguishes verified clean, offline, failed engines and recovery
     await daemon.stop();
     daemon = await start(false);
     await nav('工具').click();
-    await page.locator('.tool-entry').getByText('代码诊断').click();
+    await page.getByRole('button', { name: '管理后台工具' }).click();
+    await page.locator('.marketplace-card').getByRole('button', { name: '插件详情' }).click();
     await diagnostics.getByText('高级与技术详情').click();
     await diagnostics.getByRole('button', { name: '重新同步' }).click();
     await diagnostics.getByText(/TS2322/).first().waitFor();

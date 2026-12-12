@@ -6,9 +6,9 @@ import PluginMarketplaceCard from './PluginMarketplaceCard.vue';
 import RolePresetBar from './RolePresetBar.vue';
 import { pluginIcon } from './pluginIcons';
 import type { PluginDetailView } from './pluginHealth';
-import { categories, type RolePreset } from '../../modules/pluginCatalogMeta';
+import { categories, metaFor, mountLabels, type RolePreset } from '../../modules/pluginCatalogMeta';
 import { lanhuStorageError, marketState, matchMarketPlugin, type MarketFilter } from '../../modules/pluginMarketplace';
-import type { MarketplaceSnapshot, PluginEntry, WorkspacePage } from '../../services/pluginMarketplaceApi';
+import type { MarketplaceSnapshot, PluginEntry } from '../../services/pluginMarketplaceApi';
 
 const props = defineProps<{ snapshot: MarketplaceSnapshot; stack: string[]; busy: boolean; current: boolean; projectLabel?: string }>();
 const emit = defineEmits<{
@@ -16,7 +16,7 @@ const emit = defineEmits<{
   toggle: [id: string, enabled: boolean];
   open: [id: string, view: PluginDetailView];
   recover: [id: string];
-  workspace: [page: WorkspacePage];
+  workspace: [page: string];
 }>();
 const query = defineModel<string>('query', { required: true });
 const category = shallowRef('all');
@@ -39,10 +39,14 @@ const filtered = computed(() => {
   if (!props.snapshot.global) return list;
   return [...list.filter(plugin => globalPluginMode(plugin.id) === 'tool'), ...list.filter(plugin => globalPluginMode(plugin.id) === 'project')];
 });
+const groups = computed(() => Object.entries(mountLabels).map(([key, label]) => ({
+  label, items: filtered.value.filter(plugin => (metaFor(plugin.id)?.surface ?? 'detail-only') === key),
+})).filter(group => group.items.length));
 const recommendations = computed(() => filtered.value.filter(plugin => plugin.recommended && !plugin.enabled && !lanhuStorageError(plugin)));
 
 function openWorkspace(plugin: PluginEntry) {
-  if (plugin.uiSurface === 'workspace-page' && plugin.workspacePage && plugin.enabled) emit('workspace', plugin.workspacePage);
+  const page = metaFor(plugin.id)?.page;
+  if (page && plugin.enabled) emit('workspace', page);
 }
 
 function resetFilters() {
@@ -78,13 +82,18 @@ function resetFilters() {
       <SIcon :icon="pluginIcon('lucide:x')" aria-hidden="true" />
     </SButton>
   </aside>
-  <div v-if="filtered.length" class="marketplace-grid">
-    <PluginMarketplaceCard v-for="plugin in filtered" :key="plugin.id" :plugin="plugin" :busy="busy"
-      :current="current || (!!projectLabel && globalPluginMode(plugin.id) === 'project')"
-      :project-label="globalPluginMode(plugin.id) === 'project' ? projectLabel : undefined"
-      @toggle="enabled => emit('toggle', plugin.id, enabled)" @open="view => emit('open', plugin.id, view)"
-      @recover="emit('recover', plugin.id)" @workspace="openWorkspace(plugin)" />
-  </div>
+  <template v-if="filtered.length">
+    <section v-for="group in groups" :key="group.label" class="plugin-tier">
+      <h2>{{ group.label }} · {{ group.items.length }}</h2>
+      <div class="marketplace-grid">
+        <PluginMarketplaceCard v-for="plugin in group.items" :key="plugin.id" :plugin="plugin" :busy="busy"
+          :current="current || (!!projectLabel && globalPluginMode(plugin.id) === 'project')"
+          :project-label="globalPluginMode(plugin.id) === 'project' ? projectLabel : undefined"
+          @toggle="enabled => emit('toggle', plugin.id, enabled)" @open="view => emit('open', plugin.id, view)"
+          @recover="emit('recover', plugin.id)" @workspace="openWorkspace(plugin)" />
+      </div>
+    </section>
+  </template>
   <div v-else class="marketplace-empty">
     <SEmpty :description="snapshot.plugins.length ? '当前条件下没有匹配的插件。' : '当前没有可用插件。'" />
     <SButton v-if="snapshot.plugins.length" variant="outline" size="sm" @click="resetFilters">重置筛选</SButton>

@@ -330,6 +330,7 @@ export class ShadowToolchainDaemon {
     this.ipcServer.register('plugin_command', async (raw) => {
       try {
         const { id, command } = (raw ?? {}) as { id?: string; command?: string };
+        if (command === 'desktop_data') return this.market.desktopData(id, (raw as { input: unknown }).input);
         if (id !== FRONTEND_DIAGNOSTICS_ID || !DIAGNOSTICS_LIFECYCLE_COMMANDS.has(command ?? '')) {
           const result = await this.market.command(raw);
           await this.stopIneligibleFrontend();

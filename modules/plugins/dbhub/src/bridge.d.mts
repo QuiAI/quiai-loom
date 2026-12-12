@@ -6,3 +6,4 @@ export function probeSchema(ctx: PluginRuntimeContext, input?: {
   objectType?: string;
   pattern?: string;
 }): Promise<{ results: Record<string, string>[]; truncated: boolean }>;
+export function previewDatabase(ctx: PluginRuntimeContext, input: { schema?: string; table?: string }): Promise<unknown>;

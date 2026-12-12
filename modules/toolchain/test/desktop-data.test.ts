@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { PluginMarket } from '../src/plugins/market.js';
+import { ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
+
+function fixture(t: TestContext, id: string) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-data-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const root = path.join(tmp, 'host');
+  fs.mkdirSync(root);
+  const market = new PluginMarket(new ShadowWorkspace(root, path.join(tmp, 'cache')), path.join(tmp, 'config'));
+  market.runtime.enable(id, true);
+  return { root, market, call: (input: object) => market.desktopData(id, input) };
+}
+
+test('database connections test before activation, keep secrets private and only preview base tables', async t => {
+  const { root, market, call } = fixture(t, 'dbhub');
+  const { DatabaseSync } = await import('node:sqlite');
+  const file = path.join(root, 'data.sqlite');
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE "中文 表" (id INTEGER PRIMARY KEY, value TEXT NOT NULL); CREATE VIEW hidden AS SELECT 1;');
+  for (let i = 0; i < 24; i++) db.prepare('INSERT INTO "中文 表" VALUES (?, ?)').run(i, 'test');
+  db.close();
+  const before = fs.readFileSync(file);
+  const dsn = 'sqlite:///' + file.replaceAll('\\', '/');
+  const save = { action: 'save', name: 'one', schema: 'main', dsn, timeout: 5000 };
+  const result = await call(save);
+  assert.deepEqual(result.result, { tables: [{ schema: 'main', table: '中文 表' }] });
+  assert.equal((await call({ ...save, dsn: dsn + 'missing' })).ok, false);
+  const preview = { action: 'preview', schema: 'main', table: '中文 表', name: 'one' };
+  const data = (await call(preview)).result as { columns: object[]; rows: string[][] };
+  assert.equal(data.rows.length, 20);
+  assert.deepEqual(data.rows[0], ['0','test']);
+  assert.deepEqual(data.columns[0], { name: 'id', type: 'INTEGER', primary: true, nullable: false });
+  for (const table of ['hidden', 'missing', 'sqlite_schema']) assert.equal((await call({ ...preview, table })).ok, false);
+  await call({ ...save, name: 'two' });
+  assert.equal((await call(preview)).ok, false);
+  assert.ok((await call({ action: 'switch', name: 'one' })).ok);
+  const settings = await call({ action: 'settings' });
+  assert.deepEqual(settings.result, { profiles: ['one','two'].map(name => ({ name, schema: 'main', timeout: 5000 })) });
+  assert.ok(!JSON.stringify(market.runtime.configGet('dbhub')).includes(file));
+  assert.deepEqual(fs.readFileSync(file), before);
+  assert.deepEqual(fs.readdirSync(root), ['data.sqlite']);
+  market.runtime.enable('dbhub', false);
+  assert.equal((await call(preview)).ok, false);
+});
+
+test('desktop Sentry filters unresolved issues and returns stack summaries without changing public output', async t => {
+  const id = 'sentry-observability';
+  const { root, market, call } = fixture(t, id);
+  const issue = { id: '21', project: { slug: 'ui' }, level: 'error', title: 'Parse error', status: 'unresolved',
+    count: '5', lastSeen: '2026-12-10', permalink: 'https://example.org/issues/21' };
+  const urls: URL[] = [];
+  const server = createServer((req, res) => {
+    assert.equal(req.method, 'GET');
+    if (req.headers.authorization !== 'Bearer fixture-token') return res.writeHead(401).end('{}');
+    const url = new URL(req.url!, 'http://localhost');
+    urls.push(url);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(url.pathname.endsWith('/issues/') ? [issue] : url.pathname.endsWith('/latest/') ?
+      { tags: [{ key: 'environment', value: 'prod' }], entries: [{ type: 'exception', data: { values: [
+        { type: 'Error', value: 'Parse', stacktrace: { frames: [{ filename: 'main.ts', lineNo: 2 }] } },
+      ] } }] } : issue));
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const draft = { action: 'save', baseUrl: 'http://127.0.0.1:' + address.port, projectSlug: 'ui', orgSlug: 'org',
+    authToken: 'fixture-token', environment: 'prod' };
+  assert.ok((await call(draft)).ok);
+  assert.equal((await call({ ...draft, authToken: 'wrong' })).ok, false);
+  assert.ok(!JSON.stringify(await call({ action: 'settings' })).includes('fixture-token'));
+  const data = await call({ action: 'list', environment: 'stage', period: '24h' });
+  assert.match(JSON.stringify(data.result), /"level":"error"/);
+  assert.equal(urls.at(-1)?.searchParams.get('environment'), 'stage');
+  assert.equal(urls.at(-1)?.searchParams.get('statsPeriod'), '24h');
+  assert.equal(urls.at(-1)?.searchParams.get('query'), 'is:unresolved');
+  assert.deepEqual((await call({ action: 'issue', issueId: '21', environment: 'prod' })).result,
+    { environment: 'prod', stack: 'Error · Parse\nmain.ts · 2' });
+  const reply = await market.command({ command: 'plugin_sentry', id, action: 'sentry_list_issues' });
+  assert.ok(reply.ok && !JSON.stringify(reply.result).includes('"level"'));
+  assert.deepEqual(fs.readdirSync(root), []);
+});
