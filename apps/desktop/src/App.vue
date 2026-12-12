@@ -8,6 +8,7 @@ import { useRoleOnboarding } from './composables/useRoleOnboarding';
 import { type RolePreset, baseTabs, metaFor } from './modules/pluginCatalogMeta';
 import SourceLibraryPage from './components/SourceLibraryPage.vue';
 import { sourcePages } from './modules/source-pages';
+import { enterPopover } from './popover-focus';
 import { SAlert, SIcon, SPopover, SButton, SCard, SClipboard, SConfigProvider, SDialog, SEmpty, SInput, SLabel, SList, SListItem, SScrollArea, SSegment, SSelect, SSeparator, SSwitch, STable, STag, toast, type TableColumn } from '@vean/ui';
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, type Ref } from 'vue';
 import {
@@ -1644,7 +1645,7 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
       <DesktopThemeControls />
       <SPopover placement="bottom-end">
         <template #trigger>
-          <SButton variant="ghost" size="sm" aria-label="桌面通知" title="桌面通知"><SIcon :icon="pluginIcon('lucide:bell')" /></SButton>
+          <SButton variant="ghost" size="sm" aria-label="桌面通知" title="桌面通知" @keydown.tab="enterPopover"><SIcon :icon="pluginIcon('lucide:bell')" /></SButton>
         </template>
         <div class="inline-group">
           <span>系统通知</span>

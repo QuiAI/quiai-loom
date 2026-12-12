@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { enterPopover } from '../popover-focus';
 import { SButton, SIcon, SPopover, SSegment, SSelect, SSeparator, SSlider, toast, useTheme, useThemeSettings } from '@vean/ui';
 import { computed, watch } from 'vue';
 import { pluginIcon } from './plugins/pluginIcons';
@@ -100,7 +101,7 @@ if (primary.value === defaultPrimaryPalette && !appliedPresetName.value
 <template>
   <SPopover class="desktop-theme-popup" placement="bottom-end">
     <template #trigger>
-      <SButton variant="ghost" color="secondary" size="sm" aria-label="主题设置" title="主题设置"><SIcon :icon="pluginIcon(effectiveMode === 'dark' ? 'lucide:moon' : 'lucide:sun')" /></SButton>
+      <SButton variant="ghost" color="secondary" size="sm" aria-label="主题设置" title="主题设置" @keydown.tab="enterPopover"><SIcon :icon="pluginIcon(effectiveMode === 'dark' ? 'lucide:moon' : 'lucide:sun')" /></SButton>
     </template>
     <div class="theme-settings field-focus-gutter" role="group" aria-label="主题设置">
       <header class="theme-heading">

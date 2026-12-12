@@ -44,6 +44,22 @@ test('the release job signs every package with the advertised version and reject
     assert.equal(platforms[target].url, 'https://github.com/test/loom/releases/download/v1.2.3/' + asset);
     assert.match(Buffer.from(platforms[target].signature, 'base64').toString(), /\tversion:1\.2\.3/);
   }
+  const original = JSON.parse(readFileSync(feed, 'utf8'));
+  const sync = fileURLToPath(new URL('./sync-updater-notes.mjs', import.meta.url));
+  const release = path.join(dir, 'release.json');
+  function refresh(overrides = {}) {
+    writeFileSync(release, JSON.stringify({
+      tagName: 'v1.2.3', isDraft: false, isPrerelease: false, body: '## 正式说明\n\n- 新功能\n', ...overrides,
+    }));
+    execFileSync(process.execPath, [sync, 'v1.2.3', release, feed], { stdio: 'pipe' });
+  }
+  refresh();
+  const updated = readFileSync(feed, 'utf8');
+  assert.deepEqual(JSON.parse(updated), { ...original, notes: '## 正式说明\n\n- 新功能' });
+  for (const invalid of [{ tagName: 'v1.2.4' }, { isDraft: true }, { isPrerelease: true }, { body: ' ' }]) {
+    assert.throws(() => refresh(invalid));
+    assert.equal(readFileSync(feed, 'utf8'), updated);
+  }
   rmSync(feed);
   assert.throws(() => generate({ ...env, LOOM_UPDATER_PUBLIC_KEY: key('other.key').public }), /does not match/);
   assert.throws(() => readFileSync(feed), {code: 'ENOENT'});
