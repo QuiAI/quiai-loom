@@ -4,17 +4,17 @@ import { activePaletteCommand } from '../modules/palette-selection';
 import { canCreateGitSnapshot } from '../modules/snapshot-availability';
 
 const snapshot = { id: 'snapshot' };
-const history = { id: 'history' };
+const runtime = { id: 'runtime' };
 
 test('#206 empty or whitespace query has no implicit command, even if the first result changes', () => {
-  for (const options of [[snapshot, history], [history], [history, snapshot]]) {
+  for (const options of [[snapshot, runtime], [runtime], [runtime, snapshot]]) {
     assert.equal(activePaletteCommand('', options), undefined);
     assert.equal(activePaletteCommand('  ', options), undefined);
   }
-  assert.equal(activePaletteCommand('', [snapshot, history], 'history'), history);
-  assert.equal(activePaletteCommand('', [history], 'snapshot'), undefined);
-  assert.equal(activePaletteCommand('操作记录', [history]), history);
-  assert.equal(activePaletteCommand('快照', [history], 'snapshot'), undefined);
+  assert.equal(activePaletteCommand('', [snapshot, runtime], 'runtime'), runtime);
+  assert.equal(activePaletteCommand('', [runtime], 'snapshot'), undefined);
+  assert.equal(activePaletteCommand('运行态', [runtime]), runtime);
+  assert.equal(activePaletteCommand('快照', [runtime], 'snapshot'), undefined);
 });
 
 test('#206 snapshot requires an enabled plugin and ready daemon for the current workspace', () => {

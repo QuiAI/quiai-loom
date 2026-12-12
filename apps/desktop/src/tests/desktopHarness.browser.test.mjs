@@ -31,6 +31,12 @@ test('desktop checks, connects and retries only unresolved tools through the rea
   const actions = [];
   await page.exposeFunction('desktopInvoke', async (command, args) => {
     if (command === 'detect_installed_agents') return JSON.stringify({ codex: true, cursor: true });
+    // Polling continues while the real writer runs on slower machines.
+    if (['query_daemon_health', 'query_diagnostics', 'query_telemetry'].includes(command)) {
+      return JSON.stringify({ ok: true, result: { projectRoot: root, recentEvents: [], diagnostics: [],
+        engines: { lint: { status: 'ready' }, typecheck: { status: 'ready' } },
+        totalTokensSaved: 0, summary: { errorCount: 0, warningCount: 0 } } });
+    }
     if (command !== 'configure_harness') return '{}';
     assert.equal(args.project, root);
     actions.push(args.action);
@@ -58,6 +64,18 @@ test('desktop checks, connects and retries only unresolved tools through the rea
   await page.getByRole('button', { name: '一键接入已安装工具' }).click();
   await page.locator('.tool').filter({ hasText: '已接入 2 个工具' }).waitFor();
   assert.ok(JSON.parse(await readFile(cursor, 'utf8')).mcpServers['shadow-toolchain']);
-  assert.deepEqual(actions, ['status', 'on', 'sync', 'status', 'status', 'sync']);
+  assert.deepEqual(actions, ['status', 'on', 'connect:cursor', 'status', 'status', 'sync']);
+  await open('工具');
+  await page.getByRole('button', { name: 'AI 接入与技能' }).click();
+  const disconnect = card.getByRole('button', { name: '断开并恢复原配置' });
+  await disconnect.click();
+  await card.getByText('未接入', { exact: true }).waitFor();
+  await assert.rejects(readFile(cursor), { code: 'ENOENT' });
+  const original = '{"theme":"custom"}\n';
+  await writeFile(cursor, original);
+  await card.getByRole('button', { name: '接入', exact: true }).click();
+  await disconnect.click();
+  await card.getByText('未接入', { exact: true }).waitFor();
+  assert.equal(await readFile(cursor, 'utf8'), original);
   assert.deepEqual(await readdir(root), []);
 });

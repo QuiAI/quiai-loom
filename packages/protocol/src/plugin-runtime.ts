@@ -87,6 +87,10 @@ export class PluginRuntimeManager {
     private readonly options: { threshold?: number; timeoutMs?: number } = {},
   ) {}
 
+  private failureLimit(id: string) {
+    return this.options.threshold ?? (id === 'graphify' ? 5 : 3);
+  }
+
   private readonly claims = new Set<string>();
 
   register(manifest: unknown, adapter: PluginRuntimeAdapter, enabledByDefault = false): void {
@@ -105,7 +109,7 @@ export class PluginRuntimeManager {
     const failures = settings.statusFailure ? 0 : settings.failures ?? 0;
     for (const claim of claims) this.claims.add(claim);
     this.plugins.set(parsed.id, {
-      manifest: parsed, adapter, enabledByDefault, open: failures >= (this.options.threshold ?? 3), failures, lastError: null,
+      manifest: parsed, adapter, enabledByDefault, open: failures >= this.failureLimit(parsed.id), failures, lastError: null,
       doctor: null, latencies: [], logs: [],
     });
   }
@@ -134,7 +138,7 @@ export class PluginRuntimeManager {
     const failures = settings.statusFailure ? 0 : settings.failures;
     if (failures !== undefined && failures !== plugin.failures) {
       plugin.failures = failures;
-      plugin.open = plugin.failures >= (this.options.threshold ?? 3);
+      plugin.open = plugin.failures >= this.failureLimit(plugin.manifest.id);
       plugin.lastError = plugin.failures ? new PluginError('PLUGIN_CALL_FAILED', 'Native plugin invocation failed.').failure() : null;
       this.log(plugin, 'Updated external failure count: ' + plugin.failures, plugin.lastError?.code);
     }
@@ -307,7 +311,9 @@ export class PluginRuntimeManager {
         this.storage.write(other.manifest.id, { ...before, enabled: false, inheritEnabled: undefined });
         disabled.set(other.manifest.id, before);
       }
-      this.storage.write(id, { ...target, enabled, inheritEnabled: setting === 'inherit' || undefined });
+      this.storage.write(id, { ...target, enabled,
+        ...(id === 'graphify' && !enabled && { failures: 0 }),
+        inheritEnabled: setting === 'inherit' || undefined });
     } catch (error) {
       for (const [other, settings] of disabled) this.storage.write(other, settings);
       throw error;
@@ -343,7 +349,7 @@ export class PluginRuntimeManager {
 
   private recordFailure(plugin: Runtime, failure: PluginError): void {
     const failures = plugin.failures + 1;
-    plugin.open = failures >= (this.options.threshold ?? 3);
+    plugin.open = failures >= this.failureLimit(plugin.manifest.id);
     plugin.lastError = failure.failure();
     try { this.persistFailures(plugin, failures); }
     catch { this.log(plugin, 'Could not persist circuit state.', 'PLUGIN_STORAGE_ERROR'); }
@@ -448,7 +454,11 @@ export class PluginRuntimeManager {
     }
     const controller = new AbortController();
     plugin.active = controller;
-    const timeoutMs = Math.min(options.timeoutMs ?? 30_000, this.options.timeoutMs ?? 30_000, 30_000);
+    // Graph construction includes interpreter discovery and publication of the
+    // external cache. Other adapters retain their existing 30 second ceiling.
+    const limit = id !== 'graphify' ? 30_000 : toolName === 'build' ? 420_000
+      : ['query', 'god-nodes'].includes(toolName) ? 90_000 : 60_000;
+    const timeoutMs = Math.min(options.timeoutMs ?? limit, this.options.timeoutMs ?? limit, limit);
     // A finite batch can span many individual calls. Keep the idle timeout and a
     // hard stop even if the adapter keeps reporting progress indefinitely.
     const items = options.batchSize ?? 0;

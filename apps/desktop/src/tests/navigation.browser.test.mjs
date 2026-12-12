@@ -22,13 +22,14 @@ test('desktop sections, project recovery and keyboard shortcuts', async t => {
   assert.deepEqual(await tabs.getByRole('button').allTextContents(), ['已启用工具', 'AI 接入与技能', '全部插件（12）']);
   assert.equal(await page.locator('.tool-entry').filter({ hasText: '飞书' }).count(), 0);
   await button('监控').click();
-  for (const name of ['服务与插件状态', '操作记录', 'AI 驾驶舱']) {
+  assert.deepEqual(await tabs.getByRole('button').allTextContents(), ['驾驶舱', '服务与插件运行态']);
+  for (const name of ['服务与插件运行态', '驾驶舱']) {
     await button(name).click();
     assert.equal(await button(name).getAttribute('aria-pressed'), 'true');
   }
   for (const [query, label] of [
     ['飞书', '飞书资料'], ['AI 接入', 'AI 接入'], ['技能库', '技能库'],
-    ['驾驶舱', 'AI 驾驶舱'], ['运行态', '服务与插件状态'], ['操作记录', '操作记录'], ['工作区管理', '工作区配置'],
+    ['驾驶舱', '驾驶舱'], ['运行态', '服务与插件运行态'], ['工作区管理', '工作区配置'],
   ]) {
     await page.keyboard.press('Control+k');
     const input = page.getByRole('combobox', { name: '搜索命令' });
@@ -53,6 +54,9 @@ test('desktop sections, project recovery and keyboard shortcuts', async t => {
   await nav.locator('.project-switch').click();
   await page.locator('.project-menu').getByText('重新连接').click();
   await page.locator('.service-warning').waitFor();
+  await button('监控').click();
+  await button('服务与插件运行态').click();
+  assert.equal(await page.getByText(/正在读取插件目录/).count(), 0);
   assert.equal(await button('重新连接').count(), 1);
   assert.equal(await nav.locator('.loom-status-dot').getAttribute('data-active'), 'false');
   await page.evaluate(() => { delete window.__TAURI_INTERNALS__; });

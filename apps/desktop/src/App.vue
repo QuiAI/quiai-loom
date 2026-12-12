@@ -80,7 +80,7 @@ import SkillsLibrary from './components/SkillsLibrary.vue';
 import GlobalOverview from './components/GlobalOverview.vue';
 import FeishuTasksCard from './components/FeishuTasksCard.vue';
 import FeishuConnection, { type FeishuAction } from './components/FeishuConnection.vue';
-import OperationHistory from './components/OperationHistory.vue';
+import { desktopRead } from './modules/desktopRead';
 import ConfirmActionDialog, { type ConfirmationRequest } from './components/ConfirmActionDialog.vue';
 import { defaultDesktopTheme, storedDesktopTheme, themeKey } from './desktop-theme';
 import { plainText } from './modules/desktopFeedback';
@@ -161,7 +161,14 @@ const snapshotLabel = ref('before-ai-edit');
 // Keep the sidebar and runtime bound to the working directory while browsing another scope.
 const pluginApi = createPluginMarketplaceApi();
 const marketplace = usePluginMarketplace(() => projectRoot.value, pluginApi);
+const marketScopeKey = 'quiteer-loom:market-scope';
 const marketRoot = ref('');
+function rememberedMarket() {
+  const saved = localStorage.getItem(marketScopeKey);
+  if (saved && workspaces.value.some(ws => workspaceFolders(ws).includes(saved))) return saved;
+  if (saved && registryReady.value) localStorage.removeItem(marketScopeKey);
+  return '';
+}
 const separateMarket = computed(() => activeTab.value === 'plugins-hub' && marketRoot.value !== projectRoot.value);
 const otherMarket = usePluginMarketplace(() => separateMarket.value ? marketRoot.value : undefined, pluginApi);
 const displayedMarket = computed(() => separateMarket.value ? otherMarket : marketplace);
@@ -243,7 +250,7 @@ const INTEGRATION_SWITCHES: Array<{ key: keyof typeof DEFAULT_AGENT_BUNDLE_OPTIO
   { key: 'enableIpcAndImpact', label: '分析改动影响', desc: '找出受改动影响的调用位置', tag: '静态' },
   { key: 'enableWorkspaceTodos', label: '工作区待办队列', desc: '记录图文待办，检查通过后提醒', tag: '协作' },
   { key: 'enableGitSnapshots', label: 'Git 安全快照', desc: '创建可恢复的备份，不改变当前分支', tag: '安全' },
-  { key: 'enablePluginsHub', label: '插件', desc: '飞书 CLI / 蓝湖原型等插件', tag: '扩展' },
+  { key: 'enablePluginsHub', label: '插件', desc: '飞书 / 蓝湖原型等插件', tag: '扩展' },
   { key: 'includeChromeDevTools', label: 'Chrome DevTools MCP', desc: '让 Agent 直接读取控制台、DOM 与网络请求', tag: '推荐' },
   { key: 'includeModernWebGuidance', label: 'Modern Web Guidance', desc: 'Chrome 官方现代 Web 平台最佳实践 Skill', tag: 'Skill' },
   { key: 'includeWindowsMcp', label: 'Windows 桌面操控 (Windows-MCP)', desc: 'CursorTouch/Windows-MCP · 基于 UIA 无障碍树精准操作 Win 窗口', tag: 'Win' },
@@ -352,6 +359,7 @@ const clientGuides = computed(() => (['codex', 'claude-code', 'cursor', 'antigra
       : guide.blocks.find(block => block.format === 'JSON' || block.format === 'TOML')?.targetPath,
   })));
 
+const clientConfigPath = computed(() => clientGuides.value.find(g => g.id === activeAgent.value)?.configPath);
 const { clients, installed: installedAgents } = autoHarness;
 async function refreshClients() {
   const project = projectRoot.value;
@@ -367,6 +375,16 @@ async function recoverPlugin(pluginId: string) {
   if (!response || response.warning) return showToast(marketplace.error.value || '恢复未完成，请重试。');
   const notice = recoveryNotice(response.snapshot.plugins.find(p => p.id === pluginId));
   showToast(response.source === 'mock' ? '演示 · ' + notice : notice);
+}
+
+async function changeClient(id: AgentAdapterId, disconnect: boolean) {
+  const root = projectRoot.value;
+  await autoHarness.run(disconnect ? `disconnect:${id}` : `connect:${id}`);
+  if (root !== projectRoot.value) return;
+  const verified = clients.value.verified.includes(id);
+  if (autoHarness.error.value || clients.value.problems(id).length || verified === disconnect) {
+    showToast('操作未完成，请查看配置并重试。');
+  } else showToast(disconnect ? '已断开并恢复原配置' : '已接入');
 }
 
 async function showClientConfig(id: AgentAdapterId) {
@@ -434,6 +452,16 @@ function refreshWorkspaceFoldersHealth(ws?: RegisteredWorkspace): void {
   }
 }
 
+async function waitForLocalService(root: string) {
+  for (const delay of [0, 200, 400, 800, 1200]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    if (projectRoot.value !== root || !observingDaemon) throw new Error('项目已切换');
+    try { return await desktopRead(measureDaemonHealth(root), '本地服务仍在启动', 1500); }
+    catch (error) { if (delay === 1200) throw error; }
+  }
+  throw new Error('本地服务未连接');
+}
+
 async function connectAndStart(): Promise<void> {
   const targetRoot = projectRoot.value;
   if (!targetRoot) {
@@ -448,7 +476,9 @@ async function connectAndStart(): Promise<void> {
   errorMsg.value = null;
   try {
     try {
-      await startManagedDaemon(targetRoot);
+      await desktopRead(startManagedDaemon(targetRoot), '本地服务仍在启动', 6000).catch(error => {
+        if (!/启动|连接|超时|timeout|timed out|ECONNREFUSED|IPC/i.test(String(error))) throw error;
+      });
     } finally {
       const owner = activeWorkspace.value;
       if (targetRoot === projectRoot.value && owner) {
@@ -458,13 +488,11 @@ async function connectAndStart(): Promise<void> {
       }
     }
     if (targetRoot !== projectRoot.value) return;
-    if (targetRoot === projectRoot.value && !marketplace.result.value) void marketplace.refresh();
-    const [h, d, pf, tel] = await Promise.all([
-      measureDaemonHealth(targetRoot),
-      queryDiagnostics(targetRoot),
-      runProjectPreflight(targetRoot),
-      queryTelemetry(targetRoot),
-    ]);
+    const h = await waitForLocalService(targetRoot);
+    if (!marketplace.result.value || marketplace.error.value) void marketplace.refresh();
+    const [d, pf, tel] = await desktopRead(Promise.all([
+      queryDiagnostics(targetRoot), runProjectPreflight(targetRoot), queryTelemetry(targetRoot),
+    ]), '本地服务未响应，请重试。');
     if (targetRoot !== projectRoot.value) return;
     health.value = h;
     folderHealthMap.value = { ...folderHealthMap.value, [targetRoot]: h };
@@ -651,7 +679,7 @@ async function handleKillPid(pid: number, project: string): Promise<void> {
 const GOLDEN_RULES_TEMPLATE = `# Quiteer Loom 全局协作协议
 - 查询项目链接：每次相关提问或追问都调用 pull_source 或 shadow-check pull，引用当次结果。蓝湖普通提问读取快照，只有用户明确说拉取时才联网。拉取失败时说明原因，历史包仅供人工查档。
 - 待办队列：当用户询问「我还有待办不 / 还有什么待办 / 忘了什么 / 下一步做什么」或任务完成准备收尾时，必须优先调用 \`shadow-toolchain\` MCP 的 \`list_todos\` 工具读取 Quiteer Loom 待办队列并如实告知用户；完成后调用 \`update_todo\` 标记 \`done\`。
-- 查栈：开局优先跑 \`shadow-check context\`（或 \`get_project_context\`），少翻配置文件。
+- 查栈：开局优先用 Quiteer Loom 的 \`get_project_context\`，少翻配置文件。
 - 防改崩：动公共模块前跑 \`shadow-check impact <file>\`；多文件重构前先 \`shadow-check snapshot\`。
 - 质检：改完 \`.ts/.vue\` 跑 \`shadow-check <files> --fresh\`（或 \`get_diagnostics\`），不跑冷启动全量 \`eslint\`/\`vue-tsc\`/\`prettier\`。
 - 零侵入：绝不修改宿主 \`eslint\`/\`tsconfig\` 迁就 AI，不起阻塞的 \`dev\` 服务抢端口。
@@ -892,10 +920,10 @@ function handleStartFeishuQr(): Promise<void> {
 
 function handleInstallFeishuCli(): void {
   requestConfirm({
-    title: '安装飞书 CLI？', message: '将官方飞书 CLI 安装到本机，之后可在这里卸载。', confirmLabel: '安装',
+    title: '安装飞书组件？', message: '将官方飞书组件安装到本机，之后可在这里卸载。', confirmLabel: '安装',
     onConfirm: () => runFeishuAction('install', async () => {
       await manageFeishuCli({ action: 'install' });
-      showToast('飞书 CLI 已就绪');
+      showToast('飞书组件已就绪');
     }),
   });
 }
@@ -903,15 +931,15 @@ function handleInstallFeishuCli(): void {
 function handleUninstallFeishuCli(): void {
   const target = feishuSession.value.cliInstallation;
   if (!target || target.source === 'external' || feishuAction.value) return;
-  const info = target.source === 'npm' ? '这会移除 npm 全局安装的飞书 CLI，其他使用它的程序也会受到影响。' : '这会移除工作台安装的飞书 CLI。';
+  const info = target.source === 'npm' ? '这会移除 npm 全局安装的飞书组件，其他使用它的程序也会受到影响。' : '这会移除工作台安装的飞书组件。';
   requestConfirm({
-    title: '卸载飞书 CLI？',
+    title: '卸载飞书组件？',
     message: info + '登录配置和已拉取的表格版本会保留，之后可在这里重新安装。',
     confirmLabel: '确认卸载',
     danger: true,
     onConfirm: () => runFeishuAction('uninstall', async () => {
       const result = await manageFeishuCli({ action: 'uninstall', expected: target.executable });
-      showToast(result.removed ? '已卸载飞书 CLI' : '这份飞书 CLI 已被移除');
+      showToast(result.removed ? '已卸载飞书组件' : '这份飞书组件已被移除');
     }),
   });
 }
@@ -953,6 +981,11 @@ const activeWorkspace = computed(() =>
 );
 const currentScopeLabel = computed(() =>
   workspaceSelectItems.value.find(item => item.value === (projectRoot.value || globalOption))?.label ?? '全局');
+watch([workspaces, registryReady], () => {
+  if (!registryReady.value) return;
+  rememberedMarket();
+  if (!workspaceSelectItems.value.some(item => item.value === marketRoot.value)) marketRoot.value = '';
+}, { deep: true });
 const workspaceNameDraft = ref('');
 watch(
   selectedWorkspace,
@@ -986,7 +1019,7 @@ async function readWorkspaces(): Promise<void> {
   registryReady.value = false;
   registryError.value = '';
   let saved;
-  try { saved = await loadWorkspacesRegistry(); }
+  try { saved = await desktopRead(loadWorkspacesRegistry(), '工作区暂时无法读取，请重试。'); }
   catch (err) { registryError.value = String(err); return; }
   workspaces.value = saved;
   registryReady.value = true;
@@ -1246,11 +1279,10 @@ const pageDetails: Record<string, { title: string; description: string }> = {
   toolchain: { title: '项目诊断', description: '本地服务与当前仓库的诊断结果' },
   workspaces: { title: '工作区配置', description: '当前工作区用于代码诊断、Git 和项目工具。资料库与待办独立筛选。' },
   runtime: { title: '运行时监控', description: '查询插件运行状态与 AI 工具调用' },
-  history: { title: '操作记录', description: '查看本机操作，导出记录或恢复历史数据' },
   todos: { title: '待办队列', description: '任务、截图与处理进度' },
   'plugins-hub': { title: '插件', description: '发现插件、体检依赖并查看运行状态' },
   'port-radar': { title: '端口与进程', description: '查看本机监听端口和占用端口的进程' },
-  'feishu-cli': { title: '飞书 CLI', description: '账号授权、CLI 安装和任务同步' },
+  'feishu-cli': { title: '飞书组件', description: '账号授权、组件安装和任务同步' },
   library: { title: '资料库', description: '登记和查找链接' },
   'skills-hub': { title: '技能库', description: '管理技能安装范围与上下文占用' },
   'git-safety': { title: 'Git 安全', description: '创建并查看当前仓库的安全快照' },
@@ -1293,7 +1325,6 @@ const needsSetup = computed(() => !availableSection(activeTab.value) ||
   (activeTab.value === 'setup' && !enabled('ai-harness')) ||
   (activeTab.value === 'sources-lanhu' && !enabled('lanhu-design')) ||
   (activeTab.value === 'port-radar' && !enabled('port-radar')) ||
-  (activeTab.value === 'feishu-cli' && !enabled('quiteer-plugin-feishu-tables')) ||
   (activeTab.value === 'toolchain' && !frontendDiagnosticsEnabled.value));
 const storageIssue = computed(() => activePlugin.value && lanhuStorageError(activePlugin.value));
 const activeSlot = computed(() => activePlugin.value?.enabled && activePlugin.value.navSlot &&
@@ -1322,13 +1353,15 @@ const paletteCommands = computed<PaletteCommand[]>(() => [
   ...(snapshotReady.value ? [{
     id: 'snapshot', group: '快捷操作' as const, label: '创建 Git 快照', icon: 'lucide:git-branch', keywords: '创建快照',
   }] : []),
-  ...pluginPaletteCommands(marketplace.runtimePlugins.value).filter(command => command.id !== 'page:setup' && command.id !== 'page:sources-lanhu'),
+  ...pluginPaletteCommands(marketplace.runtimePlugins.value).filter(command => !['page:setup', 'page:sources-lanhu', 'page:feishu-cli'].includes(command.id)),
 ]);
 
 function changeMarketScope(value: string) {
   if (!workspaceSelectItems.value.some(item => item.value === value) || displayedMarket.value.busy.value) return;
   detailId.value = '';
   marketRoot.value = value === globalOption ? '' : value;
+  if (marketRoot.value) localStorage.setItem(marketScopeKey, marketRoot.value);
+  else localStorage.removeItem(marketScopeKey);
 }
 
 function openCurrentPlugins() {
@@ -1364,7 +1397,8 @@ async function executePaletteCommand(id: string) {
 
 function switchTab(id: string, keepPluginScope = false): void {
   if (id.startsWith('detail:')) return showPlugin(id.slice(7));
-  if (id === 'plugins-hub' && !keepPluginScope) marketRoot.value = '';
+  if (id === 'feishu-cli') id = 'sources-feishu';
+  if (id === 'plugins-hub' && !keepPluginScope) marketRoot.value = rememberedMarket();
   if (id !== 'overview' && !Object.hasOwn(pageDetails, id) && !marketplace.workspaceTabs.value.some(tab => tab.id === id)) return;
   detailId.value = '';
   const owner = pluginForPage(id);
@@ -1504,11 +1538,6 @@ async function loadPreferences(restoreTheme = false) {
     }
   }
   preferencesReady = true;
-}
-async function refreshRestoredData(kind: string) {
-  if (kind === 'preferences') { await loadPreferences(true); switchTab(activeTab.value); }
-  if (kind === 'workspaces' || kind === 'sources') await initWorkspaces();
-  if (kind === 'todos' || kind === 'workspaces') await refreshTodos();
 }
 onMounted(async () => {
   try { await loadPreferences(); } catch (err) { showToast(`读取工作台设置失败，${String(err)}`); preferencesReady = true; }
@@ -1694,7 +1723,7 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
 
     <SAlert v-if="projectRoot && !health && !loading" class="service-warning" role="alert" color="warning" title="本地服务未连接，部分项目工具暂不可用">
       <SButton size="sm" variant="outline" @click="connectAndStart">重新连接</SButton>
-      <details v-if="errorMsg"><summary>查看连接详情</summary>{{ errorMsg }}</details>
+      <details v-if="errorMsg"><summary>查看连接详情</summary>{{ plainText(errorMsg) }}</details>
     </SAlert>
     <div v-if="subTabs.length" class="section-tabs" role="group" aria-label="页面导航">
       <SButton v-for="tab in subTabs" :key="tab.id" size="sm" variant="ghost"
@@ -1781,7 +1810,6 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
         @refresh-activity="pollLiveCockpit" @refresh-locks="refreshShieldState" @unlock="handleForceUnlock"
       />
 
-      <OperationHistory v-else-if="activeTab === 'history'" :project-root="projectRoot" :plugins="marketplace.plugins.value" @request-confirm="requestConfirm" @restored="refreshRestoredData" />
       <DesktopDiagnostics v-else-if="activeTab === 'toolchain' && frontendDiagnosticsEnabled" :result="diagResult" :health="health"
         :notice="health ? diagnosticNotice : ''" :history="telemetry?.convergenceHistory ?? []" :preflight="preflight" :error="health ? lintError || diagResult?.lintFailure || null : null"
         :project="projectRoot" :scanning="scanning" :loading="loading"
@@ -1973,23 +2001,21 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
       </section>
 
       <SourceLibraryPage v-else-if="sourcePage || activeTab === 'library' || activeTab === 'feishu-cli'" :key="sourcePage?.id ?? 'library'"
-        :page="sourcePage" :workspaces="workspaces" :ready="registryReady" :error="registryError"
+        :page="sourcePage" :project-root="projectRoot" :workspaces="workspaces" :ready="registryReady" :error="registryError"
         :save-source="storeSource" :delete-source="deleteSource"
         @notify="showToast" @request-confirm="requestConfirm">
-        <SButton v-if="sourcePage?.id === 'sources-feishu'" variant="outline" size="sm"
-          :aria-expanded="activeTab === 'feishu-cli'" @click="switchTab(activeTab === 'feishu-cli' ? 'sources-feishu' : 'feishu-cli')">连接与账号设置</SButton>
         <template #account>
-          <section v-if="activeTab === 'feishu-cli'" class="account-settings" aria-label="连接与账号设置">
-            <header class="loom-workspace-heading"><h2>飞书 CLI</h2>
-              <SButton size="sm" variant="ghost" @click="switchTab('sources-feishu')">收起设置</SButton>
-            </header>
-            <FeishuConnection :session="feishuSession" :progress="feishuProgress" :action="feishuAction"
-              :error="feishuError || feishuSession.error || ''" @bind="handleStartFeishuQr" @logout="handleLogoutFeishu"
+          <section v-if="sourcePage?.id === 'sources-feishu'" class="account-settings" aria-label="飞书账号">
+            <SButton v-if="!enabled('quiteer-plugin-feishu-tables')" size="sm" @click="showPlugin('quiteer-plugin-feishu-tables')">启用飞书</SButton>
+            <FeishuConnection v-else :session="feishuSession" :progress="feishuProgress" :action="feishuAction"
+              :error="plainText(feishuError || feishuSession.error || '')" @bind="handleStartFeishuQr" @logout="handleLogoutFeishu"
               @install="handleInstallFeishuCli" @uninstall="handleUninstallFeishuCli" @check="runFeishuAction('check')"
               @open="url => openWorkspaceSourceLink(url).catch(err => showToast(String(err)))"
               @copy="url => copyText('feishu-grant', url, '授权链接')" />
-            <FeishuTasksCard :session="feishuSession" />
           </section>
+        </template>
+        <template #tasks>
+          <FeishuTasksCard v-if="sourcePage?.id === 'sources-feishu' && enabled('quiteer-plugin-feishu-tables') && feishuSession.loggedIn" :session="feishuSession" />
         </template>
       </SourceLibraryPage>
 
@@ -1997,6 +2023,9 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
         <DesktopPageHeader :title="activeSlot.navSlot!.title" :description="activeSlot.description" />
         <STag>{{ activeSlot.status }}</STag>
         <SButton size="sm" @click="switchTab('plugins-hub')">管理插件</SButton>
+      </section>
+      <section v-else-if="activeTab === 'runtime' && projectRoot && !health" class="page-content">
+        <p v-if="loading" role="status">正在连接本地服务…</p>
       </section>
       <PluginMarketplace v-else-if="['plugins-hub', 'runtime'].includes(activeTab)"
         :key="JSON.stringify([activeTab, projectRoot, marketRoot])" :marketplace="displayedMarket"
@@ -2130,18 +2159,15 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
               <span class="loom-client-icon"><img :src="'/clients/' + guide.id + '.svg'" width="30" height="30" alt="" /></span>
               <div><h2>{{ guide.id === 'codex' ? 'Codex CLI' : guide.name }}</h2></div>
               <STag :color="clients.verified.includes(guide.id) ? 'success' : 'accent'" variant="soft" size="sm">
-                {{ clients.verified.includes(guide.id) ? '已接入' : installedAgents[guide.id] ? '待接入' : '未检测到' }}
+                {{ clients.verified.includes(guide.id) ? '已接入' : '未接入' }}
               </STag>
             </div>
-            <p v-if="clients.conflicts.includes(guide.id)" role="status">已有个人配置，已为你保留。请核对配置后重试。</p>
-            <p v-else-if="clients.problems(guide.id).length">同步未完成，请检查配置和文件权限。</p>
-            <SButton v-if="clients.problems(guide.id).length" size="sm" :disabled="autoHarness.busy.value" @click="refreshClients">重试同步</SButton>
-            <details v-if="guide.configPath"><summary>查看技术详情</summary>
-            <SClipboard class="loom-client-path" size="sm" variant="outline"
-              :value="guide.configPath" :copy-text="guide.configPath"
-              copied-text="已复制路径" /></details>
-            <p v-if="!installedAgents[guide.id] && autoHarness.report.value" class="muted">请先打开一次工具，再重新检测。</p>
-            <SButton size="sm" variant="outline" @click="showClientConfig(guide.id)">查看配置</SButton>
+            <p v-if="clients.conflicts.includes(guide.id)" role="status">已有个人配置，已为你保留。</p>
+            <SButton v-if="isTauriRuntime()" size="sm" :disabled="autoHarness.busy.value || !installedAgents[guide.id]"
+              @click="changeClient(guide.id, clients.verified.includes(guide.id))">
+              {{ clients.verified.includes(guide.id) ? '断开并恢复原配置' : clients.problems(guide.id).length ? '重试同步' : '接入' }}
+            </SButton>
+            <SButton size="sm" variant="ghost" @click="showClientConfig(guide.id)">查看配置</SButton>
           </SCard>
         </div>
         <SCard v-if="isTauriRuntime()" :scrollable="false">
@@ -2154,10 +2180,12 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
           <p class="muted" role="status" style="white-space: pre-line">{{ autoHarness.details.value }}</p>
           <SButton size="sm" variant="pure" :disabled="autoHarness.busy.value" @click="autoHarness.run('status')">重新检测</SButton>
           <details v-if="autoHarness.error.value || autoHarness.report.value?.errors.length">
-            <summary>查看技术详情</summary><p>{{ autoHarness.error.value || autoHarness.report.value?.errors.join('\n') }}</p>
+            <summary>查看技术详情</summary><p>{{ plainText(autoHarness.error.value || autoHarness.report.value?.errors.join('\n') || '') }}</p>
           </details>
         </SCard>
         <div v-if="aiView === 'mcp'" id="client-configuration" tabindex="-1" class="section-stack">
+        <SClipboard v-if="clientConfigPath" class="loom-client-path" size="sm" variant="outline"
+          :value="clientConfigPath" :copy-text="clientConfigPath" copied-text="已复制路径" />
         <SSegment v-model="activeAgent" size="md" :list-props="{ 'aria-label': '选择 AI 工具' }"
           :items="clientGuides.map(guide => ({ value: guide.id, label: guide.id === 'deepseek' ? 'DSH' : guide.id === 'antigravity' ? 'Antigravity' : guide.name }))" />
 

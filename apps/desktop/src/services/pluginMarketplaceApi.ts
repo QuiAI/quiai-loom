@@ -172,8 +172,8 @@ function readList(items: readonly PluginListItem[]) {
     const manifest = parseLoomPluginManifest(item.manifest);
     if (item.category !== undefined && item.category !== manifest.category) invalid('plugin_list');
     // 已启动的旧守护进程会保留启动时的 manifest，插件 ID 和配置归属不变。
-    if (manifest.id === 'quiteer-plugin-feishu-tables' && manifest.name === '飞书表格汇聚') {
-      return { ...item, category: manifest.category, manifest: { ...manifest, name: '飞书 CLI' } };
+    if (manifest.id === 'quiteer-plugin-feishu-tables') {
+      return { ...item, category: manifest.category, manifest: { ...manifest, name: '飞书' } };
     }
     return { ...item, category: manifest.category, manifest };
   });
@@ -262,7 +262,7 @@ export function createPluginMarketplaceApi(transport?: PluginTransport | null, p
 
     if (action === 'doctor') {
       const catalog = !id || operation.disableMissing ? readList(await call(projectRoot, 'plugin_list', {})) : [];
-      const ids = id ? [id] : catalog.filter(item => !operation.enabledOnly || item.enabled)
+      const ids = id ? [id] : catalog.filter(item => item.enabled || (!operation.enabledOnly && item.manifest.id !== 'graphify'))
         .map(item => item.manifest.id).filter(pluginId => projectRoot || globalPluginMode(pluginId) === 'tool');
       const failures: string[] = [];
       for (const pluginId of ids) {
@@ -339,19 +339,20 @@ export function createPluginMarketplaceApi(transport?: PluginTransport | null, p
     const plugins = list.map((item): PluginEntry => {
       const { manifest } = item;
       const state = states.get(manifest.id) ?? invalid('plugin_status');
-      if (!item.doctor) checks.delete(manifest.id);
+      const inactiveGraph = manifest.id === 'graphify' && !item.enabled;
+      if (!item.doctor || inactiveGraph) checks.delete(manifest.id);
       const plugin: MarketplacePlugin = {
         id: manifest.id, name: manifest.name, description: manifest.description, version: manifest.version,
         category: item.category, icon: categoryIcons[manifest.category], enabled: item.enabled,
         toggleScope: projectRoot ? item.toggleScope : 'global',
         recommended: item.recommended, recommendation: item.matchedStacks.join(' · '), mode: state.runtimeMode,
-        status: state.status, lastError: state.lastError,
-        statusDetail: state.lastError?.message, navSlot: manifest.navSlot ?? (manifest.workspaceRoute &&
+        status: inactiveGraph ? 'disabled' : state.status, lastError: inactiveGraph ? null : state.lastError,
+        statusDetail: inactiveGraph ? undefined : state.lastError?.message, navSlot: manifest.navSlot ?? (manifest.workspaceRoute &&
           !Object.hasOwn(routePages, manifest.workspaceRoute.routeId) ? {
             title: manifest.workspaceRoute.label, route: manifest.workspaceRoute.routeId,
           } : undefined), conflictsWith: manifest.conflictsWith,
         latestMs: state.lastLatencyMs, p50Ms: state.p50LatencyMs, cacheBytes: state.cacheBytes,
-        doctor: checks.get(manifest.id) ?? [], doctorStatus: item.doctor?.status,
+        doctor: checks.get(manifest.id) ?? [], doctorStatus: inactiveGraph ? undefined : item.doctor?.status,
       };
       if (manifest.uiSurface !== 'workspace-page') return { ...plugin, uiSurface: manifest.uiSurface };
       return {

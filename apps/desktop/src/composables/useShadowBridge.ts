@@ -324,7 +324,7 @@ export async function writeAgentConfig(
 }
 
 export interface HarnessReport { enabled: boolean; project: string; agents: string[]; errors: string[] }
-export async function configureHarness(action: 'status' | 'sync' | 'on' | 'off', project: string, disabled: string): Promise<HarnessReport> {
+export async function configureHarness(action: 'status' | 'sync' | 'on' | 'off' | `connect:${string}` | `disconnect:${string}`, project: string, disabled: string): Promise<HarnessReport> {
   const invoke = getTauriInvoke();
   if (!invoke) throw new Error('请在桌面应用中管理自动接入。');
   return JSON.parse(await invoke<string>('configure_harness', { action, project, disabled }));
@@ -1097,7 +1097,7 @@ export async function getFeishuSessionStatus(): Promise<FeishuSessionState> {
 }
 
 export async function manageFeishuCli(request: { action: 'install' } | { action: 'uninstall'; expected: string }): Promise<{ removed?: boolean; executable?: string }> {
-  if (!isTauriRuntime()) throw new Error('请在 Quiteer Loom 桌面端管理飞书 CLI。');
+  if (!isTauriRuntime()) throw new Error('请在 Quiteer Loom 桌面端管理飞书组件。');
   return JSON.parse(await tauriInvoke<string>('manage_feishu_cli', {
     action: request.action,
     confirmed: request.action === 'uninstall',

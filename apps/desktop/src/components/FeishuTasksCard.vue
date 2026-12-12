@@ -138,7 +138,7 @@ watch([tasklist, status, refreshKey, () => props.session], async ([list, filter,
   tasks.value = [];
   listError.value = '';
   pending.value = false;
-  if (!session.loggedIn && !refresh) return;
+  if (!session.loggedIn) return;
   pending.value = true;
   try {
     const result = await readFeishuTasks('list', { tasklist: list === personalTasks ? undefined : list, status: filter });
@@ -249,14 +249,14 @@ watch(selected, async (task, _, onCleanup) => {
     </template>
     <div class="section-stack task-body">
       <div class="inline-group">
-        <SInput v-model="search" size="sm" placeholder="搜索标题、编号或 GUID" :control-props="{ 'aria-label': '搜索飞书任务' }" clearable />
+        <SInput v-model="search" size="sm" placeholder="搜索标题或任务编号" :control-props="{ 'aria-label': '搜索飞书任务' }" clearable />
         <SSelect v-model="tasklist" :items="listOptions" size="sm" class="task-list-filter" :trigger-props="{ 'aria-label': '任务清单' }" />
         <SSelect v-model="status" :items="filters" size="sm" class="task-status-filter" :trigger-props="{ 'aria-label': '任务状态' }" />
         <SButton size="sm" class="loom-primary-action" :disabled="pending" @click="refreshKey++">立即同步</SButton>
         <label class="inline-group task-policy">
           <SSwitch size="sm" :model-value="allowComplete ?? false" :disabled="saving || allowComplete === undefined"
-            :control-props="{ 'aria-label': '允许 AI 工具 标记完成' }" @update:model-value="saveSetting" />
-          允许 AI 工具 标记完成
+            :control-props="{ 'aria-label': '允许 AI 标记完成' }" @update:model-value="saveSetting" />
+          允许 AI 标记完成
         </label>
       </div>
       <SAlert v-if="settingsError" color="warning" :description="settingsError" role="alert" />
@@ -272,7 +272,7 @@ watch(selected, async (task, _, onCleanup) => {
           <template #task_id="{ row }">
             <SClipboard class="task-number" size="xs" variant="ghost" fit-content
               :value="row.task_id || row.task_guid" :copy-text="row.task_id || shortTaskGuid(row.task_guid)"
-              copied-text="已复制" :aria-label="row.task_id ? `复制任务编号 ${row.task_id}` : `复制任务 GUID ${row.task_guid}`"
+              copied-text="已复制" :aria-label="row.task_id ? `复制任务编号 ${row.task_id}` : `复制任务标识 ${row.task_guid}`"
               :title="row.task_id || row.task_guid" @click.stop />
           </template>
           <template #title="{ row }">
@@ -298,12 +298,12 @@ watch(selected, async (task, _, onCleanup) => {
     @update:open="open => { if (!open) closeTask() }">
     <div v-if="selected" class="task-detail">
       <div class="task-reference">
-        <span>{{ taskNumber ? '任务编号' : '任务 GUID' }}</span>
+        <span>{{ taskNumber ? '任务编号' : '任务标识' }}</span>
         <SClipboard class="task-number" size="xs" variant="ghost" fit-content
           :value="taskNumber || selected.task_guid" :copy-text="taskNumber || selected.task_guid"
-          copied-text="已复制" :aria-label="taskNumber ? `复制任务编号 ${taskNumber}` : `复制任务 GUID ${selected.task_guid}`" />
-        <SClipboard v-if="taskNumber" :value="selected.task_guid" :copy-text="'GUID · ' + selected.task_guid"
-          copied-text="已复制" size="xs" variant="outline" aria-label="复制任务 GUID" />
+          copied-text="已复制" :aria-label="taskNumber ? `复制任务编号 ${taskNumber}` : `复制任务标识 ${selected.task_guid}`" />
+        <SClipboard v-if="taskNumber" :value="selected.task_guid" :copy-text="'任务标识 · ' + selected.task_guid"
+          copied-text="已复制" size="xs" variant="outline" aria-label="复制任务标识" />
       </div>
       <dl class="task-overview">
         <div>

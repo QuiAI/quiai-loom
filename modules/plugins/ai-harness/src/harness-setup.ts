@@ -11,8 +11,8 @@ import { editHostConfig, type Fields, type Format } from './harness-config.js';
 import { type Contribution, type HarnessState, harnessDir, harnessStateFile, readHarnessState } from './harness-state.js';
 
 type Target = { agent: string; format: Format; desired: Fields };
-type Claim = Omit<Target, 'desired'> & { fields: Fields; manualProject?: string };
-type Journal = { files: Record<string, Claim>; pending?: { file: string; hash: string; next: Claim } };
+type Claim = Omit<Target, 'desired'> & { fields: Fields; manualProject?: string; backup?: { original: string | null; installed: string } };
+type Journal = { disconnected?: string[]; files: Record<string, Claim>; pending?: { file: string; hash: string; next: Claim } };
 export type HarnessAction = 'sync' | 'on' | 'off' | 'status' | 'reconcile';
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 function read(file: string) {
@@ -99,6 +99,7 @@ function replaceConfig(file: string, before: string | undefined, text: string) {
   } finally { fs.rmSync(tmp, { force: true }); }
 }
 export type HarnessHost = {
+  desktopClient?: { agent: string; disconnect: boolean };
   desktopAgents?: Readonly<Record<string, boolean>>;
   catalog?(project: string): { enabled: boolean; contributions: Record<string, Contribution> };
   managedEntry: string; atomicJson(file: string, value: unknown): void };
@@ -131,6 +132,15 @@ export async function configureHarness(host: HarnessHost, action: HarnessAction,
       const { file, hash, next } = journal.pending;
       if (digest(read(file) ?? '') === hash) record(file, next);
       delete journal.pending;
+      atomicJson(journalFile, journal);
+    }
+    const client = host.desktopClient;
+    const disconnected = new Set(journal.disconnected ?? []);
+    if (client) {
+      if (!desktop || !clientConfigs(true).some(item => item.agent === client.agent)) throw new Error('未知 AI 客户端。');
+      if (client.disconnect) disconnected.add(client.agent);
+      else disconnected.delete(client.agent);
+      journal.disconnected = [...disconnected];
       atomicJson(journalFile, journal);
     }
     // Inspect the complete desired configuration under the writer lock. A journal
@@ -179,7 +189,17 @@ export async function configureHarness(host: HarnessHost, action: HarnessAction,
       const plans = enabled && !manualOnly ? targets(state.binary || binary, host.managedEntry, state.contributions, host.desktopAgents) : new Map<string, Target>();
       const batch = desktop && enabled && (action === 'sync' || action === 'on');
       const verified = batch ? inspect(plans) : [];
-      if (!batch) {
+      for (const [file, plan] of plans) {
+        if (disconnected.has(plan.agent) || (client && client.agent !== plan.agent)) plans.delete(file);
+      }
+      if (client?.disconnect) {
+        for (const { file, agent, format } of clientConfigs(true)) {
+          const claim = journal.files[file];
+          if (agent === client.agent && claim?.agent === agent && !claim.manualProject) {
+            plans.set(file, { agent, format, desired: {} });
+          }
+        }
+      } else if (!batch) {
         for (const [file, claim] of Object.entries(journal.files)) {
           if (claim.manualProject && (manualOnly || !plans.has(file))) {
             if (action === 'reconcile' && claim.manualProject !== project) continue;
@@ -189,7 +209,7 @@ export async function configureHarness(host: HarnessHost, action: HarnessAction,
         }
       }
       for (const [file, plan] of plans) {
-        if (batch && (verified.includes(plan.agent) || failedClients.has(plan.agent))) continue;
+        if (batch && (failedClients.has(plan.agent) || (!client?.disconnect && verified.includes(plan.agent)))) continue;
         try {
           assertExternalConfig(state.project, file);
           if (plan.format === 'hooks' && Object.keys(plan.desired).length && path.isAbsolute(binary) && !fs.existsSync(binary)) throw new Error('找不到随包 Hook CLI。');
@@ -202,7 +222,29 @@ export async function configureHarness(host: HarnessHost, action: HarnessAction,
             failedClients.add(plan.agent);
             continue;
           }
-          const next = { agent: plan.agent, format: plan.format, fields: edit.claims, ...(manual && { manualProject: manual }) };
+          // The private 0600 journal is committed before publication. Keep the first
+          // pre-image across automatic syncs, never in the project or CLI report.
+          const backup = previous?.backup;
+          const restoring = !manual && !Object.keys(plan.desired).length;
+          if (restoring && backup && before !== undefined && digest(before) === backup.installed) {
+            if (read(file) !== before) throw new Error('配置刚被其他程序更新，请重试。');
+            if (backup.original === null) fs.unlinkSync(file);
+            else replaceConfig(file, before, backup.original);
+            delete journal.files[file];
+            atomicJson(journalFile, journal);
+            continue;
+          }
+          const next: Claim = { agent: plan.agent, format: plan.format, fields: edit.claims, ...(manual && { manualProject: manual }) };
+          if (!manual && !restoring) {
+            if (backup && before !== undefined && digest(before) === backup.installed) {
+              next.backup = { ...backup, installed: digest(edit.text) };
+            } else if (edit.text !== before) {
+              // Preserve edits made outside Loom when the managed entries change.
+              const original = previous && before !== undefined
+                ? editHostConfig(plan.format, before, previous.fields, {}, false, true).text : before;
+              next.backup = { original: original ?? null, installed: digest(edit.text) };
+            } else if (backup) next.backup = backup;
+          }
           if (edit.text !== (before ?? '')) {
             journal.pending = { file, hash: digest(edit.text), next };
             atomicJson(journalFile, journal);
@@ -219,7 +261,7 @@ export async function configureHarness(host: HarnessHost, action: HarnessAction,
         }
       }
       if (desktop) {
-        const agents = batch ? inspect(plans) : [];
+        const agents = batch ? inspect(targets(binary, host.managedEntry, state.contributions, host.desktopAgents)) : [];
         return { ...state, agents, errors };
       }
     }

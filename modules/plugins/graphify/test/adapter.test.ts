@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { reconnectGraph } from '../../../toolchain/src/cli/plugin-cli.js';
 import { PluginMarket } from '../../../toolchain/src/plugins/market.js';
 import { ShadowWorkspace } from '../../../toolchain/src/workspace/shadow-workspace.js';
 import { pythonCandidates } from '../src/engine.mjs';
@@ -124,20 +125,28 @@ test('market recommends Graphify and its circuit breaker isolates failures', asy
   const market = new PluginMarket(workspace, path.join(dir, 'settings'));
   const list = await market.command({ command: 'plugin_list' });
   assert.ok(list.ok && Array.isArray(list.result));
-  assert.equal(list.result.find(item => item.manifest.id === 'graphify')?.recommended, true);
+  assert.equal(list.result.find(item => item.manifest.id === 'graphify')?.enabled, false);
+  assert.equal(list.result.find(item => item.manifest.id === 'graphify')?.recommended, false);
   const runtime = market.runtime;
   runtime.enable('graphify', true);
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const enabled = await market.command({ command: 'plugin_list' });
+  assert.ok(enabled.ok && Array.isArray(enabled.result) && enabled.result.find(item => item.manifest.id === 'graphify')?.recommended);
+  for (let attempt = 0; attempt < 4; attempt++) {
     await assert.rejects(runtime.execute('graphify', 'build', 'test', async () => { throw new Error('test'); }));
   }
   let failedSignal: AbortSignal | undefined;
   await assert.rejects(runtime.execute('graphify', 'build', 'test', ctx => {
     failedSignal = ctx.signal;
     return new Promise<void>(resolve => ctx.signal.addEventListener('abort', () => resolve(), { once: true }));
-  }, { timeoutMs: 10 }), { code: 'PLUGIN_TIMEOUT', incomplete: true });
+  }, { timeoutMs: 250 }), { code: 'PLUGIN_TIMEOUT', incomplete: true });
   assert.equal(failedSignal?.aborted, true);
   await assert.rejects(runtime.execute('graphify', 'build', 'test', async () => 1), { code: 'PLUGIN_CIRCUIT_OPEN' });
   assert.equal(await runtime.execute('quiteer-plugin-feishu-tables', 'test', 'test', async () => 'available'), 'available');
+  const disabled = runtime.enable('graphify', false);
+  assert.equal(disabled.status, 'disabled');
+  assert.equal(disabled.consecutiveFailures, 0);
+  assert.equal(disabled.lastError, null);
+  assert.equal(runtime.enable('graphify', true).status, 'idle');
   await runtime.recover('graphify').catch(error => assert.equal(error.code, 'PLUGIN_DOCTOR_FAILED'));
   assert.equal(await runtime.execute('graphify', 'build', 'test', async () => 1), 1);
 });
@@ -169,3 +178,16 @@ test('pinned Graphify builds reproducibly and refreshes only in external cache',
     assert.match(incremental, /replacement/);
     assert.deepEqual(fs.readdirSync(project).sort(), ['a.ts', 'b.ts', 'index.ts', 'unsupported.zzz']);
   });
+
+test('Graphify reconnects once for transport loss or timeout, never for a disabled plugin', async () => {
+  for (const reason of ['closed', 'PLUGIN_TIMEOUT', 'PLUGIN_DISABLED']) {
+    let calls = 0;
+    const result = await reconnectGraph(async () => {
+      if (++calls > 1) return { ok: true };
+      if (reason === 'closed') throw new Error('IPC connection closed');
+      return { ok: false, code: reason };
+    });
+    assert.equal(result.ok, reason !== 'PLUGIN_DISABLED');
+    assert.equal(calls, reason === 'PLUGIN_DISABLED' ? 1 : 2);
+  }
+});

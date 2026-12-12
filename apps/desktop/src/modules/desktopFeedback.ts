@@ -4,7 +4,7 @@ export function plainText(message: string) {
   if (/PLUGIN_CIRCUIT_OPEN|shadow-check plugin recover/i.test(message)) return '连续调用失败，插件已暂停（可一键恢复）。';
   if (/PLUGIN_STORAGE_ERROR/.test(message)) return '无法读取插件数据，请检查本机存储后重试。';
   if (/\bPLUGIN_[A-Z_]+\b/.test(message)) return '插件操作未完成，请打开插件详情检查配置。';
-  return message.replace(/\b(?:daemon(?:-cli(?:\.js)?)?|sidecar)\b|守护进程/gi, '本地服务')
+  return message.replace(/飞书 CLI/g, '飞书组件').replace(/\bIPC\b/g, '本地通信').replace(/\b(?:daemon(?:-cli(?:\.js)?)?|sidecar)\b|守护进程/gi, '本地服务')
     .replace(/\bharness\b/gi, 'AI 工具').replace(/circuit_open|已?熔断/gi, '已暂停（可一键恢复）')
     .replace(/degraded/gi, '部分异常').replace(/not_covered/gi, '暂未纳入检查');
 }

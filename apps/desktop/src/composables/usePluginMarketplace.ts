@@ -1,4 +1,5 @@
 import { projectMarkers } from './useShadowBridge';
+import { desktopRead } from '../modules/desktopRead';
 import { pinLimit } from '../modules/navigation';
 import { marketState } from '../modules/pluginMarketplace';
 import { globalPluginMode } from '@shadow/protocol';
@@ -62,7 +63,9 @@ export function usePluginMarketplace(projectRoot: () => string | undefined, api 
     busy.value = true;
     error.value = '';
     try {
-      const response = await api.request(root, operation);
+      const request = api.request(root, operation);
+      const response = await (operation.action === 'snapshot'
+        ? desktopRead(request, '本地服务暂时没有响应，请重新读取插件。') : request);
       if (current !== generation) return;
       result.value = { source: response.source, snapshot: response.snapshot };
       error.value = response.warning ?? '';
@@ -84,7 +87,7 @@ export function usePluginMarketplace(projectRoot: () => string | undefined, api 
     const current = generation;
     polling = true;
     try {
-      const response = await api.request(root, { action: 'snapshot' });
+      const response = await desktopRead(api.request(root, { action: 'snapshot' }), '本地服务暂时没有响应，请重新读取插件。');
       if (current === generation) {
         result.value = { source: response.source, snapshot: response.snapshot };
         error.value = '';

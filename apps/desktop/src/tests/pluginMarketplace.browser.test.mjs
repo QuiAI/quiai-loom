@@ -23,7 +23,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
       await page.screenshot({ path: path.join(screenshotDir, name + '.png'), animations: 'disabled' });
     };
     await page.addInitScript(() => {
-      localStorage.setItem('quiteer-loom:workspaces', JSON.stringify([
+      localStorage.setItem('quiteer-loom:workspaces', JSON.stringify(location.search === '?project=' ? [] : [
         { id: 'fixture', name: 'Vue 桌面项目', path: 'C:/fixtures/vue-desktop', sources: [] },
       ]));
     });
@@ -57,12 +57,12 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     };
     const openMarket = async (name = project) => {
       await plugins();
-      await expectScope('全局');
-      if (name !== '全局') await selectScope(name);
+      if (!await scope.getByText(name, { exact: true }).count()) await selectScope(name);
+      else await expectScope(name);
     };
     const runtime = async () => {
       await navigation.getByRole('button', { name: '监控' }).click();
-      await tabs.getByRole('button', { name: '服务与插件状态' }).click();
+      await tabs.getByRole('button', { name: '服务与插件运行态' }).click();
     };
     const operations = page.getByRole('region', { name: '运行态' });
     const aiTab = navigation.getByRole('button', { name:'AI 接入', exact:true });
@@ -76,7 +76,8 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await aiTab.click({ button:'right' });
     await page.getByRole('button', { name:'取消固定', exact:true }).click();
 
-    await openMarket('全局');
+    await plugins();
+    await expectScope('全局');
     await detailButton(card('Flutter / Dart 调试')).click();
     await details.getByText(/无需预先连接设备/).waitFor();
     assert.equal(await details.getByLabel('VM Service URI', { exact: true }).count(), 0);
@@ -217,7 +218,8 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await current.click();
     await page.getByRole('button', { name: '工作区管理', exact: true }).click();
     await page.getByRole('heading', { name: '工作区配置', exact: true }).waitFor();
-    await openMarket();
+    await plugins();
+    await expectScope(project);
     await center.getByText('演示数据', { exact: true }).waitFor();
     await center.getByText('根据项目内容推荐').waitFor();
     await capture('marketplace');
@@ -235,7 +237,8 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await page.reload();
     await page.getByRole('button', { name: '展开侧栏' }).click();
     assert.equal((await navigation.boundingBox()).width, navBox.width);
-    await openMarket();
+    await plugins();
+    await expectScope(project);
     await center.getByText('演示数据', { exact: true }).waitFor();
     const graphify = card('Graphify');
     const lanhu = card('蓝湖原型');
@@ -333,7 +336,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await details.getByRole('button', { name: /返回插件列表/ }).click();
     await details.waitFor({ state: 'hidden' });
 
-    const feishu = card('飞书 CLI');
+    const feishu = card('飞书');
     const cli = mountedTabs.and(navigation.getByRole('button', { name: '飞书 CLI', exact: true }));
     assert.equal(await cli.count(), 0);
     await feishu.getByRole('switch').click();
@@ -341,7 +344,6 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await feishu.getByRole('switch').click();
     await feishu.locator('[role=switch][aria-checked=true]').waitFor();
     await feishu.getByRole('button', { name: '进入管理页' }).click();
-    await page.getByRole('heading', { name: '飞书 CLI', exact: true }).waitFor();
     await page.getByRole('heading', { name: '飞书账号' }).waitFor();
     await openMarket();
     const lanhuLink = navigation.getByRole('button', { name: '蓝湖原型', exact: true });
@@ -475,6 +477,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
       await navigation.getByRole('button', { name: '工作台', exact: true }).click();
       const count = action === '覆盖' ? 2 : action === '仅追加' ? 8 : 7;
       await page.getByLabel('工作区指标').getByText(count + ' / ' + catalogSize, { exact: true }).waitFor();
+      assert.equal(await page.locator('.tool').count(), count);
       await settings.click();
     }
     // With no current directory, the global catalog must not use the first registered project.
