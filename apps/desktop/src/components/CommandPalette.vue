@@ -61,7 +61,7 @@ function execute(event: KeyboardEvent) {
         <div v-if="matches.some(item => item.group === group)" role="group" :aria-label="group">
           <div class="command-group-title" aria-hidden="true">{{ group }}</div>
           <div v-for="item in matches.filter(command => command.group === group)" :id="optionId(item)" :key="item.id"
-            role="option" :aria-selected="active?.id === item.id" class="command-result" :class="{ muted: item.group.startsWith('未启用') || item.label.endsWith('已隔离') }"
+            role="option" :aria-selected="active?.id === item.id" class="command-result" :class="{ muted: item.group.startsWith('未启用') || item.label.endsWith('已暂停') }"
             @mousedown.prevent @click="emit('execute', item.id)">
             <SIcon :icon="pluginIcon(item.icon)" aria-hidden="true" />
             <span>{{ item.label }}</span><kbd v-if="active?.id === item.id" aria-hidden="true">↵</kbd>

@@ -161,7 +161,7 @@ test('circuit recovery changes the available action and leaves a log record', as
   assert.equal(runtimeAction(entry(recovered.snapshot))?.action, 'restart');
   await assert.rejects(api.request(root, { action: 'recover', pluginId }), /当前状态/);
   const history = await api.request(root, { action: 'logs', pluginId });
-  assert.match(history.logs![0].message, /熔断已解除/);
+  assert.match(history.logs![0].message, /已允许再次调用/);
 });
 
 test('global plugin view inherits switches without sharing details or enabling project-only actions', async t => {
@@ -410,7 +410,7 @@ test('Sentry uses the backend category and is discoverable from development pres
   assert.match(metaFor(sentry.id)!.keywords!, /排障/);
   assert.deepEqual(ROLE_PRESETS.filter(p => p.plugins.includes(sentry.id)).map(p => p.id), ['frontend','backend-fullstack']);
   assert.equal(pluginIssue({ ...sentry, doctorStatus:'fail' })?.label, '依赖待配置');
-  assert.equal(pluginIssue({ ...sentry, doctorStatus:'fail', status:'circuit_open' })?.label, '已隔离');
+  assert.equal(pluginIssue({ ...sentry, doctorStatus:'fail', status:'circuit_open' })?.label, '已暂停');
   assert.equal(pluginIssue({ ...sentry, status:'degraded' }), undefined);
   assert.equal(pluginIssue({ ...sentry, lastError: {
     code: 'PLUGIN_DOCTOR_FAILED', message: 'Missing configuration', incomplete: true,

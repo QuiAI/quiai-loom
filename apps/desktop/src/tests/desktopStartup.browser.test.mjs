@@ -62,7 +62,7 @@ test('desktop startup always offers a way out of a stalled or failed launch', { 
     ])));
     await page.goto(url + '/?project=%2Fbase');
     await page.getByRole('navigation').getByRole('button', { name: '工作区管理' }).first().click();
-    await page.getByText('守护中 · PID 42108').first().waitFor();
+    await page.getByText('本地服务已连接').first().waitFor();
     await page.evaluate(() => {
       window.starts = [];
       const running = new Set();
@@ -86,9 +86,9 @@ test('desktop startup always offers a way out of a stalled or failed launch', { 
     await page.locator('[title*="点击重新连接"]').click();
     await page.getByText('已手动停止', { exact: false }).first().waitFor();
     await page.locator('.record-row').filter({ hasText: '已手动停止' }).getByRole('button', { name: '重新连接', exact: true }).click();
-    await page.getByText('守护中 · PID 33').waitFor();
+    await page.locator('.record-row').filter({ hasText: '/im' }).getByText('本地服务已连接').waitFor();
     await page.getByRole('button', { name: '其他组', exact: true }).click();
-    await page.getByRole('button', { name: '启动守护', exact: true }).waitFor();
+    await page.getByRole('button', { name: '启动本地服务', exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(() => window.starts), [
       ['/base', false], ['/im', true], ['/contacts', true], ['/im', false],
     ]);

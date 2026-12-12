@@ -11,6 +11,8 @@ import { callerDisplayName, formatTime } from '../modules/telemetry-display';
 import { scopedTodoKey } from './todoScope';
 import type { ScopedTodo } from './WorkspaceTodoList.vue';
 import { navigationIcon } from './navigationIcons';
+import { marketProblem } from './plugins/pluginHealth';
+import { plainText } from '../modules/desktopFeedback';
 import { pluginIcon } from './plugins/pluginIcons';
 
 const props = defineProps<{
@@ -30,7 +32,10 @@ const props = defineProps<{
   sources: WorkspaceSourceItem[];
   feishuSession: FeishuSessionState;
   portCount?: number;
-  aiAgents: string[];
+  aiLabel: string;
+  aiBusy: boolean;
+  aiSummary: string;
+  pluginBusy: boolean;
   isGit: boolean;
   snapshotReady: boolean;
   connecting: boolean;
@@ -42,7 +47,7 @@ const emit = defineEmits<{
   connect: [];
   recheck: [];
   snapshot: [];
-  scan: [];
+  scan: []; clients: []; recover: [id: string];
   toggleTodo: [todo: ScopedTodo];
   addTodo: [];
 }>();
@@ -63,8 +68,9 @@ const pluginStates = computed(() => enabled.value.map(plugin => {
   const state = marketState(plugin);
   const issue = 'kind' in state ? state.kind : undefined;
   return {
-    id: plugin.id, label: meta?.label ?? plugin.name, state, issue,
-    page: (issue && !lanhuLocalOnly(plugin)) || lanhuStorageError(plugin) ? undefined : meta?.page,
+    problem: marketProblem(plugin), id: plugin.id, label: meta?.label ?? plugin.name, state, issue,
+    page: issue === 'doctor' && plugin.id === 'ai-harness' ? meta?.page
+      : (issue && !lanhuLocalOnly(plugin)) || lanhuStorageError(plugin) ? undefined : meta?.page,
     action: meta?.primaryAction,
   };
 }));
@@ -121,7 +127,7 @@ const widgets = computed<Record<string, Widget>>(() => ({
     }),
   },
   'ai-harness': {
-    summary: props.aiAgents.join(' · ') || '暂无已同步工具',
+    summary: props.aiLabel ? props.aiSummary : '请在桌面应用中检查接入',
     timeline: activity.value.map(event => ({ key:event.id, label:callerDisplayName(event.caller), detail:formatTime(event.timestamp) })),
   },
 }));
@@ -147,7 +153,7 @@ function snapshotDate(label: string) {
         <p v-if="project" class="project-context">
           <span class="project-name" :title="root">{{ projectLabel }}</span>
           <span class="connection" :class="{ online: health && !connecting }">
-            {{ connecting ? '正在连接' : health ? '守护进程已连接' : '未连接守护进程' }}
+            {{ connecting ? '正在连接' : health ? '本地服务已连接' : '未连接本地服务' }}
           </span>
         </p>
         <p v-else class="project-context">打开项目目录，查看待办和工具状态。</p>
@@ -156,7 +162,7 @@ function snapshotDate(label: string) {
         <SButton v-if="!project" color="primary" size="sm" @click="emit('pick')">打开项目目录</SButton>
         <template v-else>
           <SButton v-if="!health" size="sm" variant="outline" color="secondary" :disabled="connecting" @click="emit('connect')">
-            <SIcon :icon="pluginIcon('lucide:plug')" aria-hidden="true" /> 连接守护进程
+            <SIcon :icon="pluginIcon('lucide:plug')" aria-hidden="true" /> 重新连接
           </SButton>
           <SButton color="primary" size="sm" @click="emit('addTodo')">
             <SIcon :icon="pluginIcon('lucide:plus')" aria-hidden="true" /> 新建待办
@@ -198,10 +204,11 @@ function snapshotDate(label: string) {
             <li v-for="card in issues" :key="card.id" class="row">
               <div class="row-label">
                 <h3 class="item-title">{{ card.label }} · {{ card.state.label }}</h3>
-                <p v-if="card.state.detail" class="detail">{{ card.state.detail }}</p>
+                <p class="detail">{{ card.problem || card.state.label }}</p>
               </div>
-              <SButton size="sm" variant="outline" color="secondary" :aria-label="'查看' + card.label + '插件详情'" @click="emit('detail', card.id)">
-                {{ card.issue === 'doctor' || card.issue === 'isolated' ? '前往体检' : '查看详情' }}
+              <SButton v-if="card.issue === 'isolated'" size="sm" :disabled="pluginBusy" @click="emit('recover', card.id)">一键恢复</SButton>
+              <SButton v-else size="sm" variant="outline" color="secondary" :aria-label="'查看' + card.label + '插件详情'" @click="emit('detail', card.id)">
+                {{ card.issue === 'doctor' ? '前往体检' : '查看详情' }}
               </SButton>
             </li>
             <li v-if="diagnosticErrors" class="row">
@@ -211,9 +218,10 @@ function snapshotDate(label: string) {
           </ul>
         </SCard>
 
-        <SAlert v-if="checkError" color="warning" variant="soft" role="alert" title="运行环境自检失败" :description="checkError">
+        <SAlert v-if="checkError" color="warning" variant="soft" role="alert" title="运行环境自检失败" description="无法读取本机运行环境，请重新自检。">
           <SButton variant="outline" size="sm" @click="emit('recheck')">重新自检</SButton>
         </SAlert>
+        <details v-if="checkError"><summary>查看技术详情</summary>{{ checkError }}</details>
         <details v-if="environment.length || !checkError" class="environment">
           <summary class="environment-heading">
             运行环境
@@ -223,12 +231,12 @@ function snapshotDate(label: string) {
           </summary>
           <ul v-if="environment.length" class="rows">
             <li v-for="item in environment" :key="item.id" class="row">
-              <span class="row-label">{{ item.label }}</span>
+              <span class="row-label">{{ item.id === 'cli' ? '本地服务组件' : item.id === 'toolchain' ? '代码检查组件' : item.id === 'cache' ? '本机存储' : plainText(item.label) }}</span>
               <SPopover placement="bottom-end">
                 <template #trigger>
                   <SButton variant="ghost" size="sm" :aria-label="item.label + '自检详情'">{{ item.ok ? '通过' : '需处理' }}</SButton>
                 </template>
-                <span class="check-detail">{{ item.detail }}</span>
+                <span class="check-detail">{{ plainText(item.detail) }}</span>
               </SPopover>
             </li>
           </ul>
@@ -252,8 +260,9 @@ function snapshotDate(label: string) {
                 <p v-if="widgets[card.id]" class="detail">{{ widgets[card.id].summary }}</p>
               </div>
               <div class="tool-actions">
+                <SButton v-if="card.id === 'ai-harness' && aiLabel" size="sm" :disabled="aiBusy" @click="emit('clients')">{{ aiLabel }}</SButton>
                 <SButton v-if="card.id === 'git-safety'" size="sm" variant="outline" color="secondary" :disabled="!isGit || !snapshotReady" @click="emit('snapshot')">创建快照</SButton>
-                <SButton v-if="card.id === 'frontend-diagnostics' && health" size="sm" variant="outline" color="secondary" :disabled="connecting" @click="emit('scan')">重新诊断</SButton>
+                <SButton v-if="card.id === 'frontend-diagnostics' && health" size="sm" variant="outline" color="secondary" :disabled="connecting" @click="emit('scan')">{{ diagnosticNotice ? '立即扫描' : '重新诊断' }}</SButton>
                 <SButton size="sm" variant="ghost" color="secondary" :aria-label="card.action" :title="card.action" @click="emit('navigate', card.page)">
                   <SIcon :icon="navigationIcon('next')" aria-hidden="true" />
                 </SButton>
@@ -263,7 +272,7 @@ function snapshotDate(label: string) {
               <summary>{{ card.id === 'git-safety' ? '最近快照' : '最近调用' }}</summary>
               <ol class="rows">
                 <li v-for="item in widgets[card.id].timeline" :key="item.key" class="event">
-                  <span>{{ item.label }}</span><span class="meta">{{ item.detail }}</span>
+                  <span>{{ item.id === 'cli' ? '本地服务组件' : item.id === 'toolchain' ? '代码检查组件' : item.id === 'cache' ? '本机存储' : plainText(item.label) }}</span><span class="meta">{{ plainText(item.detail) }}</span>
                 </li>
               </ol>
             </details>

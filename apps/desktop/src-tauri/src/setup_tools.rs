@@ -99,12 +99,17 @@ fn toolchain_node() -> Option<PathBuf> {
 pub fn detect_installed_agents() -> String {
     let home = home_dir();
     let claude = env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".claude")).exists() || home.join(".claude.json").exists();
-    let antigravity = home.join(".gemini").exists();
-    let codex = home.join(".codex").exists();
-    let cursor = home.join(".cursor").exists();
+        .unwrap_or_else(|| home.join(".claude")).is_dir() || home.join(".claude.json").is_file();
+    // Gemini CLI alone can create ~/.gemini. Require an Antigravity profile or launcher.
+    let antigravity = home.join(".gemini/antigravity").is_dir()
+        || home.join(".gemini/config/mcp_config.json").is_file()
+        || (home.join(".gemini").is_dir()
+            && (resolve_executable("antigravity").is_some() || resolve_executable("agy").is_some()));
+    let codex = env::var_os("CODEX_HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".codex")).is_dir();
+    let cursor = home.join(".cursor").is_dir();
     let workbuddy = home.join(".workbuddy").is_dir();
-    let deepseek = env::var_os("DSH_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".dsh")).is_dir();
+    let deepseek = env::var_os("DSH_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".dsh")).is_dir();
 
     format!(
         r#"{{"claude-code":{},"antigravity":{},"codex":{},"cursor":{},"deepseek":{},"workbuddy":{}}}"#,
@@ -253,7 +258,8 @@ pub fn configure_harness(action: &str, project: &str, disabled: &str) -> Result<
     let exe = env::current_exe().map_err(|e| e.to_string())?;
     let binary = exe.with_file_name(if cfg!(windows) { "shadow-check.exe" } else { "shadow-check" });
     let binary = binary.to_string_lossy();
-    run_toolchain_args("harness", &[action, "--project", project, "--sidecar", &binary, &format!("--disable={}", disabled)], None, None)
+    let detected = detect_installed_agents();
+    run_toolchain_args("desktop-harness", &[action, project, &binary, disabled, &detected], None, None)
 }
 
 /// 每次启动桌面端自动执行的轻量自检（全部 4 项均通过才返回 ok: true，杜绝 3/4 误报通过）
@@ -422,7 +428,12 @@ fn run_toolchain_args(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    let mut child = cmd.arg(script).arg(command).args(args).env("QUITEER_HISTORY_CALLER", "desktop")
+    if command == "desktop-harness" {
+        cmd.arg(script.with_file_name("desktop-harness.js"));
+    } else {
+        cmd.arg(script).arg(command);
+    }
+    let mut child = cmd.args(args).env("QUITEER_HISTORY_CALLER", "desktop")
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().map_err(|e| format!("启动工作台命令失败: {}", e))?;

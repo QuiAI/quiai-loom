@@ -326,24 +326,27 @@ watch(() => result.value?.source, (source, previous) => {
       <p>{{ operationErrors.join('\n') }}</p>
     </details>
     <SAlert v-else-if="operationErrors.length && !detailsPlugin" size="sm" color="destructive"
-      :title="runtime ? '运行态操作未完成' : '插件操作未完成'" :description="operationErrors[0]" role="alert" />
+      :title="runtime ? '运行态操作未完成' : '插件操作未完成'" :description="pluginMessage(operationErrors[0])" role="alert" />
+    <details v-if="operationErrors.length === 1 && !detailsPlugin && operationErrors[0] !== pluginMessage(operationErrors[0])">
+      <summary>查看技术详情</summary>{{ operationErrors[0] }}
+    </details>
     <p v-if="busy && !result" role="status">正在读取插件目录…</p>
     <template v-if="result">
       <template v-if="!runtime">
         <KeepAlive :max="1">
-          <PluginMarketplaceView v-if="!detailsPlugin && catalog" v-model:query="query" :snapshot="catalog" :busy="busy" :current="current"
+          <PluginMarketplaceView :stack="marketplace.stack.value" v-if="!detailsPlugin && catalog" v-model:query="query" :snapshot="catalog" :busy="busy" :current="current"
             :project-label="projectMarket ? projectLabel : undefined"
             @apply="marketplace.applyPreset" @toggle="setEnabled" @open="openDetails"
             @recover="recover" @workspace="page => emit('workspace', page)" />
         </KeepAlive>
-        <SAlert v-if="discoveryError && !detailsPlugin" color="warning" :title="discoveryError" />
+        <SAlert v-if="discoveryError && !detailsPlugin" color="warning" :title="pluginMessage(discoveryError)" />
         <SCard v-if="discovered.length && !detailsPlugin" :scrollable="false" class="marketplace-discovered">
           <details>
             <summary><h2>已发现插件 ({{ discovered.length }})</h2></summary>
             <ul>
               <li v-for="plugin in discovered" :key="plugin.id">
                 <div class="marketplace-row"><strong>{{ plugin.name }}</strong><STag size="md" variant="soft" color="secondary">v{{ plugin.version }}</STag></div>
-                <p>{{ plugin.description }}</p>
+                <p>{{ pluginMessage(plugin.description) }}</p>
               </li>
             </ul>
           </details>
@@ -377,7 +380,11 @@ watch(() => result.value?.source, (source, previous) => {
         <li v-for="row in logTarget.rows" :key="row.id">
           <time :datetime="row.timestamp">{{ new Date(row.timestamp).toLocaleString('zh-CN') }}</time>
           <STag size="md" variant="soft" :color="row.level === 'error' ? 'destructive' : row.level === 'warning' ? 'warning' : 'secondary'">{{ row.level === 'error' ? '错误' : row.level === 'warning' ? '警告' : '信息' }}</STag>
-          <span><code v-if="row.code">{{ row.code }} </code>{{ pluginMessage(row.message) }}</span>
+          <div><span>{{ pluginMessage(row.message) }}</span>
+            <details v-if="row.code || row.message !== pluginMessage(row.message)"><summary>查看技术详情</summary>
+              <code>{{ row.code }} {{ row.message }}</code>
+            </details>
+          </div>
         </li>
       </ul>
       <SEmpty v-else description="暂无运行日志。" />

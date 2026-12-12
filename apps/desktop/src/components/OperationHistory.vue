@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { plainText } from '../modules/desktopFeedback';
 import { computed, ref, watch } from 'vue';
 import { SAlert, SButton, SCard, SEmpty, SInput, SSelect, STag } from '@vean/ui';
 import { operationHistory, revealHistoryExport, type OperationEntry } from '../composables/useShadowBridge';
@@ -51,7 +52,7 @@ function requestRestore(row: OperationEntry) {
     const details = preview.description || `将恢复 ${preview.targets.length} 项本地数据。恢复动作也会保存为一条新记录。`;
     const conflict = preview.conflicts ? ` 其中 ${preview.conflicts} 项有后续改动，确认后会覆盖这些改动。` : '';
     emit('requestConfirm', { title: preview.kind === 'feishu' ? '恢复到飞书原表？' : '恢复到这次操作之前？',
-      message: `${row.action} · ${preview.targets.slice(0, 4).join('、')}。${details}${conflict}`,
+      message: `${plainText(row.action)} · ${preview.targets.slice(0, 4).join('、')}。${details}${conflict}`,
       confirmLabel: '确认恢复', danger: true, onConfirm: () => act(async () => {
         const result = await operationHistory<{ restored: boolean }>({ action: 'restore', id: row.id, token: preview.token, confirmed: true });
         notice.value = result.restored ? '已恢复数据并保存操作记录。' : '数据已经处于所选状态。';
@@ -61,7 +62,7 @@ function requestRestore(row: OperationEntry) {
   });
 }
 function remove(row: OperationEntry) {
-  emit('requestConfirm', { title: '清理这条操作记录？', message: `「${row.action}」的历史和对应恢复数据会被删除。`,
+  emit('requestConfirm', { title: '清理这条操作记录？', message: `「${plainText(row.action)}」的历史和对应恢复数据会被删除。`,
     confirmLabel: '确认清理', danger: true, onConfirm: () => act(async () => {
       await operationHistory({ action: 'remove', id: row.id, confirmed: true }); await load();
     }) });
@@ -92,7 +93,7 @@ function exportRows() {
           <SButton size="sm" variant="outline" :disabled="acting || loading" @click="exportRows">导出记录</SButton>
         </div>
       </div>
-      <SAlert v-if="error" title="操作记录提示" :description="error" color="warning" />
+      <SAlert v-if="error" title="操作记录提示" :description="plainText(error)" color="warning" />
       <div v-if="notice" class="inline-group export-note" role="status">{{ notice }}
         <SButton v-if="exported" size="sm" variant="pure" @click="act(() => revealHistoryExport(exported))">在文件夹中显示</SButton>
       </div>
@@ -102,12 +103,12 @@ function exportRows() {
         <li v-for="row in rows" :key="row.id">
           <div class="record-row">
             <div class="section-stack history-details">
-              <h2><time :datetime="new Date(row.at).toISOString()" :title="new Date(row.at).toLocaleString()">{{ timeOfDay.format(row.at) }}</time> · {{ row.action }} <STag v-if="historyPluginDisabled(row, projectRoot, pluginState)" size="sm" color="secondary">已禁用</STag></h2>
+              <h2><time :datetime="new Date(row.at).toISOString()" :title="new Date(row.at).toLocaleString()">{{ timeOfDay.format(row.at) }}</time> · {{ plainText(row.action) }} <STag v-if="historyPluginDisabled(row, projectRoot, pluginState)" size="sm" color="secondary">已禁用</STag></h2>
               <div class="inline-group">
                 <STag size="sm" variant="soft" :color="statusColors[row.status as keyof typeof statusColors] || 'accent'">
-                  <span class="history-status-dot" />{{ statusLabels[row.status] || row.status }}
+                  <span class="history-status-dot" />{{ statusLabels[row.status] || plainText(row.status) }}
                 </STag>
-                <span class="muted">{{ row.caller === 'desktop' ? '桌面端' : row.caller }} · {{ row.project || '本机' }}</span>
+                <span class="muted">{{ row.caller === 'desktop' ? '桌面端' : plainText(row.caller) }} · {{ row.project || '本机' }}</span>
               </div>
               <span v-if="row.target">{{ row.target }}</span>
               <small v-if="row.restoreUncertain">恢复请求已发出，请到飞书原表核对结果。</small>

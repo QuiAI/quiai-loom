@@ -372,8 +372,8 @@ export function buildAgentAdapterGuides(
       ],
     },
     {
-      id: 'deepseek', name: 'DeepSeek Harness (DSH)', tag: 'MCP',
-      tipTitle: '连接 DeepSeek Harness（DSH）',
+      id: 'deepseek', name: 'DeepSeek (DSH)', tag: 'MCP',
+      tipTitle: '连接 DeepSeek（DSH）',
       tipBody: '自动接入会向 DSH 提供当前项目的 Loom 工具。下方命令按所选能力启动 DSH web。DSH 自带的桌面操作仍由其 Computer Use 设置管理。',
       blocks: mwgBlocks,
     },

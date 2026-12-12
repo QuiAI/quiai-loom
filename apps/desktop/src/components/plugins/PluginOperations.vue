@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { pluginIcon } from './pluginIcons';
-import { failureReason } from './pluginHealth';
+import { marketProblem, pluginMessage } from './pluginHealth';
 import { computed, shallowRef, useTemplateRef, watch } from 'vue';
 import { SAlert, SButton, SCard, SEmpty, SIcon, SInput, SSelect, SSwitch } from '@vean/ui';
 import type { MarketplaceSnapshot, PluginCall } from '../../services/pluginMarketplaceApi';
@@ -15,7 +15,6 @@ const emit = defineEmits<{
 
 const search = shallowRef('');
 const status = shallowRef('all');
-const mode = shallowRef('all');
 const sort = shallowRef<'name' | 'latency'>('name');
 const callFilter = shallowRef('');
 const callStatus = shallowRef('all');
@@ -64,8 +63,8 @@ const cards = computed(() => {
   return [
     { label: '已启用插件', value: active + ' / ' + total, note: '已启用 / 全部插件', sample: active, tone: 'neutral' },
     { label: '运行健康率', value: active ? Math.round(ready / active * 100) + '%' : '—', note: '运行中及空闲 / 已启用', sample: active ? ready / active : null, tone: 'success' },
-    { label: '已熔断', value: isolated, note: '当前已隔离的插件数', sample: isolated, tone: isolated ? 'destructive' : 'neutral' },
-    { label: '外置缓存', value: formatBytes(bytes), note: '插件外置缓存占用', sample: bytes, tone: 'neutral' },
+    { label: '已暂停（可一键恢复）', value: isolated, note: '当前已暂停的插件数', sample: isolated, tone: isolated ? 'destructive' : 'neutral' },
+    { label: '本机缓存', value: formatBytes(bytes), note: '插件本机缓存占用', sample: bytes, tone: 'neutral' },
   ];
 });
 const samples = shallowRef<(number | null)[][]>([]);
@@ -83,20 +82,15 @@ function sparkline(index: number) {
 }
 const metrics = computed(() => cards.value.map((card, index) => ({ ...card, points: sparkline(index) })));
 const statusOptions = [{ label: '全部状态', value: 'all' }, ...Object.entries(runtimeStates).map(([value, info]) => ({ label: info.label, value }))];
-const modeOptions = [
-  { label: '全部模式', value: 'all' },
-  ...['in-process', 'external-cli', 'mcp-bridge', 'daemon-sidecar'].map(value => ({ label: value, value })),
-];
 const rows = computed(() => props.snapshot.plugins.filter(plugin =>
   (status.value === 'all' || plugin.status === status.value)
-  && (mode.value === 'all' || plugin.mode === mode.value)
   && [plugin.name, plugin.id].some(value => value.toLowerCase().includes(search.value.trim().toLowerCase())),
 ).sort((a, b) => Number(b.enabled) - Number(a.enabled)
   || (sort.value === 'latency' ? (a.latestMs ?? Number.MAX_VALUE) - (b.latestMs ?? Number.MAX_VALUE) : a.name.localeCompare(b.name, 'zh-CN'))
 ).map(plugin => ({
   plugin, state: runtimeStates[plugin.status], action: lanhuStorageError(plugin) ? null : runtimeAction(plugin),
   detail: lanhuStorageError(plugin) ? '快照缓存需要核对' :
-    plugin.status === 'degraded' || plugin.status === 'circuit_open' ? failureReason(plugin) : undefined,
+    plugin.status === 'degraded' || plugin.status === 'circuit_open' ? marketProblem(plugin) : undefined,
 })));
 const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 function formatTime(timestamp: string) {
@@ -135,8 +129,6 @@ function duration(ms: number | null) {
           </SInput>
           <SSelect :show-trigger-icon="false" class="marketplace-runtime-select" :model-value="status" :items="statusOptions" :trigger-props="{ 'aria-label': '筛选运行状态' }" size="sm"
             @update:model-value="status = String($event ?? 'all')" />
-          <SSelect :show-trigger-icon="false" class="marketplace-runtime-select marketplace-mode-select" :model-value="mode" :items="modeOptions" :trigger-props="{ 'aria-label': '筛选运行模式' }" size="sm"
-            @update:model-value="mode = String($event ?? 'all')" />
           <SSelect :show-trigger-icon="false" class="marketplace-runtime-select" :model-value="sort" size="sm" :trigger-props="{ 'aria-label': '运行时排序' }"
             :items="[{ value: 'name', label: '按名称' }, { value: 'latency', label: '按延迟' }]"
             @update:model-value="sort = $event ?? 'name'" />
@@ -148,19 +140,18 @@ function duration(ms: number | null) {
       <table aria-label="插件运行状态">
         <thead>
           <tr>
-            <th scope="col">插件名称</th><th scope="col">运行模式</th><th scope="col">当前状态</th>
-            <th scope="col">最近 / P50 耗时</th><th scope="col">缓存占用</th><th scope="col">操作</th>
+            <th scope="col">插件名称</th><th scope="col">当前状态</th>
+            <th scope="col">最近 / 中位耗时</th><th scope="col">缓存占用</th><th scope="col">操作</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="{ plugin, state, action, detail } in rows" :key="plugin.id">
             <th scope="row">
               <SButton variant="ghost" size="sm" color="secondary" class="marketplace-row-link"
-                :disabled="busy" :title="plugin.id" :aria-description="plugin.lastError?.message || detail"
+                :disabled="busy" :title="plugin.id" :aria-description="detail"
                 @click="emit('open', plugin.id, 'details')">{{ plugin.name }}</SButton>
-              <small v-if="detail" class="marketplace-diagnosis" :title="plugin.lastError?.message || detail">{{ detail }}</small>
+              <small v-if="detail" class="marketplace-diagnosis" :title="detail">{{ detail }}</small>
             </th>
-            <td><code>{{ plugin.mode }}</code></td>
             <td><span :data-tone="state.color" class="marketplace-status" :title="detail">{{ state.label }}</span></td>
             <td class="marketplace-numeric">{{ duration(plugin.latestMs) }} / {{ duration(plugin.p50Ms) }}</td>
             <td class="marketplace-numeric">{{ formatBytes(plugin.cacheBytes) }}</td>
@@ -197,7 +188,7 @@ function duration(ms: number | null) {
           <tr><th scope="col">时间</th><th scope="col">调用方</th><th scope="col">插件</th><th scope="col">工具</th><th scope="col">耗时</th><th scope="col">状态</th></tr>
         </thead>
         <tbody>
-          <tr v-for="call in calls" :key="call.id" :title="call.summary">
+          <tr v-for="call in calls" :key="call.id" :title="call.summary && pluginMessage(call.summary)">
             <td><time :datetime="call.timestamp">{{ formatTime(call.timestamp) }}</time></td>
             <td>{{ call.caller }}</td>
             <td>{{ call.pluginName }}</td>
@@ -212,6 +203,6 @@ function duration(ms: number | null) {
   <SAlert v-if="snapshot.isolationProtected !== undefined" class="marketplace-isolation" :data-protected="snapshot.isolationProtected"
     size="sm" :color="snapshot.isolationProtected ? 'success' : 'warning'"
     :icon="pluginIcon(snapshot.isolationProtected ? 'lucide:shield-check' : 'lucide:triangle-alert')"
-    :title="snapshot.isolationProtected ? '核心内核隔离保护中' : '核心内核隔离状态待确认'"
-    :description="snapshot.isolationProtected ? '单插件异常自动熔断，主程序与其他插件可继续运行。' : undefined" />
+    :title="snapshot.isolationProtected ? '异常保护已开启' : '异常保护待确认'"
+    :description="snapshot.isolationProtected ? '异常插件会自动暂停，主程序与其他插件可继续运行。' : undefined" />
 </template>

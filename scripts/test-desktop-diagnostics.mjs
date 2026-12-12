@@ -1,6 +1,6 @@
 // Same Playwright/Chromium setup and frontend build as test-desktop-todos.mjs.
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { readFile, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -37,7 +37,12 @@ test('desktop distinguishes verified clean, offline, failed engines and recovery
     const page = await browser.newPage();
     page.setDefaultTimeout(12_000);
     const notices = [];
+    const manifest = JSON.parse(await readFile('modules/plugins/frontend-diagnostics/plugin.json', 'utf8'));
     await page.exposeFunction('nativeInvoke', async (cmd, args) => {
+      if (cmd === 'plugin_list') return { ok: true, result: [{ manifest, enabled: true, recommended: true, matchedStacks: ['frontend-diagnostics'], doctor: null }] };
+      if (cmd === 'plugin_status') return { ok: true, result: { plugins: [{ id: manifest.id, status: 'running', runtimeMode: manifest.runtimeMode,
+        cachePath: '', cacheBytes: 0, lastLatencyMs: null, p50LatencyMs: null }], recentInvocations: [],
+        kpis: { total: 1, running: 1, idle: 0, degraded: 0, circuit_open: 0, disabled: 0, cacheBytes: 0 } } };
       const methods = { query_daemon_health: 'health', query_diagnostics: 'get_diagnostics',
         query_telemetry: 'get_telemetry', trigger_lint: 'trigger_lint', query_todos: 'list_todos' };
       if (cmd in methods) {
@@ -53,33 +58,36 @@ test('desktop distinguishes verified clean, offline, failed engines and recovery
       return '{}';
     });
     await page.addInitScript(() => { window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: window.nativeInvoke }; });
-    await page.goto(server.resolvedUrls.local[0], { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: '查看诊断', exact: true }).click();
-    const compact = page.locator('pre.code-block').last();
-    await compact.filter({ hasText: 'OK: 0 diagnostics' }).waitFor().catch(async cause => { throw new Error(await compact.innerText(), { cause }); });
-    const nav = label => page.getByText(label, {exact: true}).first();
+    await page.goto(server.resolvedUrls.local[0] + '?project=' + encodeURIComponent(project));
+    const nav = label => page.getByRole('navigation').getByRole('button', { name: label, exact: true });
+    await nav('代码诊断').click();
+    const diagnostics = page.locator('.diagnostics-page');
+    const title = diagnostics.locator('header p');
+    await title.filter({ hasText: '诊断已就绪' }).waitFor();
+    await diagnostics.getByText('当前没有诊断问题').waitFor();
     await daemon.stop();
-    await compact.filter({hasText:'未连接守护进程'}).waitFor();
-    assert.doesNotMatch(await page.locator('.page-content').innerText(), /运行中 · PID|OK: 0 diagnostics/);
-
+    await title.filter({ hasText: '未连接本地服务' }).waitFor();
+    assert.doesNotMatch(await diagnostics.innerText(), /诊断已就绪|当前没有诊断问题/);
     await writeFile(path.join(project, 'index.ts'), 'export const n: number = "oops";\n');
     daemon = await start(true);
-    await page.getByText(/spawn .*missing-binary ENOENT/).first().waitFor();
-    assert.doesNotMatch(await compact.innerText(), /OK: 0 diagnostics/);
+    await diagnostics.getByRole('button', { name: '重新连接' }).click();
+    await title.filter({ hasText: /暂不可用|扫描未完成/ }).waitFor();
+    assert.doesNotMatch(await diagnostics.innerText(), /ENOENT|missing-binary/);
     notices.length = 0;
-    await page.getByRole('button', { name: '增量 Lint', exact: true }).click();
-    await compact.filter({ hasText: 'Lint 未完成' }).waitFor();
+    await diagnostics.getByRole('button', { name: '立即扫描' }).click();
+    await title.filter({ hasText: '扫描未完成' }).waitFor();
     assert.doesNotMatch(notices.join('\n'), /扫描完成|错误已清零|可验收/);
     await nav('工作台').click();
-    const overview = page.locator('.diagnostics-summary');
-    assert.match(await overview.innerText(), /未完成/);
+    await page.locator('.tool').filter({ hasText: '扫描未完成' }).waitFor();
     await daemon.stop();
     daemon = await start(false);
-    await page.getByRole('button', { name: '查看诊断', exact: true }).click();
-    await page.getByRole('button',{name:/^(同步|连接)$/}).first().click();
-    await compact.filter({ hasText: 'TS2322' }).waitFor();
+    await nav('代码诊断').click();
+    await diagnostics.getByText('高级与技术详情').click();
+    await diagnostics.getByRole('button', { name: '重新同步' }).click();
+    await diagnostics.getByText(/TS2322/).first().waitFor();
     await writeFile(path.join(project, 'index.ts'), 'export const n: number = 1;\n');
-    await compact.filter({ hasText: 'OK: 0 diagnostics' }).waitFor();
+    await title.filter({ hasText: '诊断已就绪' }).waitFor();
+    await diagnostics.getByText('当前没有诊断问题').waitFor();
   });
 
 test('main-window close explains the tray before requesting a native hide', async t => {
@@ -142,9 +150,11 @@ test('overview only reports startup checks returned by the native bridge', async
       },
     };
   });
-  await page.reload();
-  await page.getByRole('alert').filter({ hasText: 'IPC unavailable' }).waitFor();
+  await page.goto(server.resolvedUrls.local[0] + '?project=%2Ffixture');
+  await page.getByRole('alert').filter({ hasText: '无法读取本机运行环境' }).waitFor();
+  await page.getByText('查看技术详情').click();
+  await page.getByText(/IPC unavailable/).first().waitFor();
   assert.equal(await page.getByText('启动自检通过', { exact: false }).count(), 0);
   await page.getByRole('button', { name: '重新自检' }).click();
-  await page.getByText(/1\/1 项通过/).waitFor();
+  await page.getByText('1/1 项通过', { exact: true }).waitFor();
 });

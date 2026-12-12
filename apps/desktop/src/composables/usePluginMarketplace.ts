@@ -1,3 +1,4 @@
+import { projectMarkers } from './useShadowBridge';
 import { marketState } from '../modules/pluginMarketplace';
 import { globalPluginMode } from '@shadow/protocol';
 import { computed, shallowRef, watch } from 'vue';
@@ -14,6 +15,8 @@ export function usePluginMarketplace(projectRoot: () => string | undefined, api 
   const result = shallowRef<Pick<MarketplaceResult, 'source' | 'snapshot'> | null>(null);
   const busy = shallowRef(false);
   const error = shallowRef('');
+  const markers = shallowRef<string[]>([]);
+  const stack = computed(() => [...markers.value, ...(result.value?.snapshot.stack ?? [])]);
   const plugins = computed(() => result.value?.snapshot.plugins ?? []);
   const runtimePlugins = computed(() => projectRoot() ? plugins.value
     : plugins.value.filter(plugin => globalPluginMode(plugin.id) === 'tool'));
@@ -93,7 +96,11 @@ export function usePluginMarketplace(projectRoot: () => string | undefined, api 
 
   watch(projectRoot, root => {
     generation++;
-    workspaceGeneration++;
+    const workspace = ++workspaceGeneration;
+    markers.value = [];
+    if (root) void projectMarkers(root).then(items => {
+      if (workspace === workspaceGeneration) markers.value = items;
+    }).catch(() => { /* Fall back to the plugin catalog on older desktop builds. */ });
     busy.value = false;
     result.value = null;
     error.value = '';
@@ -141,7 +148,7 @@ export function usePluginMarketplace(projectRoot: () => string | undefined, api 
     if (root === undefined) throw new Error('插件管理范围已变更，请重新打开。');
     return api.sentry(root, action, input);
   };
-  return { sentry, pins, order, sortedTabs, arrange, applyPreset, result, plugins, runtimePlugins, workspaceTabs, busy, error, run, refresh, poll, needsProject: computed(() => !projectRoot()) };
+  return { stack, sentry, pins, order, sortedTabs, arrange, applyPreset, result, plugins, runtimePlugins, workspaceTabs, busy, error, run, refresh, poll, needsProject: computed(() => !projectRoot()) };
 }
 
 export type PluginMarketplace = ReturnType<typeof usePluginMarketplace>;

@@ -264,7 +264,7 @@ try {
       }
       const native = setup.getByRole('switch', { name: nativeLabel });
       assert.equal(await native.isEnabled(), nativeAvailable);
-      const diagnostics = setup.getByRole('switch', { name: '影子实时诊断' });
+      const diagnostics = setup.getByRole('switch', { name: '实时检查代码' });
       await diagnostics.click();
       assert.equal(await diagnostics.getAttribute('aria-checked'), 'false');
       if (nativeAvailable) {

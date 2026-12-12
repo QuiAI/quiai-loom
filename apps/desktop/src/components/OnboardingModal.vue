@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { SButton, useTheme } from '@vean/ui';
+import { SButton, STag, useTheme } from '@vean/ui';
 import PresetConfirmation from './plugins/PresetConfirmation.vue';
 import { usePresetChoice } from '../composables/usePresetChoice';
 import ModalLayer from './ModalLayer.vue';
-import { ROLE_PRESETS, metaFor, registeredPresetIds, type RolePreset } from '../modules/pluginCatalogMeta';
-const props = defineProps<{ catalog: readonly { id: string; name: string; enabled: boolean }[]; minimalDisabled: boolean }>();
+import { ROLE_PRESETS, recommendedRole, metaFor, registeredPresetIds, type RolePreset } from '../modules/pluginCatalogMeta';
+const props = defineProps<{ stack: string[]; git: boolean; catalog: readonly { id: string; name: string; enabled: boolean }[]; minimalDisabled: boolean }>();
 const emit = defineEmits<{ enter: [preset: RolePreset, append: boolean]; dismiss: []; minimal: [] }>();
 const { effectiveMode, setMode } = useTheme('OnboardingModal');
 const { pending, closing, choose, confirm, cancel } = usePresetChoice(
   () => props.catalog, (preset, append) => emit('enter', preset, append),
 );
-const selected = ref(ROLE_PRESETS[0]);
+const recommendation = computed(() => recommendedRole(props.stack, props.git));
+const choice = ref<RolePreset>();
+const selected = computed(() => choice.value ?? recommendation.value ?? ROLE_PRESETS[0]);
 const preview = computed(() => registeredPresetIds(selected.value, props.catalog).flatMap(id => {
   const meta = metaFor(id);
   return meta?.surface === 'tab' ? [meta.label] : [];
@@ -24,8 +26,10 @@ const preview = computed(() => registeredPresetIds(selected.value, props.catalog
     </header>
     <h1>选择岗位预设</h1>
     <div class="role-options">
-      <SButton v-for="preset in ROLE_PRESETS.slice(0,4)" :key="preset.id" size="lg" variant="outline"
-        :aria-pressed="selected.id === preset.id" :disabled="!!pending" @click="selected = preset">{{ preset.label }}</SButton>
+      <SButton v-for="preset in ROLE_PRESETS" :key="preset.id" size="lg" variant="outline"
+        :aria-pressed="selected.id === preset.id" :disabled="!!pending" @click="choice = preset">{{ preset.label }}
+        <STag v-if="recommendation?.id === preset.id" size="sm" variant="soft" color="primary">推荐</STag>
+      </SButton>
     </div>
     <footer v-if="pending">
       <PresetConfirmation :closing="closing" :busy="minimalDisabled" @confirm="confirm" @cancel="cancel" />

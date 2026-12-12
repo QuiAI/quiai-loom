@@ -16,7 +16,7 @@ export function pluginPaletteCommands(plugins: readonly CommandPlugin[]): Palett
     navigation.push({
       id: plugin.enabled && (!isolated || localOnly) && meta?.page ? 'page:' + meta.page : 'detail:' + plugin.id,
       group: plugin.enabled ? '插件' : '未启用插件（回车前往开启）',
-      label: localOnly ? '查看本地蓝湖原型' : (meta?.primaryAction ?? plugin.name) + (isolated ? ' · 已隔离' : ''),
+      label: localOnly ? '查看本地蓝湖原型' : (meta?.primaryAction ?? plugin.name) + (isolated ? ' · 已暂停' : ''),
       icon: plugin.icon, keywords,
     });
     if (plugin.enabled && !isolated) {

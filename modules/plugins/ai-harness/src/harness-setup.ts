@@ -71,7 +71,7 @@ function pluginEntries(format: Format, contributions: Record<string, Contributio
   return entries;
 }
 
-function targets(binary: string, entry: string, contributions: Record<string, Contribution>) {
+function targets(binary: string, entry: string, contributions: Record<string, Contribution>, detected?: HarnessHost['desktopAgents']) {
   const plans = new Map<string, Target>();
   if (!fs.existsSync(entry)) throw new Error('缺少已编译的 Loom MCP 入口。');
   function add(agent: string, file: string, format: Format) {
@@ -84,7 +84,9 @@ function targets(binary: string, entry: string, contributions: Record<string, Co
     }
     plans.set(path.resolve(file), { agent, format, desired });
   }
-  for (const { agent, file, format } of clientConfigs()) add(agent, file, format);
+  for (const { agent, file, format } of clientConfigs()) {
+    if (!detected || detected[agent] === true) add(agent, file, format);
+  }
   return plans;
 }
 function replaceConfig(file: string, before: string | undefined, text: string) {
@@ -97,23 +99,27 @@ function replaceConfig(file: string, before: string | undefined, text: string) {
   } finally { fs.rmSync(tmp, { force: true }); }
 }
 export type HarnessHost = {
+  desktopAgents?: Readonly<Record<string, boolean>>;
   catalog?(project: string): { enabled: boolean; contributions: Record<string, Contribution> };
   managedEntry: string; atomicJson(file: string, value: unknown): void };
 
 export async function configureHarness(host: HarnessHost, action: HarnessAction, project: string | undefined, binary: string, disabled?: string[]) {
   const { atomicJson } = host;
+  const desktop = host.desktopAgents !== undefined;
   if (!['sync', 'on', 'off', 'status', 'reconcile'].includes(action)) throw new Error('支持 status、sync、on、off。');
   const dir = harnessDir();
   let selected = '';
-  if (project && (action === 'sync' || action === 'on')) {
+  if (project && (desktop || action === 'sync' || action === 'on')) {
     if (!fs.statSync(project, { throwIfNoEntry: false })?.isDirectory()) throw new Error('项目目录无效：' + project);
     selected = fs.realpathSync(project);
   }
+  if (desktop && !selected) throw new Error('请先选择工作区。');
   if (selected) assertExternalConfig(selected, harnessStateFile());
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const release = await lockfile.lock(dir, { retries: { retries: 20, minTimeout: 15, maxTimeout: 100 }, stale: 30_000 });
   try {
-    const state: HarnessState = fs.existsSync(harnessStateFile()) ? readHarnessState() : { enabled: true, project: '' };
+    // First desktop use requires an explicit connection. Existing auto-sync preferences still apply.
+    const state: HarnessState = fs.existsSync(harnessStateFile()) ? readHarnessState() : { enabled: !desktop, project: '' };
 
     const journalFile = path.join(dir, 'managed-files.json');
     const journal: Journal = JSON.parse(read(journalFile) ?? '{"files":{}}');
@@ -121,11 +127,42 @@ export async function configureHarness(host: HarnessHost, action: HarnessAction,
     function record(file: string, claim: Claim) {
       if (claim.manualProject || Object.keys(claim.fields).length) journal.files[file] = claim; else delete journal.files[file];
     }
-    if (journal.pending) {
+    if (journal.pending && !(desktop && action === 'status')) {
       const { file, hash, next } = journal.pending;
       if (digest(read(file) ?? '') === hash) record(file, next);
       delete journal.pending;
       atomicJson(journalFile, journal);
+    }
+    // Inspect the complete desired configuration under the writer lock. A journal
+    // entry alone can be stale, or cover only one of a client's files.
+    const failedClients = new Set<string>();
+    const inspect = (plans: Map<string, Target>) => {
+      const ready = new Set<string>();
+      const blocked = new Set<string>();
+      for (const [file, plan] of plans) {
+        try {
+          assertExternalConfig(selected, file);
+          const previous = journal.files[file];
+          const original = read(file);
+          const edit = editHostConfig(plan.format, original ?? '', previous?.fields ?? {}, plan.desired, false, true);
+          if (edit.conflicts.length || previous?.manualProject) throw new Error('已有个人配置');
+          if (plan.format === 'hooks' && path.isAbsolute(binary) && !fs.existsSync(binary)) throw new Error('找不到本地服务组件');
+          if (!previous || previous.agent !== plan.agent || previous.format !== plan.format ||
+              original !== edit.text || !Object.keys(previous.fields).length) blocked.add(plan.agent);
+          ready.add(plan.agent);
+        } catch (error) {
+          failedClients.add(plan.agent);
+          const message = plan.agent + ' · ' + file + '：' + (error as Error).message;
+          if (!errors.includes(message)) errors.push(message);
+        }
+      }
+      return [...ready].filter(agent => !blocked.has(agent) && !failedClients.has(agent) && !journal.pending);
+    };
+    if (desktop && (action === 'status' || (action === 'sync' && !state.enabled))) {
+      const catalog = selected ? host.catalog?.(selected) : undefined;
+      const verified = inspect(targets(binary, host.managedEntry, catalog?.contributions ?? {}, host.desktopAgents));
+      const active = state.enabled && selected && state.project === selected && catalog?.enabled;
+      return { ...state, agents: active ? verified : [], errors };
     }
     if (action !== 'status') {
       if (action === 'on' || action === 'off') state.enabled = action === 'on';
@@ -139,23 +176,32 @@ export async function configureHarness(host: HarnessHost, action: HarnessAction,
       // Disable live sessions before touching client files, even if a client file is read-only.
       const encoded = JSON.stringify(state) + '\n';
       if (read(harnessStateFile()) !== encoded) atomicJson(harnessStateFile(), state);
-      const plans = enabled && !manualOnly ? targets(state.binary || binary, host.managedEntry, state.contributions) : new Map<string, Target>();
-      for (const [file, claim] of Object.entries(journal.files)) {
-        if (claim.manualProject && (manualOnly || !plans.has(file))) {
-          if (action === 'reconcile' && claim.manualProject !== project) continue;
-          const manual = host.catalog?.(claim.manualProject);
-          plans.set(file, { ...claim, desired: { plugins: pluginEntries(claim.format, manual?.enabled ? manual.contributions : {}) } });
-        } else if (!manualOnly && !plans.has(file)) plans.set(file, { ...claim, desired: {} });
+      const plans = enabled && !manualOnly ? targets(state.binary || binary, host.managedEntry, state.contributions, host.desktopAgents) : new Map<string, Target>();
+      const batch = desktop && enabled && (action === 'sync' || action === 'on');
+      const verified = batch ? inspect(plans) : [];
+      if (!batch) {
+        for (const [file, claim] of Object.entries(journal.files)) {
+          if (claim.manualProject && (manualOnly || !plans.has(file))) {
+            if (action === 'reconcile' && claim.manualProject !== project) continue;
+            const manual = host.catalog?.(claim.manualProject);
+            plans.set(file, { ...claim, desired: { plugins: pluginEntries(claim.format, manual?.enabled ? manual.contributions : {}) } });
+          } else if (!manualOnly && !plans.has(file)) plans.set(file, { ...claim, desired: {} });
+        }
       }
       for (const [file, plan] of plans) {
+        if (batch && (verified.includes(plan.agent) || failedClients.has(plan.agent))) continue;
         try {
           assertExternalConfig(state.project, file);
           if (plan.format === 'hooks' && Object.keys(plan.desired).length && path.isAbsolute(binary) && !fs.existsSync(binary)) throw new Error('找不到随包 Hook CLI。');
           const before = read(file);
           const previous = journal.files[file];
           const manual = 'manualProject' in plan ? previous?.manualProject : undefined;
-          const edit = editHostConfig(plan.format, before ?? '', previous?.fields ?? {}, plan.desired, Boolean(manual));
+          const edit = editHostConfig(plan.format, before ?? '', previous?.fields ?? {}, plan.desired, Boolean(manual), desktop);
           if (edit.conflicts.length) errors.push(plan.agent + ' · ' + file + '：已有个人配置 ' + edit.conflicts.join(', '));
+          if (desktop && edit.conflicts.length) {
+            failedClients.add(plan.agent);
+            continue;
+          }
           const next = { agent: plan.agent, format: plan.format, fields: edit.claims, ...(manual && { manualProject: manual }) };
           if (edit.text !== (before ?? '')) {
             journal.pending = { file, hash: digest(edit.text), next };
@@ -166,10 +212,15 @@ export async function configureHarness(host: HarnessHost, action: HarnessAction,
           delete journal.pending;
           if (read(journalFile) !== JSON.stringify(journal) + '\n') atomicJson(journalFile, journal);
         } catch (error) {
+          failedClients.add(plan.agent);
           errors.push(plan.agent + ' · ' + file + '：' + (error as Error).message);
           // Keep the recovery record until the next sync if publication finished before bookkeeping failed.
           if (journal.pending) break;
         }
+      }
+      if (desktop) {
+        const agents = batch ? inspect(plans) : [];
+        return { ...state, agents, errors };
       }
     }
     return { ...state, agents: [...new Set(Object.values(journal.files).map(file => file.agent))], errors };

@@ -10,7 +10,7 @@ import { categories, type RolePreset } from '../../modules/pluginCatalogMeta';
 import { lanhuStorageError, marketState, matchMarketPlugin, type MarketFilter } from '../../modules/pluginMarketplace';
 import type { MarketplaceSnapshot, PluginEntry, WorkspacePage } from '../../services/pluginMarketplaceApi';
 
-const props = defineProps<{ snapshot: MarketplaceSnapshot; busy: boolean; current: boolean; projectLabel?: string }>();
+const props = defineProps<{ snapshot: MarketplaceSnapshot; stack: string[]; busy: boolean; current: boolean; projectLabel?: string }>();
 const emit = defineEmits<{
   apply: [preset: RolePreset, append: boolean];
   toggle: [id: string, enabled: boolean];
@@ -53,7 +53,7 @@ function resetFilters() {
 </script>
 
 <template>
-  <RolePresetBar v-if="!snapshot.global" :plugins="snapshot.plugins" :busy="busy" @apply="(preset, append) => emit('apply', preset, append)" />
+  <RolePresetBar :stack="stack" v-if="!snapshot.global" :plugins="snapshot.plugins" :busy="busy" @apply="(preset, append) => emit('apply', preset, append)" />
   <div class="marketplace-toolbar">
     <div class="marketplace-categories" role="group" aria-label="插件分类">
       <SButton v-for="item in filters" :key="item.id" color="secondary" variant="ghost" size="sm"
@@ -65,7 +65,7 @@ function resetFilters() {
   <aside v-if="snapshot.stack.length && recommendations.length && !dismissed && !query.trim() && filter === 'all'"
     class="marketplace-recommendation" aria-label="项目推荐">
     <SIcon :icon="pluginIcon('lucide:sparkles')" aria-hidden="true" />
-    <span :title="snapshot.stack.join(' · ')">根据当前项目技术栈推荐</span>
+    <span :title="snapshot.stack.join(' · ')">根据项目内容推荐</span>
     <ul class="marketplace-quick-list">
       <li v-for="plugin in recommendations" :key="plugin.id">
         <SButton variant="ghost" color="secondary" size="sm" :disabled="busy" :title="plugin.recommendation"

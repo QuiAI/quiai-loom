@@ -12,8 +12,8 @@ export const runtimeStates = {
   disabled: { label: '已停用', color: 'secondary' },
   running: { label: '运行中', color: 'success' },
   idle: { label: '空闲', color: 'secondary' },
-  degraded: { label: '降级', color: 'warning' },
-  'circuit_open': { label: '已熔断', color: 'destructive' },
+  degraded: { label: '部分异常', color: 'warning' },
+  'circuit_open': { label: '已暂停（可一键恢复）', color: 'destructive' },
 } as const satisfies Record<RuntimeStatus, { label: string; color: string }>;
 
 type ConflictPlugin = Pick<PluginEntry, 'id' | 'enabled' | 'conflictsWith'>;
@@ -29,7 +29,7 @@ export function conflictNotice(target: ConflictPlugin, catalog: readonly Conflic
 }
 
 export function pluginIssue(plugin: Pick<PluginEntry, 'status' | 'doctorStatus' | 'doctor' | 'lastError' | 'conflictNotice'> & { id?: string }) {
-  if (plugin.status === 'circuit_open') return { kind: 'isolated', label: '已隔离', color: 'destructive' } as const;
+  if (plugin.status === 'circuit_open') return { kind: 'isolated', label: '已暂停', color: 'destructive' } as const;
   if (plugin.conflictNotice?.trim()) return { kind: 'conflict', label: '插件冲突', color: 'warning' } as const;
   if (plugin.lastError?.code === 'PLUGIN_DOCTOR_FAILED' || plugin.doctorStatus === 'fail' || plugin.doctor.some(check => check.status === 'missing')) {
     if (plugin.id === 'web-electron-verify') {
@@ -88,7 +88,7 @@ export function marketState(plugin: PluginEntry) {
       : plugin.statusDetail;
     return { ...issue, detail, attention: true };
   }
-  if (plugin.status === 'degraded') return { ...warning, label: '运行降级', detail: plugin.statusDetail };
+  if (plugin.status === 'degraded') return { ...warning, label: '部分异常', detail: plugin.statusDetail };
   // Warnings are advisory. An idle runtime alone does not establish readiness.
   const state = plugin.status === 'idle' ? { label: '已启用', color: 'secondary' } as const : runtimeStates[plugin.status];
   return { ...state, attention: false, detail: undefined };
@@ -126,7 +126,7 @@ export function inputType(field: ConfigField, revealed: boolean): 'number' | 'pa
 export function runtimeAction(plugin: PluginEntry) {
   if (!plugin.enabled) return null;
   return plugin.status === 'circuit_open'
-    ? { action: 'recover', label: '解除熔断' } as const
+    ? { action: 'recover', label: '一键恢复' } as const
     : { action: 'restart', label: '重启' } as const;
 }
 

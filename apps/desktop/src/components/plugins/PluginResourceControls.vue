@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { SButton } from '@vean/ui';
 import type { PluginEntry } from '../../services/pluginMarketplaceApi';
+import { plainText } from '../../modules/desktopFeedback';
 import { formatBytes } from '../../modules/pluginMarketplace';
 import {
   cancelResource, manageResource, resourceNotes, resourceReadError, resources, resourceTask, runtimeChecks,
@@ -32,7 +33,7 @@ const show = computed(() => {
         <SButton size="sm" variant="outline" color="secondary" :disabled="!!resourceTask"
           @click="manageResource('check', id)">检查更新</SButton>
       </div>
-      <p v-if="resourceReadError" role="alert">{{ resourceReadError }}</p>
+      <p v-if="resourceReadError" role="alert">{{ plainText(resourceReadError) }}</p>
       <p v-else-if="!item?.available">当前平台（{{ item?.target }}）暂无可下载的组件。</p>
       <p v-else>
         <strong v-if="item.version">本机已安装 {{ item.version }}。 </strong>
@@ -56,7 +57,7 @@ const show = computed(() => {
         </SButton>
         <SButton v-if="!compact && item?.previous" size="sm" variant="outline" color="secondary"
           :disabled="busy || !!resourceTask" @click="manageResource('rollback', id)">回退到 {{ item.previous }}</SButton>
-        <span v-if="note" :class="{ 'resource-error': note.error }">{{ note.text }}</span>
+        <span v-if="note" :class="{ 'resource-error': note.error }">{{ plainText(note.text) }}</span>
       </template>
     </div>
   </section>

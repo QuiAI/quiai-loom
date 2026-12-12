@@ -54,13 +54,14 @@ function exportResult() {
       <div class="inline-group">
         <SButton size="sm" variant="outline" :disabled="!result" @click="exportResult">导出 JSON</SButton>
         <SButton v-if="health" size="sm" color="primary" :disabled="scanning || loading" @click="emit('scan')">
-          <SIcon :icon="pluginIcon('lucide:refresh-cw')" /> {{ scanning ? '诊断中…' : '重新诊断' }}
+          <SIcon :icon="pluginIcon('lucide:refresh-cw')" /> {{ scanning ? '诊断中…' : notice ? '立即扫描' : '重新诊断' }}
         </SButton>
-        <SButton v-else size="sm" color="primary" :disabled="loading || !project.trim()" @click="emit('connect')">{{ loading ? '连接中…' : '启动守护进程' }}</SButton>
+        <SButton v-else size="sm" color="primary" :disabled="loading || !project.trim()" @click="emit('connect')">{{ loading ? '连接中…' : '重新连接' }}</SButton>
       </div>
     </header>
 
-    <SAlert v-if="error" color="warning" variant="soft" title="守护进程连接提示" :description="error" />
+    <SAlert v-if="error" color="warning" variant="soft" :title="health ? '扫描未完成，请重新扫描。' : '本地服务没有响应，请重新连接。'" />
+    <details v-if="error"><summary>查看技术详情</summary>{{ error }}</details>
     <SCard title="诊断趋势（近 24 小时）" title-as="h2" :scrollable="false" class="loom-diagnostic-chart">
       <div class="loom-chart-layout">
         <DiagnosticTrend v-if="recent.length" :history="recent" />
@@ -104,14 +105,15 @@ function exportResult() {
     </SCard>
 
     <details v-if="health || preflight" class="loom-environment">
-      <summary>守护进程与项目环境</summary>
+      <summary>高级与技术详情</summary>
+      <pre v-if="result">{{ JSON.stringify({ engines: result.engineStatus, freshness: result.typecheckFreshness }, null, 2) }}</pre>
       <p v-if="health">PID {{ health.pid }} · <code>{{ health.socketPath }}</code></p>
       <p v-if="health">Lint {{ health.engines.lint.name }} · 类型检查 {{ health.engines.typecheck.name }} · 工作区 <code>{{ health.projectHash }}</code></p>
       <p v-if="preflight">ESLint 模式 {{ preflight.eslintMode }} · 类型检查通道 {{ preflight.recommendedTypecheck }}</p>
       <pre v-if="result?.compactText" class="code-block">{{ result.compactText }}</pre>
       <div v-if="health" class="inline-group">
         <SButton size="sm" variant="outline" :disabled="loading" @click="emit('connect')">重新同步</SButton>
-        <SButton size="sm" variant="outline" color="destructive" @click="emit('stop')">停止守护进程</SButton>
+        <SButton size="sm" variant="outline" color="destructive" @click="emit('stop')">停止本地服务</SButton>
       </div>
     </details>
   </section>
