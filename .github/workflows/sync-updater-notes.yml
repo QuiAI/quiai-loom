@@ -1,0 +1,34 @@
+name: Sync desktop updater notes
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag (e.g. v0.4.0)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency: updater-notes-${{ inputs.tag }}
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Refresh only latest.json from the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir "$RUNNER_TEMP"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,body > "$RUNNER_TEMP/release.json"
+          cp "$RUNNER_TEMP/latest.json" "$RUNNER_TEMP/original.json"
+          node scripts/sync-updater-notes.mjs "$TAG" "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/latest.json"
+          if cmp -s "$RUNNER_TEMP/original.json" "$RUNNER_TEMP/latest.json"; then exit 0; fi
+          gh release upload "$TAG" "$RUNNER_TEMP/latest.json" --clobber --repo "${GITHUB_REPOSITORY}"

@@ -21,3 +21,7 @@ shadow-check ui --module updates
 在受信任的机器运行 `npx tauri signer generate -w <私钥保存路径>`，离线备份私钥和口令。把生成的 `.pub` 文件内容保存到 GitHub Actions 仓库变量 `LOOM_UPDATER_PUBLIC_KEY`。将私钥文件的内容保存为仓库 Secret `TAURI_SIGNING_PRIVATE_KEY`，有口令时还需设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
 
 正式标签应与桌面版本一致。发布工作流将所有支持平台的安装包上传至同一个草稿，签名并生成 `latest.json`。发布草稿前，请确认签名任务成功、清单已上传。升级链依赖已安装客户端内置的公钥，新版本须延续该密钥。
+
+### 维护者同步更新说明
+
+发布正式版或编辑 GitHub Release 正文后，在 GitHub Actions 打开 **Sync desktop updater notes**，选择 **Run workflow**，使用 `main` 分支并输入完整标签（如 `v0.4.0`）。工作流从该正式版重新读取正文，仅替换现有 `latest.json` 的 `notes`，保留发布日期、下载地址和平台签名，无需重新打包。完成后下载该版本的 `latest.json` 核对说明。
