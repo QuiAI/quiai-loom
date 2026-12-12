@@ -258,7 +258,7 @@ try {
       await tools.getByText(/^Claude Code/).click();
       const labels = await names();
       assert.equal(labels.length, 9);
-      for (const label of [/^Antigravity/, /^OpenAI Codex/, /^Cursor/, /^DeepSeek Harness/]) {
+      for (const label of [/^Antigravity/, /^OpenAI Codex/, /^Cursor/, /^DSH$/]) {
         await tools.getByText(label).click();
         assert.deepEqual(await names(), labels);
       }
