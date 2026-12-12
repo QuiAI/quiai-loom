@@ -65,7 +65,7 @@ const pluginStates = computed(() => enabled.value.map(plugin => {
   const state = marketState(plugin);
   const issue = 'kind' in state ? state.kind : undefined;
   return {
-    problem: marketProblem(plugin), id: plugin.id, label: meta?.label ?? plugin.name, state, issue,
+    problem: marketProblem(plugin), id: plugin.id, label: meta?.page === 'feishu-cli' ? '飞书资料' : meta?.label ?? plugin.name, state, issue,
     page: issue === 'doctor' && plugin.id === 'ai-harness' ? meta?.page
       : (issue && !lanhuLocalOnly(plugin)) || lanhuStorageError(plugin) ? undefined : meta?.page,
     action: meta?.primaryAction,
@@ -147,9 +147,9 @@ function snapshotDate(label: string) {
         <h1 class="page-title">工作台</h1>
       </div>
       <div class="header-actions">
-          <SButton color="primary" size="sm" @click="emit('addTodo')">
-            <SIcon :icon="pluginIcon('lucide:plus')" aria-hidden="true" /> 新建待办
-          </SButton>
+        <SButton color="primary" size="sm" @click="emit('addTodo')">
+          <SIcon :icon="pluginIcon('lucide:plus')" aria-hidden="true" /> 新建待办
+        </SButton>
       </div>
     </header>
 
@@ -178,55 +178,6 @@ function snapshotDate(label: string) {
             :description="project ? '暂无待办，点击「新建待办」记录下一步' : '打开项目后查看待办'" />
         </SCard>
 
-        <details v-if="issues.length || diagnosticErrors">
-          <summary>需要关注 · {{ issues.length + (diagnosticErrors ? 1 : 0) }}</summary>
-          <SCard class="panel" :scrollable="false">
-          <template #header>
-            <h2 class="panel-title"><SIcon class="attention" :icon="pluginIcon('lucide:circle-alert')" aria-hidden="true" /> 需要关注</h2>
-          </template>
-          <ul class="rows">
-            <li v-for="card in issues" :key="card.id" class="row">
-              <div class="row-label">
-                <h3 class="item-title">{{ card.label }} · {{ card.state.label }}</h3>
-                <p class="detail">{{ card.problem || card.state.label }}</p>
-              </div>
-              <SButton v-if="card.issue === 'isolated'" size="sm" :disabled="pluginBusy" @click="emit('recover', card.id)">一键恢复</SButton>
-              <SButton v-else size="sm" variant="outline" color="secondary" :aria-label="'查看' + card.label + '插件详情'" @click="emit('detail', card.id)">
-                {{ card.issue === 'doctor' ? '前往体检' : '查看详情' }}
-              </SButton>
-            </li>
-            <li v-if="diagnosticErrors" class="row">
-              <span class="row-label">代码诊断发现 {{ diagnosticErrors }} 个错误</span>
-              <SButton size="sm" variant="outline" color="secondary" @click="emit('navigate', 'toolchain')">查看错误</SButton>
-            </li>
-          </ul>
-        </SCard>
-
-        </details>
-        <SAlert v-if="checkError" color="warning" variant="soft" role="alert" title="运行环境自检失败" description="无法读取本机运行环境，请重新自检。">
-          <SButton variant="outline" size="sm" @click="emit('recheck')">重新自检</SButton>
-        </SAlert>
-        <details v-if="checkError"><summary>查看技术详情</summary>{{ checkError }}</details>
-        <details v-if="environment.length || !checkError" class="environment">
-          <summary class="environment-heading">
-            运行环境
-            <span v-if="environment.length" class="meta">{{ environment.length - needsAttention }}/{{ environment.length }} 项通过</span>
-            <span v-else class="meta">尚无自检结果</span>
-            <span v-if="needsAttention" class="attention">{{ needsAttention }} 项需处理</span>
-          </summary>
-          <ul v-if="environment.length" class="rows">
-            <li v-for="item in environment" :key="item.id" class="row">
-              <span class="row-label">{{ item.id === 'cli' ? '本地服务组件' : item.id === 'toolchain' ? '代码检查组件' : item.id === 'cache' ? '本机存储' : plainText(item.label) }}</span>
-              <SPopover placement="bottom-end">
-                <template #trigger>
-                  <SButton variant="ghost" size="sm" :aria-label="item.label + '自检详情'">{{ item.ok ? '通过' : '需处理' }}</SButton>
-                </template>
-                <span class="check-detail">{{ plainText(item.detail) }}</span>
-              </SPopover>
-            </li>
-          </ul>
-          <SButton v-if="!checkError" size="sm" variant="outline" @click="emit('recheck')">重新自检</SButton>
-        </details>
       </div>
 
       <SCard class="panel tools" :scrollable="false">
@@ -268,6 +219,49 @@ function snapshotDate(label: string) {
           :description="plugins.length ? '尚未启用插件' : project ? '尚未读取插件状态' : '可先选择常用工具'">
           <SButton size="sm" variant="outline" color="secondary" @click="emit('preset')">选择岗位预设</SButton>
         </SEmpty>
+        <details v-if="issues.length || diagnosticErrors">
+          <summary>需要关注 · {{ issues.length + (diagnosticErrors ? 1 : 0) }}</summary>
+          <ul class="rows">
+            <li v-for="card in issues" :key="card.id" class="row">
+              <div class="row-label">
+                <h3 class="item-title">{{ card.label }} · {{ card.state.label }}</h3>
+                <p class="detail">{{ card.problem || card.state.label }}</p>
+              </div>
+              <SButton v-if="card.issue === 'isolated'" size="sm" :disabled="pluginBusy" @click="emit('recover', card.id)">一键恢复</SButton>
+              <SButton v-else size="sm" variant="outline" color="secondary" :aria-label="'查看' + card.label + '插件详情'" @click="emit('detail', card.id)">
+                {{ card.issue === 'doctor' ? '前往体检' : '查看详情' }}
+              </SButton>
+            </li>
+            <li v-if="diagnosticErrors" class="row">
+              <span class="row-label">代码诊断发现 {{ diagnosticErrors }} 个错误</span>
+              <SButton size="sm" variant="outline" color="secondary" @click="emit('navigate', 'toolchain')">查看错误</SButton>
+            </li>
+          </ul>
+        </details>
+        <SAlert v-if="checkError" color="warning" variant="soft" role="alert" title="运行环境自检失败" description="无法读取本机运行环境，请重新自检。">
+          <SButton variant="outline" size="sm" @click="emit('recheck')">重新自检</SButton>
+        </SAlert>
+        <details v-if="checkError"><summary>查看技术详情</summary>{{ checkError }}</details>
+        <details v-if="environment.length || !checkError" class="environment">
+          <summary class="environment-heading">
+            运行环境
+            <span v-if="environment.length" class="meta">{{ environment.length - needsAttention }}/{{ environment.length }} 项通过</span>
+            <span v-else class="meta">尚无自检结果</span>
+            <span v-if="needsAttention" class="attention">{{ needsAttention }} 项需处理</span>
+          </summary>
+          <ul v-if="environment.length" class="rows">
+            <li v-for="item in environment" :key="item.id" class="row">
+              <span class="row-label">{{ item.id === 'cli' ? '本地服务组件' : item.id === 'toolchain' ? '代码检查组件' : item.id === 'cache' ? '本机存储' : plainText(item.label) }}</span>
+              <SPopover placement="bottom-end">
+                <template #trigger>
+                  <SButton variant="ghost" size="sm" :aria-label="item.label + '自检详情'">{{ item.ok ? '通过' : '需处理' }}</SButton>
+                </template>
+                <span class="check-detail">{{ plainText(item.detail) }}</span>
+              </SPopover>
+            </li>
+          </ul>
+          <SButton v-if="!checkError" size="sm" variant="outline" @click="emit('recheck')">重新自检</SButton>
+        </details>
       </SCard>
     </div>
   </section>
@@ -280,7 +274,7 @@ function snapshotDate(label: string) {
   font-size: 14px;
   line-height: 1.5;
 }
-.workspace-heading, .header-actions, .project-context, .panel-title, .row, .tool-main, .tool-actions, .event {
+.workspace-heading, .header-actions, .panel-title, .row, .tool-main, .tool-actions, .event {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -289,11 +283,6 @@ function snapshotDate(label: string) {
 .workspace-heading, .header-actions, .panel-title, .event { flex-wrap: wrap; }
 .project { min-inline-size: 0; flex: 1 1 240px; }
 .page-title { margin: 0; font-size: 24px; line-height: 1.3; font-weight: 600; letter-spacing: -.02em; }
-.project-context { margin: 6px 0 0; color: var(--loom-muted); font-size: 13px; gap: 14px; }
-.project-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.connection { display: inline-flex; align-items: center; gap: 6px; flex: none; }
-.connection::before { content: ''; inline-size: 6px; block-size: 6px; border-radius: 50%; background: currentColor; }
-.online { color: var(--loom-success); }
 .workbench, .priorities { display: grid; align-items: start; gap: 16px; min-inline-size: 0; }
 .workbench { grid-template-columns: minmax(0, 1.35fr) minmax(350px, 1fr); gap: 20px; }
 .priorities { grid-template-columns: minmax(0, 1fr); }

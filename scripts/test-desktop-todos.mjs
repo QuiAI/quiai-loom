@@ -591,12 +591,12 @@ test('desktop todo form and project isolation', async t => {
     await workspacePage.addInitScript(() => { window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: window.workspaceInvoke }; });
     await workspacePage.goto(server.resolvedUrls.local[0], { waitUntil: 'domcontentloaded' });
     await workspacePage.getByRole('button', { name: /切换项目/ }).click();
-    await workspacePage.getByRole('button', { name: '工作区管理' }).first().click();
-    await workspacePage.getByRole('button', { name: /新建工作区/ }).click();
+    await workspacePage.getByRole('button', { name: '添加新目录', exact: true }).click();
+    await workspacePage.locator('.project-menu').waitFor({ state: 'hidden' });
     const nameInput = workspacePage.getByPlaceholder(/输入工作区项目名称/);
     await nameInput.fill('renamed A');
     await nameInput.press('Enter');
-    await workspacePage.getByRole('button', { name:'renamed A' }).waitFor();
+    await workspacePage.getByRole('main').getByRole('button', { name:'renamed A' }).waitFor();
     picked = b;
     await workspacePage.getByRole('button', { name: /新建工作区/ }).click();
     assert.deepEqual(registry.map(ws => ws.path), [b,a]);

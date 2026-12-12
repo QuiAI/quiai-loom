@@ -17,6 +17,10 @@ test('desktop sections, project recovery and keyboard shortcuts', async t => {
   assert.deepEqual(await nav.locator('.loom-nav-item').evaluateAll(nodes => nodes.map(n => n.ariaLabel)),
     ['工作台', '待办', '资料', '工具', '监控', '设置']);
   assert.equal(await page.locator('.loom-sync,.service-warning').count(), 0);
+  await button('工具').click();
+  const tabs = page.getByRole('group', { name: '页面导航' });
+  assert.deepEqual(await tabs.getByRole('button').allTextContents(), ['已启用工具', 'AI 接入与技能', '全部插件（12）']);
+  assert.equal(await page.locator('.tool-entry').filter({ hasText: '飞书' }).count(), 0);
   await button('监控').click();
   for (const name of ['服务与插件状态', '操作记录', 'AI 驾驶舱']) {
     await button(name).click();
@@ -32,13 +36,13 @@ test('desktop sections, project recovery and keyboard shortcuts', async t => {
     await input.press('Enter');
     await input.waitFor({ state: 'hidden' });
     if (query === '工作区管理') await page.getByRole('heading', { name: label }).waitFor();
-    else await page.locator('.section-tabs [aria-pressed=true]').getByText(label, { exact: true }).or(
-      page.locator('.section-tabs [aria-pressed=true]').and(button(label))).first().waitFor();
+    else await page.locator('.section-tabs [aria-pressed=true]').and(button(label)).waitFor();
   }
   await button('设置').click();
   assert.equal(await page.getByText('本机存储').isVisible(), false);
   await page.getByText('高级与排查').click();
   await page.getByText('本机存储').waitFor();
+  await page.getByText('默认缓存目录').waitFor();
   await button('调整主色').click();
   await page.getByRole('group', { name: '主题设置' }).waitFor();
   await page.keyboard.press('Escape');

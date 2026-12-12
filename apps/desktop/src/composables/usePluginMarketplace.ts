@@ -36,14 +36,14 @@ export function usePluginMarketplace(projectRoot: () => string | undefined, api 
     const ids = [...pins.value, ...order.value, ...workspaceTabs.value.map(t => t.id)];
     return [...workspaceTabs.value].sort((a,b) => ids.indexOf(a.id) - ids.indexOf(b.id));
   });
-  function arrange(id: string, action: TabArrangement) {
+  function arrange(id: string, action: TabArrangement, visiblePins = pins.value) {
     if (action === 'pin') {
       if (!pins.value.includes(id) && pins.value.length >= pinLimit) return;
       pins.value = pins.value.includes(id) ? pins.value.filter(p => p !== id) : [id, ...pins.value];
       return;
     }
     const pinned = pins.value.includes(id);
-    const list = pinned ? [...pins.value] : sortedTabs.value.filter(t => !t.id.startsWith('sources-') && pins.value.includes(t.id) === pinned).map(t => t.id);
+    const list = pinned ? [...visiblePins] : sortedTabs.value.filter(t => !t.id.startsWith('sources-') && pins.value.includes(t.id) === pinned).map(t => t.id);
     const index = list.indexOf(id);
     const other = index + (action === 'up' ? -1 : 1);
     if (index < 0 || other < 0 || other >= list.length) return;

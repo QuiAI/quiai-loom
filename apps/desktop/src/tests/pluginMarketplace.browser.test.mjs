@@ -393,7 +393,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await presets.getByRole('button', { name: '通用办公 / 产品' }).click();
     await presets.getByRole('button', { name: '覆盖' }).click();
     await navigation.getByRole('button', { name: '工作台', exact: true }).click();
-    await page.getByRole('heading', { name: '飞书 CLI', exact: true }).waitFor();
+    await page.getByRole('heading', { name: '飞书资料', exact: true }).waitFor();
     await page.getByLabel('工作区指标').getByText('2 / ' + catalogSize, { exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name:'驾驶舱', exact:true }).count(), 0);
     await page.keyboard.press('Control+k');

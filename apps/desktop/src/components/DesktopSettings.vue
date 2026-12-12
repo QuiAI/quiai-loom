@@ -115,7 +115,6 @@ onMounted(async () => {
         <small v-if="cacheBytes !== undefined">插件缓存 {{ formatBytes(cacheBytes) }}</small>
       </div>
       <SCard :scrollable="false" class="loom-settings-group">
-        <details><summary>高级与技术详情</summary>
         <dl class="loom-settings-paths">
           <dt>默认缓存目录</dt>
           <dd><code>~/.cache/shadow-toolchain</code></dd>
@@ -129,7 +128,6 @@ onMounted(async () => {
             </dd>
           </template>
         </dl>
-        </details>
         <SAlert v-if="statsError" title="无法读取数据库信息" :description="statsError" color="warning" role="alert" />
       </SCard>
     </details>

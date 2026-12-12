@@ -67,8 +67,7 @@ function toggleSidebar() {
 }
 
 function navigate(id: string) {
-  switching.value = false;
-  expanded.value = false;
+  closeMenu();
   emit('navigate', id);
 }
 
@@ -126,7 +125,7 @@ onUnmounted(() => {
             <SIcon v-if="!collapsed" :icon="navigationIcon('next')" />
           </SButton>
         </template>
-        <div class="project-menu">
+        <div v-if="switching" class="project-menu">
           <SButton v-for="item in projects" :key="item.value" :title="item.value" variant="ghost" size="sm"
             @click="closeMenu(); emit('select', item.value)">{{ item.label }}</SButton>
           <SButton v-if="online" variant="ghost" size="sm" @click="closeMenu(); emit('reconnect')">重新连接</SButton>
@@ -145,7 +144,6 @@ onUnmounted(() => {
         </div>
       </div>
       <div class="loom-nav-group loom-nav-bottom">
-        <slot name="update" />
         <SidebarItem v-for="item in system" :key="item.id" :item="item" :active="active" @navigate="navigate" />
       </div>
     </nav>

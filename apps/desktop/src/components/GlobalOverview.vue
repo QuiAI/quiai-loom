@@ -70,7 +70,7 @@ function openTool(plugin: PluginEntry) {
         <div v-if="plugins.length" class="tools">
           <SButton v-for="plugin in plugins" :key="plugin.id" variant="ghost" size="sm" @click="openTool(plugin)">
             <SIcon :icon="navigationIcon(metaFor(plugin.id)?.page || 'plugins-hub')" aria-hidden="true" />
-            {{ metaFor(plugin.id)?.label ?? plugin.name }}
+            {{ metaFor(plugin.id)?.page === 'feishu-cli' ? '飞书资料' : metaFor(plugin.id)?.label ?? plugin.name }}
             <small>{{ marketState(plugin).label }}</small>
           </SButton>
         </div>
@@ -83,8 +83,7 @@ function openTool(plugin: PluginEntry) {
 
 <style scoped>
 .home { display: grid; gap: 20px; align-content: start; }
-.columns { display: grid; gap: 14px; grid-template-columns: repeat(3,minmax(0,1fr)); }
-.columns { grid-template-columns: minmax(0,1.25fr) minmax(0,1fr); align-items: start; }
+.columns { display: grid; gap: 14px; grid-template-columns: minmax(0,1.25fr) minmax(0,1fr); align-items: start; }
 small { display: block; margin-top: 3px; font-size: 12px; color: var(--loom-muted); font-weight: 400; }
 .tools { display: grid; gap: 4px; }
 .tools > * { justify-content: flex-start; min-height: 36px; }
@@ -95,7 +94,5 @@ li small { flex: none; max-width: 40%; }
 li + li { border-top: 1px solid var(--loom-border); }
 @container (max-width: 690px) {
   .columns { grid-template-columns: 1fr; }
-  .shortcut { justify-content: center; min-height: 48px; padding: 6px; gap: 6px; }
-  .shortcut small { display: none; }
 }
 </style>
