@@ -29,7 +29,7 @@ const props = defineProps<{
   localOverrides: string[];
 }>();
 const emit = defineEmits<{
-  closed: []; workspace: [page: string];
+  inspect: [id: string]; closed: []; workspace: [page: string];
   scope: [value: string]; defaultsChanged: [];
   copy: [value: string, label: string];
   confirm: [request: ConfirmationRequest];
@@ -196,6 +196,7 @@ async function openDetails(id: string, initialView: PluginDetailView) {
   }
   details.value = undefined;
   detailsTarget.value = target;
+  if (props.current || marketFor(id) === props.projectMarket) emit('inspect', id);
   void nextTick(() => {
     if (detailsTarget.value === target) canvas()?.scrollTo({ top: 0 });
   });
@@ -369,7 +370,9 @@ watch(() => result.value?.source, (source, previous) => {
       @inherit="inherit(detailsPlugin!.id)"
       @doctor="runAndNotify({ action: 'doctor', pluginId: detailsPlugin.id, disableMissing: true }, '环境体检完成')"
       @save="saveConfig" @sync="syncTools" @clear="clearCache" @retry="() => loadDetails()"
-      @copy="(value, label) => emit('copy', value, label)" />
+      @copy="(value, label) => emit('copy', value, label)">
+      <slot :id="detailsPlugin.id" />
+    </PluginDetailPage>
 
     <SDialog :open="Boolean(logTarget)" :title="logTarget ? `${logTarget.name} · 运行日志` : undefined"
       class="marketplace-log-viewer" @update:open="open => { if (!open) logTarget = undefined; }">

@@ -71,7 +71,7 @@ export function buildBridgeArgs(entry, timeoutMs, configPath) {
   return [launcher, '--readonly', entry, String(timeoutMs), configPath];
 }
 
-export async function probeSchema(ctx, input = {}) {
+async function withBridge(ctx, preview, operation) {
   const timeout = ctx.config.queryTimeoutMs ?? defaultTimeoutMs;
   if (dsnStatus(ctx.config) !== 'valid' || !validTimeout(timeout)) {
     throw new PluginError('PLUGIN_CONFIG_INVALID', 'DBHub configuration is incomplete or invalid.');
@@ -81,7 +81,7 @@ export async function probeSchema(ctx, input = {}) {
   const directory = mkdtempSync(path.join(ctx.cachePath, 'probe-'));
   const transport = new BridgeTransport({
     command: process.execPath,
-    args: buildBridgeArgs(entry, timeout, path.join(directory, 'dbhub.toml')),
+    args: [...buildBridgeArgs(entry, timeout, path.join(directory, 'dbhub.toml')), ...(preview ? ['preview'] : [])],
     cwd: directory,
     env: { LOOM_DBHUB_DSN: ctx.config.dsn },
     stderr: 'ignore',
@@ -93,17 +93,7 @@ export async function probeSchema(ctx, input = {}) {
   client.onclose = () => { exited = true; };
   try {
     await client.connect(transport, { signal, timeout });
-    const response = await client.callTool({
-      name: 'search_objects',
-      arguments: {
-        object_type: input.objectType ?? 'table', pattern: input.pattern ?? '%',
-        detail_level: 'names', limit: 100,
-      },
-    }, undefined, { signal, timeout });
-    if (response.isError) throw new Error();
-    const data = response.structuredContent ?? JSON.parse(response.content?.[0]?.text ?? '{}');
-    if (data.success !== true || !Array.isArray(data.data?.results)) throw new Error();
-    return redactSchema(data.data, ctx.config.dsn);
+    return await operation(client, { signal, timeout });
   } catch {
     if (signal.aborted) throw new PluginError('PLUGIN_TIMEOUT', 'DBHub Schema probe timed out.');
     if (exited || !transport.pid) throw new PluginError('PLUGIN_PROCESS_EXIT', 'DBHub exited before completing the Schema probe.');
@@ -113,4 +103,90 @@ export async function probeSchema(ctx, input = {}) {
     try { rmSync(path.join(directory, 'dbhub.toml'), { force: true }); } catch { /* Allow cache clear to clean up. */ }
     try { rmdirSync(directory); } catch { /* Allow cache clear to clean up. */ }
   }
+}
+
+export async function probeSchema(ctx, input = {}) {
+  return withBridge(ctx, false, async (client, options) => {
+    const response = await client.callTool({
+      name: 'search_objects',
+      arguments: {
+        object_type: input.objectType ?? 'table', pattern: input.pattern ?? '%',
+        detail_level: 'names', limit: 100,
+      },
+    }, undefined, options);
+    if (response.isError) throw new Error();
+    const data = response.structuredContent ?? JSON.parse(response.content?.[0]?.text ?? '{}');
+    if (data.success !== true || !Array.isArray(data.data?.results)) throw new Error();
+    return redactSchema(data.data, ctx.config.dsn);
+  });
+}
+
+// This path is private to the desktop. Neither a statement nor a row limit
+// comes from the caller. Only base tables from the current catalog are eligible.
+export async function previewDatabase(ctx, request) {
+  const { parseDsn } = await import('./config.mjs');
+  const parsed = parseDsn(ctx.config.dsn);
+  if (!parsed || dsnStatus(ctx.config) !== 'valid' || !validTimeout(ctx.config.queryTimeoutMs)) throw new Error('Invalid connection');
+  const { schema, table } = request;
+  if (parsed.type === 'sqlite') {
+    const { Worker } = await import('node:worker_threads');
+    return new Promise((resolve, reject) => {
+      ctx.signal.throwIfAborted();
+      const worker = new Worker(new URL('./sqlite-preview.mjs', import.meta.url), {
+        workerData: { file: parsed.file, schema, table, timeout: ctx.config.queryTimeoutMs },
+        execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 64 },
+      });
+      const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(ctx.config.queryTimeoutMs)]);
+      const cancel = () => { void worker.terminate(); reject(new Error('Read timed out')); };
+      signal.addEventListener('abort', cancel, { once: true });
+      worker.once('message', resolve);
+      worker.once('error', () => reject(new Error('Cannot open database')));
+      worker.once('exit', () => {
+        signal.removeEventListener('abort', cancel);
+        reject(new Error('Read interrupted'));
+      });
+    });
+  }
+  return withBridge(ctx, true, async (client, options) => {
+    async function read(sql) {
+      const result = await client.callTool({ name: 'execute_sql', arguments: { sql } }, undefined, options);
+      if (result.isError) throw new Error('Read failed');
+      const body = result.structuredContent ?? JSON.parse(result.content[0].text);
+      const rows = body.data?.statements?.[0]?.rows;
+      if (!body.success || !Array.isArray(rows)) throw new Error('Invalid response');
+      return rows;
+    }
+    const mysql = parsed.type === 'mysql';
+    const mssql = parsed.type === 'sqlserver';
+    const list = await read("SELECT table_schema AS owner_name, table_name AS object_name FROM information_schema.tables WHERE table_type='BASE TABLE' AND table_schema NOT IN ('pg_catalog','information_schema','mysql','performance_schema','sys') ORDER BY table_schema, table_name");
+    const tables = list.map(row => ({ schema: row.owner_name, table: row.object_name }));
+    if (!table) return { tables };
+    if (!tables.some(t => t.schema === schema && t.table === table) ||
+      ![schema, table].every(part => typeof part === 'string' && /^[\p{L}\p{N}_ $-]+$/u.test(part))) throw new Error('Invalid table');
+    // PostgreSQL hides information_schema.table_constraints from SELECT-only
+    // roles. Resolve keys and comments from its catalog without elevated access.
+    const columns = parsed.type === 'postgres' ? await read(`SELECT a.attname AS field_name,
+      pg_catalog.format_type(a.atttypid, a.atttypmod) AS field_type,
+      CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS nullable_flag,
+      CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid=r.oid
+        AND k.contype='p' AND a.attnum=ANY(k.conkey)) THEN 1 ELSE 0 END AS primary_flag,
+      pg_catalog.col_description(r.oid,a.attnum) AS field_comment
+      FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class r ON a.attrelid=r.oid
+      JOIN pg_catalog.pg_namespace n ON n.oid=r.relnamespace
+      WHERE n.nspname='${schema}' AND r.relname='${table}' AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum`)
+      : await read(`SELECT c.column_name AS field_name, c.data_type AS field_type, c.is_nullable AS nullable_flag,
+      CASE WHEN EXISTS (SELECT 1 FROM information_schema.table_constraints t JOIN information_schema.key_column_usage k
+      ON k.constraint_name=t.constraint_name AND k.table_schema=t.table_schema AND k.table_name=t.table_name
+      WHERE t.constraint_type='PRIMARY KEY' AND t.table_name=c.table_name AND t.table_schema=c.table_schema AND k.column_name=c.column_name)
+      THEN 1 ELSE 0 END AS primary_flag${mysql ? ', c.column_comment AS field_comment' :
+        `, (SELECT CAST(ep.value AS NVARCHAR(4000)) FROM sys.extended_properties ep
+          WHERE ep.class=1 AND ep.name='MS_Description' AND ep.major_id=OBJECT_ID('${schema}.${table}')
+          AND ep.minor_id=COLUMNPROPERTY(ep.major_id,c.column_name,'ColumnId')) AS field_comment`}
+      FROM information_schema.columns c WHERE c.table_schema='${schema}' AND c.table_name='${table}' ORDER BY c.ordinal_position`);
+    const quote = name => mysql ? '`' + name + '`' : mssql ? '[' + name + ']' : '"' + name + '"';
+    const rows = await read(`SELECT ${mssql ? 'TOP (20) ' : ''}* FROM ${quote(schema)}.${quote(table)}${mssql ? '' : ' LIMIT 20'}`);
+    return { columns: columns.map(c => ({ name: c.field_name, type: c.field_type,
+      nullable: c.nullable_flag === 'YES', primary: Number(c.primary_flag) === 1, comment: c.field_comment })),
+      rows: rows.slice(0, 20).map(row => columns.map(c => row[c.field_name])) };
+  });
 }

@@ -1034,6 +1034,7 @@ pub fn run() {
             plugin_market::plugin_list,
             plugin_market::plugin_doctor,
             plugin_market::plugin_sentry,
+            plugin_market::plugin_data,
             plugin_market::plugin_enable,
             plugin_market::plugin_inherit,
             plugin_market::plugin_disable,

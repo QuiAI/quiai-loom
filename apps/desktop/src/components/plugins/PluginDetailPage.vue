@@ -76,7 +76,7 @@ const usage: Record<string, string> = {
   'flutter-dart': 'AI 工具按需查询设备和调试会话。无需预先连接设备。',
   'lanhu-design': '公开原型可直接读取。私有原型请在资料库登录，已有会话可复用。',
   context7: '可直接查询依赖文档。需要提高配额时再添加 API Key。',
-  dbhub: '只读查询数据库结构。连接串包含数据库类型，无需重复填写。',
+  dbhub: '查看表结构和只读样例。连接串包含数据库类型，无需重复填写。',
   'frontend-diagnostics': '按项目检测可用的检查引擎，AI 工具可直接请求诊断。',
   'ai-harness': '在 AI 接入页查看客户端的同步状态。',
 };
@@ -204,6 +204,7 @@ function save() {
         </div>
       </header>
 
+      <slot v-if="current && plugin.enabled && !isolated" />
       <small v-if="plugin.toggleScope === 'global' && ['dbhub', 'sentry-observability'].includes(plugin.id)">工作区只跟随全局的启用开关。连接、密钥和缓存分别保存。</small>
       <small v-else-if="plugin.toggleScope === 'override'">开关已单独设置。改为跟随全局后，此处的启用状态会与全局一致。</small>
       <div v-if="current && metaFor(plugin.id)?.surface === 'tab'" class="inline-group">

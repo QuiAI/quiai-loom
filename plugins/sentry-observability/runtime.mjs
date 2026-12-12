@@ -124,7 +124,17 @@ function crashPacket(issue, event) {
   return { packet, markdown: lines.join('\n') };
 }
 
-export async function execute(ctx, action, input) {
+export function execute(ctx, action, input) {
+  return querySentry(ctx, action, input, false);
+}
+
+// The desktop needs severity and environment, without extending the CLI
+// response or replacing its unfiltered issue cache.
+export function desktopIssues(ctx, input) {
+  return querySentry(ctx, input.issueId ? 'sentry_get_crash_packet' : 'sentry_list_issues', input, true);
+}
+
+async function querySentry(ctx, action, input, desktop) {
   if (action === 'recent') {
     const file = path.join(ctx.cachePath, 'unresolved.json');
     return { issues: fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [] };
@@ -135,7 +145,14 @@ export async function execute(ctx, action, input) {
     const route = `organizations/${orgSlug}/issues/${input.issueId}/`;
     const { data: issue } = await get(route);
     if (!projects.includes(issue.project?.slug)) throw new Error('Issue outside configured projects');
-    return crashPacket(issue, (await get(route + 'events/latest/')).data);
+    const { data: event } = await get(route + 'events/latest/', desktop && input.environment ? { environment: input.environment } : {});
+    const result = crashPacket(issue, event);
+    if (!desktop) return result;
+    const stack = result.packet.errors.slice(0, 3).flatMap(error => [
+      [error.type, error.message].filter(Boolean).join(' · '),
+      ...error.frames.slice(-8).map(f => [f.function, f.file, f.line].filter(Boolean).join(' · ')),
+    ]).join('\n').slice(0, 3000);
+    return { stack, environment: event.tags?.find(tag => tag.key === 'environment')?.value ?? input.environment ?? environment ?? '' };
   }
   const regression = action === 'sentry_release_regressions';
   const status = regression ? 'unresolved' : (input.status ?? 'unresolved').replace(/^is:/, '');
@@ -148,12 +165,13 @@ export async function execute(ctx, action, input) {
   const issues = [];
   for (const project of projects) {
     const params = { query: query.join(' '), sort };
+    if (desktop && input.period) params.statsPeriod = input.period;
     if (input.environment ?? environment) params.environment = input.environment ?? environment;
     const cursors = new Set();
     do {
       const { data, cursor } = await get(`projects/${orgSlug}/${project}/issues/`, params);
       for (const i of data) issues.push({ id: i.id, project, title: i.title, status: i.status,
-        count: Number(i.count), userCount: i.userCount, lastSeen: i.lastSeen, url: i.permalink });
+         ...(desktop && { level: i.level }), count: Number(i.count), userCount: i.userCount, lastSeen: i.lastSeen, url: i.permalink });
       if (!cursor) break;
       if (cursors.has(cursor)) throw new Error('Repeated page');
       cursors.add(cursor);
@@ -162,7 +180,7 @@ export async function execute(ctx, action, input) {
   }
   issues.sort((a,b) => (sort === 'freq' ? b.count-a.count : sort === 'user' ? b.userCount-a.userCount :
     Date.parse(b.lastSeen)-Date.parse(a.lastSeen)) || String(a.id).localeCompare(String(b.id),'en'));
-  if (!regression && status === 'unresolved') {
+  if (!desktop && !regression && status === 'unresolved') {
     const temp = path.join(ctx.cachePath, randomUUID() + '.tmp');
     try {
       fs.writeFileSync(temp, JSON.stringify(issues), { mode: 0o600, flag: 'wx' });

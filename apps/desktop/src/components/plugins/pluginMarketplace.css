@@ -493,3 +493,6 @@
   .marketplace-logs li { grid-template-columns: auto minmax(0, 1fr); }
   .marketplace-logs li > span:last-child { grid-column: 1 / -1; }
 }
+
+.plugin-tier { display: grid; min-width: 0; gap: 10px; }
+.plugin-tier h2 { font-size: 14px; font-weight: 600; color: var(--loom-ink); }

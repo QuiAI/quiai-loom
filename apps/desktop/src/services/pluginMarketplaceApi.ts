@@ -172,8 +172,9 @@ function readList(items: readonly PluginListItem[]) {
     const manifest = parseLoomPluginManifest(item.manifest);
     if (item.category !== undefined && item.category !== manifest.category) invalid('plugin_list');
     // 已启动的旧守护进程会保留启动时的 manifest，插件 ID 和配置归属不变。
-    if (manifest.id === 'quiteer-plugin-feishu-tables') {
-      return { ...item, category: manifest.category, manifest: { ...manifest, name: '飞书' } };
+    if (manifest.id === 'sentry-observability' || manifest.id === 'quiteer-plugin-feishu-tables') {
+      const name = manifest.id === 'sentry-observability' ? 'Sentry' : '飞书';
+      return { ...item, category: manifest.category, manifest: { ...manifest, name } };
     }
     return { ...item, category: manifest.category, manifest };
   });

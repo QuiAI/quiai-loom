@@ -421,7 +421,7 @@ export class PluginRuntimeManager {
   async execute<T>(
     id: string, toolName: string, caller: string, run: (ctx: PluginRuntimeContext) => Promise<T>,
     options: {
-      allowDisabled?: boolean; monitor?: boolean; timeoutMs?: number;
+      allowDisabled?: boolean; testingConfig?: boolean; monitor?: boolean; timeoutMs?: number;
       progressBudgetMs?: number; batchSize?: number; countFailure?: (error: unknown) => boolean;
     } = {},
   ): Promise<T> {
@@ -448,15 +448,15 @@ export class PluginRuntimeManager {
     }
 
     const config = this.config(plugin, false);
-    if (!options.allowDisabled && plugin.manifest.configSchema?.some((field) =>
+    if (!options.allowDisabled && !options.testingConfig && plugin.manifest.configSchema?.some((field) =>
       field.required && (!Object.hasOwn(config, field.key) || config[field.key] === ''))) {
       throw new PluginError('PLUGIN_CONFIG_INVALID', 'Required plugin configuration is missing.');
     }
     const controller = new AbortController();
     plugin.active = controller;
-    // Graph construction includes interpreter discovery and publication of the
-    // external cache. Other adapters retain their existing 30 second ceiling.
-    const limit = id !== 'graphify' ? 30_000 : toolName === 'build' ? 420_000
+    // Desktop DBHub reads honor the configured query deadline. Graph builds
+    // include interpreter discovery and publication of the external cache.
+    const limit = id === 'dbhub' && toolName === 'desktop_preview' ? 120_000 : id !== 'graphify' ? 30_000 : toolName === 'build' ? 420_000
       : ['query', 'god-nodes'].includes(toolName) ? 90_000 : 60_000;
     const timeoutMs = Math.min(options.timeoutMs ?? limit, this.options.timeoutMs ?? limit, limit);
     // A finite batch can span many individual calls. Keep the idle timeout and a
@@ -492,6 +492,7 @@ export class PluginRuntimeManager {
         }
       });
       const result = await Promise.race([timeout, operation]);
+      if (options.testingConfig) plugin.doctor = null;
       this.reset(plugin);
       this.log(plugin, 'Plugin invocation completed.');
       record('success', 'Plugin invocation completed.');

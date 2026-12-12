@@ -28,6 +28,10 @@ function storageOperation<T>(run: () => T): T {
   }
 }
 
+export type LocalSettings = PluginSettings & {
+  databaseProfiles?: { active: string; schema: string; others: { name: string; dsn: string; schema: string; timeout: number }[] };
+};
+
 export class LocalPluginStorage implements PluginStorage {
   readonly global: boolean;
   private readonly defaultsRoot?: string;
@@ -92,7 +96,7 @@ export class LocalPluginStorage implements PluginStorage {
     });
   }
 
-  read(id: string, enabledByDefault: boolean): PluginSettings {
+  read(id: string, enabledByDefault: boolean): LocalSettings {
     return storageOperation(() => {
       if (!isPluginId(id)) unsafe();
       if (this.global && globalPluginMode(id) === 'project') return { enabled: false, values: {} };
@@ -141,7 +145,7 @@ export class LocalPluginStorage implements PluginStorage {
     }
   }
 
-  write(id: string, settings: PluginSettings): void {
+  write(id: string, settings: LocalSettings): void {
     storageOperation(() => {
       const file = this.settingsFile(id, true);
       const counter = this.failureCounter(id);
@@ -152,7 +156,7 @@ export class LocalPluginStorage implements PluginStorage {
         return;
       }
       this.replace(file, JSON.stringify(counter
-        ? { enabled: settings.enabled, inheritEnabled: settings.inheritEnabled, values: settings.values } : settings));
+        ? { enabled: settings.enabled, inheritEnabled: settings.inheritEnabled, values: settings.values, databaseProfiles: settings.databaseProfiles } : settings));
     });
   }
 

@@ -7,7 +7,7 @@ export const categories = {
 
 interface CatalogMeta {
   keywords?: string;
-  surface: 'tab' | 'overview-widget' | 'detail-only';
+  surface: 'tab' | 'detail-only';
   label: string;
   page?: string;
   primaryAction?: string;
@@ -16,17 +16,17 @@ export const pluginCatalogMeta: Readonly<Record<string, CatalogMeta>> = {
   'quiteer-plugin-feishu-tables': { surface: 'tab', label: '飞书', page: 'feishu-cli', primaryAction: '打开飞书', keywords: '飞书表格 飞书任务 lark-cli' },
   'lanhu-design': { surface: 'tab', label: '蓝湖原型', page: 'sources-lanhu', primaryAction: '查看蓝湖原型' },
   'ai-harness': { surface: 'tab', label: 'AI 接入', page: 'setup', primaryAction: '管理 AI 接入' },
-  context7: { surface: 'detail-only', label: 'Context7' },
-  'sentry-observability': { surface: 'detail-only', label: 'Sentry Observability', keywords: 'Sentry 异常 可观测性 排障 现场包 发版回归' },
+  context7: { surface: 'detail-only', label: 'Context7 依赖文档' },
+  'sentry-observability': { surface: 'tab', label: 'Sentry', page: 'sentry-observability', primaryAction: '打开 Sentry', keywords: 'Sentry 异常 可观测性 排障 现场包 发版回归' },
   graphify: { surface: 'detail-only', label: 'Graphify' },
-  'frontend-diagnostics': { surface: 'tab', label: '代码诊断', page: 'toolchain', primaryAction: '打开诊断' },
-  'flutter-dart': { surface: 'detail-only', label: 'Flutter / Dart' },
-  dbhub: { surface: 'detail-only', label: 'DBHub' },
+  'frontend-diagnostics': { surface: 'detail-only', label: '前端项目诊断', keywords: '代码诊断' },
+  'flutter-dart': { surface: 'detail-only', label: 'Flutter / Dart 调试' },
+  dbhub: { surface: 'tab', label: 'DBHub', page: 'dbhub', primaryAction: '打开 DBHub' },
   'web-electron-verify': { surface: 'detail-only', label: 'Web / Electron 验证' },
-  'port-radar': { surface: 'tab', label: '端口雷达', page: 'port-radar', primaryAction: '查看监听端口' },
-  'git-safety': { surface: 'overview-widget', label: 'Git 安全', page: 'git-safety', primaryAction: '查看安全快照' },
+  'port-radar': { surface: 'detail-only', label: '端口雷达' },
+  'git-safety': { surface: 'detail-only', label: 'Git 安全' },
 };
-export const mountLabels = { tab: '页内入口', 'overview-widget': '工作台模块', 'detail-only': '插件详情' };
+export const mountLabels = { tab: '独立专属页', 'detail-only': '后台工具' };
 export function metaFor(id: string): CatalogMeta | undefined {
   return pluginCatalogMeta[id];
 }

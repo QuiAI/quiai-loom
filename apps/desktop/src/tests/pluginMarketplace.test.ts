@@ -409,13 +409,13 @@ test('missing Tauri commands, structured failures and malformed replies never be
   await assert.rejects(invalid.request(root, { action: 'snapshot' }), /插件协议 v1 不匹配/);
 });
 
-test('Sentry uses the backend category and is discoverable from development presets without a top tab', async () => {
+test('Sentry uses the backend category and is discoverable from development presets with a dedicated page', async () => {
   const { metaFor, ROLE_PRESETS } = await import('../modules/pluginCatalogMeta');
   const { pluginIssue } = await import('../modules/pluginMarketplace');
   const { snapshot } = await previewApi().request(root, { action: 'snapshot' });
   const sentry = snapshot.plugins.find(p => p.id === 'sentry-observability')!;
   assert.equal(sentry.category, 'dev-ops');
-  assert.equal(metaFor(sentry.id)?.surface, 'detail-only');
+  assert.equal(metaFor(sentry.id)?.surface, 'tab');
   assert.match(metaFor(sentry.id)!.keywords!, /排障/);
   assert.deepEqual(ROLE_PRESETS.filter(p => p.plugins.includes(sentry.id)).map(p => p.id), ['frontend','backend-fullstack']);
   assert.equal(pluginIssue({ ...sentry, doctorStatus:'fail' })?.label, '依赖待配置');
@@ -440,7 +440,7 @@ test('plugin name or ID selects navigation before disable, while an explicit dis
   const { pluginPaletteCommands } = await import('../modules/pluginPaletteCommands');
   const { snapshot } = await previewApi().request(root, { action: 'snapshot' });
   for (const [id, query, destination] of [
-    ['sentry-observability', 'Sentry', 'detail:sentry-observability'],
+    ['sentry-observability', 'Sentry', 'page:sentry-observability'],
     ['lanhu-design', '蓝湖原型', 'page:sources-lanhu'],
     ['quiteer-plugin-feishu-tables', '飞书', 'page:feishu-cli'],
   ]) {

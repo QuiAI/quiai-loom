@@ -78,6 +78,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
 
     await plugins();
     await expectScope('全局');
+    assert.deepEqual(await center.locator('.plugin-tier h2').allTextContents(), ['独立专属页 · 5', '后台工具 · 7']);
     await detailButton(card('Flutter / Dart 调试')).click();
     await details.getByText(/无需预先连接设备/).waitFor();
     assert.equal(await details.getByLabel('VM Service URI', { exact: true }).count(), 0);
@@ -100,7 +101,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await center.getByRole('button', { name: '体检全局已启用插件' }).waitFor();
     await card('Graphify').getByRole('button', { name: '一键恢复' }).waitFor();
     const diagnosticsCard = card('前端项目诊断');
-    const diagnosticsTab = navigation.getByRole('button', { name: '代码诊断', exact: true });
+    const diagnosticsTab = navigation.getByRole('button', { name: '前端项目诊断', exact: true });
     await diagnosticsCard.getByRole('switch').click();
     await diagnosticsCard.locator('[role=switch][aria-checked=true]').waitFor();
     await detailButton(diagnosticsCard).click();
@@ -115,7 +116,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await diagnosticsCard.getByRole('switch').click();
     await diagnosticsTab.waitFor({ state: 'hidden' });
     // A disabled plugin with no saved keys must notice the first edit.
-    const sentryCard = card('Sentry Observability');
+    const sentryCard = card('Sentry');
     const sentrySwitch = sentryCard.getByRole('switch');
     assert.equal(await sentrySwitch.getAttribute('aria-checked'), 'false');
     await detailButton(sentryCard).click();
@@ -195,7 +196,11 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
 
     await tools.click();
     await pin('AI 接入');
-    await pin('端口雷达');
+    assert.equal(await page.locator('.tool-entry').filter({ hasText: '端口雷达' }).count(), 0);
+    await openMarket();
+    await sentrySwitch.click();
+    await tools.click();
+    await pin('Sentry');
     await openMarket();
     // Reordering follows the vertical rail, with a keyboard path and an explicit menu.
     const first = mountedTabs.first();
@@ -208,6 +213,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await navigation.getByRole('button', { name: firstName + '的导航选项', exact: true }).click();
     await page.getByRole('button', { name: '上移', exact: true }).click();
     assert.equal(await first.getAttribute('aria-label'), firstName);
+    await sentrySwitch.click();
     await selectScope('全局');
     await portSwitch.click();
     await portTab.waitFor({ state: 'hidden' });
@@ -263,7 +269,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     const devOps = categories.getByRole('button', { name: /研发运维与安全/ });
     await devOps.click();
     assert.equal((await devOps.textContent()).trim(), '研发运维与安全 (' + await cards.count() + ')');
-    await card('Sentry Observability').getByText('插件详情', { exact: true }).first().waitFor();
+    await card('Sentry').getByText('插件详情', { exact: true }).first().waitFor();
     await all.click();
     await selectScope('全局');
     await page.keyboard.press('Control+k');
@@ -271,7 +277,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await sentrySearch.fill('现场包');
     await page.getByRole('group', { name: /未启用插件/ }).getByRole('option', { name: /Sentry/ }).waitFor();
     await sentrySearch.press('Enter');
-    await details.getByRole('heading', { name: 'Sentry Observability' }).waitFor();
+    await details.getByRole('heading', { name: 'Sentry' }).waitFor();
     await page.getByRole('button', { name: /返回插件列表/ }).click();
     await expectScope(project);
     await all.click();
@@ -280,8 +286,8 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
       await page.keyboard.press('Control+k');
       await sentrySearch.fill(term);
       await sentrySearch.press('Enter');
-      await details.getByRole('heading', { name: 'Sentry Observability' }).waitFor();
-      await page.getByRole('button', { name: /返回插件列表/ }).click();
+      await page.getByRole('region', { name: 'Sentry' }).waitFor();
+      await openMarket();
       assert.equal(await sentryCard.getByRole('switch').getAttribute('aria-checked'), 'true');
     }
     await page.keyboard.press('Control+k');
@@ -405,12 +411,12 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await searchCommands.fill('现场包');
     await palette.getByRole('group', { name:/未启用插件/ }).waitFor();
     await searchCommands.press('Enter');
-    await page.getByRole('heading', { name:'Sentry Observability', exact:true }).waitFor();
+    await page.getByRole('heading', { name:'Sentry', exact:true }).waitFor();
     await page.getByRole('button', { name:/返回插件列表/ }).click();
     await expectScope(project);
     await diagnosticsCard.getByRole('switch').click();
     await navigation.getByRole('button', { name:'工作台', exact:true }).click();
-    await page.getByRole('heading', { name:'代码诊断', exact:true }).waitFor();
+    await page.getByRole('heading', { name:'前端项目诊断', exact:true }).waitFor();
     await navigation.getByRole('button', { name:'监控', exact:true }).waitFor();
     await page.setViewportSize({ width: 900, height: 580 });
     await page.getByRole('button', { name: '展开侧栏' }).click();
@@ -430,17 +436,18 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await presets.getByRole('button', { name:'覆盖' }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="岗位快捷预设"] [aria-pressed="true"]')?.textContent.trim() === '前端开发');
     assert.equal(await mountedTabs.count(), 2);
+    const dbSwitch = card('DBHub').getByRole('switch');
+    await dbSwitch.click();
     await tools.click();
-    await pin('代码诊断');
+    await pin('DBHub');
     assert.equal(await mountedTabs.count(), 3);
-    const git = page.locator('.tool-entry').filter({ hasText: 'Git 安全' });
-    assert.equal(await git.getByText('钉选到侧栏').isDisabled(), true);
-    await page.locator('.tool-entry').filter({ hasText: '代码诊断' }).getByText('取消钉选').click();
-    assert.equal(await git.getByText('钉选到侧栏').isEnabled(), true);
+    assert.equal(await page.locator('.tool-entry').filter({ hasText: /Git 安全|前端项目诊断|端口雷达/ }).count(), 0);
+    await page.locator('.tool-entry').filter({ hasText: 'DBHub' }).getByText('取消钉选').click();
     await openMarket();
-    assert.equal(await card('Sentry Observability').getByRole('switch').getAttribute('aria-checked'), 'true');
+    await dbSwitch.click();
+    assert.equal(await card('Sentry').getByRole('switch').getAttribute('aria-checked'), 'true');
     await navigation.getByRole('button', { name:'工作台', exact:true }).click();
-    await page.getByRole('heading', { name:'代码诊断', exact:true }).waitFor();
+    await page.getByRole('heading', { name:'前端项目诊断', exact:true }).waitFor();
     await page.getByRole('heading', { name: 'Git 安全', exact: true }).waitFor();
     await page.getByLabel('工作区指标').getByText('7 / ' + catalogSize, { exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: '创建快照', exact: true }).isDisabled(), true);
@@ -468,7 +475,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
       await guide.getByRole('button', { name: '通用办公 / 产品' }).click();
       await guide.getByRole('button', { name: '进入工作区' }).click();
       const confirmation = guide.getByRole('group', { name: '确认应用岗位预设' });
-      await confirmation.getByText(/覆盖将关闭.*Sentry Observability/).waitFor();
+      await confirmation.getByText(/覆盖将关闭.*Sentry/).waitFor();
       if (action === 'Escape') await page.keyboard.press('Escape');
       else await confirmation.getByRole('button', { name: action, exact: true }).click();
       if (action === '取消') await guide.getByRole('button', { name: '进入工作区' }).waitFor();

@@ -17,5 +17,5 @@ export function sectionFor(id: string) {
 }
 export const pinLimit = 3;
 export function validPins(ids: unknown): string[] {
-  return Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string' && sectionFor(id) === 'tools'))].slice(0, pinLimit) : [];
+  return Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string' && (['setup', 'sentry-observability', 'dbhub'].includes(id) || id.startsWith('plugin/'))))].slice(0, pinLimit) : [];
 }
