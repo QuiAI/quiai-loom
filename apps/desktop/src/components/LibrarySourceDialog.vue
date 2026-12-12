@@ -8,6 +8,7 @@ import { sourceKinds, workspaceMembers, workspaceOptions } from '../modules/sour
 
 const props = defineProps<{
   workspaces: RegisteredWorkspace[];
+  projectRoot: string;
   local?: { owner: RegisteredWorkspace; source: LibraryLink; save: (source: LibraryLink) => Promise<void> };
   entry?: LibrarySource;
   importSource?: LibraryLink;
@@ -31,11 +32,16 @@ const kindOptions = Object.entries(sourceKinds).filter(([value]) => !props.kinds
 const title = props.local ? '编辑工作区链接' : props.entry ? '编辑资料库链接' : props.importSource ? '共享到资料库' : '添加资料库链接';
 const description = props.local ? props.local.owner.name + ' · ' + props.local.owner.path
   : props.importSource ? '复制一份链接，原工作区的登记和权限保持不变。同名别名优先使用原链接。' : undefined;
-const groups = ref(props.entry?.groups.slice() ?? []);
-const projects = ref(props.entry?.projects.slice() ?? []);
-const agentProjects = ref(props.entry?.agentProjects.slice() ?? []);
+// A new grant snapshots only the selected directory, never sibling projects
+// or future additions to the workspace. Editing and importing retain their policy.
+const root = initial ? '' : props.projectRoot;
+const owner = root && props.workspaces.find(ws => workspaceMembers(ws).includes(root));
+const defaults = root && !owner ? [root] : [];
+const groups = ref(props.entry?.groups.slice() ?? (owner ? [owner.id] : []));
+const projects = ref(props.entry?.projects.slice() ?? [...defaults]);
+const agentProjects = ref(props.entry?.agentProjects.slice() ?? [...defaults]);
 const agentGroups = ref<LibrarySourceOptions['agentGroups']>(
-  props.entry?.agentGroups.map(grant => ({ id: grant.id, projects: grant.projects.slice() })) ?? [],
+  props.entry?.agentGroups.map(grant => ({ id: grant.id, projects: grant.projects.slice() })) ?? (owner ? [{ id: owner.id, projects: [root] }] : []),
 );
 const saving = ref(false);
 const error = ref('');
@@ -78,7 +84,7 @@ watch([groups, projects], () => {
   agentGroups.value = agentGroups.value.filter(item => groups.value.includes(item.id));
 }, { deep: true });
 watch(() => [source.value.url, source.value.kind, source.value.pluginId], () => {
-  grants.value = [];
+  if (initial) grants.value = [];
 });
 
 async function chooseDirectory() {
@@ -166,10 +172,10 @@ async function save() {
         <p class="muted">目录和工作区并列生效。仅指定目录时，请清空工作区选择。</p>
       </details>
       <div v-if="!local" class="source-form-field">
-        <SLabel for="library-agents">允许哪些 Agent 读取</SLabel>
+        <SLabel for="library-agents">允许已接入 AI 读取</SLabel>
         <SSelect v-model="grants" multiple :items="agentOptions" :disabled="saving || !agentOptions.length"
-          :trigger-props="{ id: 'library-agents' }" placeholder="不授权" />
-        <span class="muted">仅授权所选范围内的当前项目，不含回填。新增项目需重新选择。</span>
+          :trigger-props="{ id: 'library-agents' }" placeholder="选择可读取的项目" />
+        <span class="muted">{{ grants.length ? '仅允许读取已选项目，不含回填。新增项目需重新选择。' : '尚未选择项目，AI 无法读取。' }}</span>
       </div>
       <details :open="!!local">
         <summary>别名、用途与版本</summary>

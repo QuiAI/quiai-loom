@@ -30,7 +30,7 @@ test('the catalog supports the L1, L2 and L3 interaction branches', async () => 
   const inline = snapshot.plugins.find(plugin => plugin.id === 'context7')!;
   const graphify = snapshot.plugins.find(plugin => plugin.id === 'graphify')!;
   const feishu = snapshot.plugins.find(plugin => plugin.id === 'quiteer-plugin-feishu-tables')!;
-  assert.equal(feishu.name, '飞书 CLI');
+  assert.equal(feishu.name, '飞书');
   assert.ok(matchMarketPlugin(feishu, '飞书表格', 'all'));
   assert.deepEqual([inline, graphify, feishu].map(plugin => pluginSurfaces[plugin.uiSurface].actions),
     ['inline', 'details', 'workspace']);
@@ -147,6 +147,15 @@ test('secret fields use a password input until explicitly revealed', () => {
   assert.equal(inputType(field, true), 'text');
   assert.equal(inputType(field, false), 'password');
   assert.equal(inputType({ ...field, secret: false }, false), 'text');
+});
+
+test('disabled Graphify drops the stale timeout warning', async () => {
+  const api = previewApi();
+  const { snapshot } = await api.request(root, { action: 'set-enabled', pluginId: 'graphify', enabled: false });
+  const graph = snapshot.plugins.find(plugin => plugin.id === 'graphify')!;
+  assert.equal(graph.status, 'disabled');
+  assert.equal(graph.statusDetail, undefined);
+  assert.ok(!matchMarketPlugin(graph, '', 'attention'));
 });
 
 test('circuit recovery changes the available action and leaves a log record', async () => {
@@ -327,7 +336,7 @@ test('real v1 replies align plugin commands, runtime state, route and redacted c
 
   const initial = await api.request(root, { action: 'snapshot' });
   assert.equal(initial.source, 'ipc');
-  assert.equal(initial.snapshot.plugins.find(plugin => plugin.id === feishu.id)?.name, '飞书 CLI');
+  assert.equal(initial.snapshot.plugins.find(plugin => plugin.id === feishu.id)?.name, '飞书');
   assert.equal(feishu.name, '飞书表格汇聚');
   assert.equal(initial.snapshot.kpis?.circuit_open, 1);
   assert.deepEqual(initial.snapshot.stack, ['vue']);
@@ -433,7 +442,7 @@ test('plugin name or ID selects navigation before disable, while an explicit dis
   for (const [id, query, destination] of [
     ['sentry-observability', 'Sentry', 'detail:sentry-observability'],
     ['lanhu-design', '蓝湖原型', 'page:sources-lanhu'],
-    ['quiteer-plugin-feishu-tables', '飞书 CLI', 'page:feishu-cli'],
+    ['quiteer-plugin-feishu-tables', '飞书', 'page:feishu-cli'],
   ]) {
     const plugin = snapshot.plugins.find(item => item.id === id)!;
     const commands = pluginPaletteCommands([{ ...plugin, enabled: true, status: 'idle' }]);

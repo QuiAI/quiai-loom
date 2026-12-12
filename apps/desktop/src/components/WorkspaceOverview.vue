@@ -71,12 +71,12 @@ const pluginStates = computed(() => enabled.value.map(plugin => {
     action: meta?.primaryAction,
   };
 }));
-const tools = computed(() => pluginStates.value.flatMap(card => card.page ? [{ ...card, page: card.page }] : []));
+const tools = pluginStates;
 const issues = computed(() => pluginStates.value.filter(card => card.state.attention));
 const feishuCount = computed(() => props.sources.filter(s => s.kind === 'feishu-table').length);
 const lanhuSources = computed(() => props.sources.filter(s => s.kind === 'lanhu'));
 const lanhu = ref<{ pages: number; failed: number }>();
-watch([() => props.root, lanhuSources, () => tools.value.some(c => c.id === 'lanhu-design')], async ([root, sources, on], _, cleanup) => {
+watch([() => props.root, lanhuSources, () => tools.value.some(c => c.id === 'lanhu-design' && c.page)], async ([root, sources, on], _, cleanup) => {
   let current = true;
   cleanup(() => { current = false; });
   lanhu.value = undefined;
@@ -190,16 +190,17 @@ function snapshotDate(label: string) {
         <ul v-if="tools.length" class="rows">
           <li v-for="card in tools" :key="card.id" class="tool">
             <div class="tool-main">
-              <SIcon class="tool-icon" :icon="navigationIcon(card.page)" aria-hidden="true" />
+              <SIcon class="tool-icon" :icon="navigationIcon(card.page ?? 'plugins-hub')" aria-hidden="true" />
               <div class="row-label">
                 <h3 class="item-title">{{ card.label }}</h3>
-                <p v-if="widgets[card.id]" class="detail">{{ widgets[card.id].summary }}</p>
+                <p class="detail">{{ card.page && widgets[card.id] ? widgets[card.id].summary : card.state.label }}</p>
               </div>
               <div class="tool-actions">
-                <SButton v-if="card.id === 'ai-harness' && aiLabel" size="sm" :disabled="aiBusy" @click="emit('clients')">{{ aiLabel }}</SButton>
-                <SButton v-if="card.id === 'git-safety'" size="sm" variant="outline" color="secondary" :disabled="!isGit || !snapshotReady" @click="emit('snapshot')">创建快照</SButton>
-                <SButton v-if="card.id === 'frontend-diagnostics' && health" size="sm" variant="outline" color="secondary" :disabled="connecting" @click="emit('scan')">{{ diagnosticNotice ? '立即扫描' : '重新诊断' }}</SButton>
-                <SButton size="sm" variant="ghost" color="secondary" :aria-label="card.action" :title="card.action" @click="emit('navigate', card.page)">
+                <SButton v-if="card.page && card.id === 'ai-harness' && aiLabel" size="sm" :disabled="aiBusy" @click="emit('clients')">{{ aiLabel }}</SButton>
+                <SButton v-if="card.page && card.id === 'git-safety'" size="sm" variant="outline" color="secondary" :disabled="!isGit || !snapshotReady" @click="emit('snapshot')">创建快照</SButton>
+                <SButton v-if="card.page && card.id === 'frontend-diagnostics' && health" size="sm" variant="outline" color="secondary" :disabled="connecting" @click="emit('scan')">{{ diagnosticNotice ? '立即扫描' : '重新诊断' }}</SButton>
+                <SButton size="sm" variant="ghost" color="secondary" :aria-label="card.page ? card.action : '打开' + card.label + '详情'" :title="card.action || card.label"
+                  @click="card.page ? emit('navigate', card.page) : emit('detail', card.id)">
                   <SIcon :icon="navigationIcon('next')" aria-hidden="true" />
                 </SButton>
               </div>
@@ -214,7 +215,6 @@ function snapshotDate(label: string) {
             </details>
           </li>
         </ul>
-        <SButton v-else-if="enabled.length" variant="ghost" @click="emit('navigate', 'tools')">查看已启用工具及状态</SButton>
         <SEmpty v-else size="sm" class="empty"
           :description="plugins.length ? '尚未启用插件' : project ? '尚未读取插件状态' : '可先选择常用工具'">
           <SButton size="sm" variant="outline" color="secondary" @click="emit('preset')">选择岗位预设</SButton>

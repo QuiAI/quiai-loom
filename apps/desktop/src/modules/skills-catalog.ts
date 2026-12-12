@@ -19,12 +19,12 @@ export interface CuratedSkillEntry {
 export const CURATED_SKILLS: CuratedSkillEntry[] = [
   {
     id: 'quiteer-shadow',
-    name: 'Quiteer Shadow 工作流',
+    name: 'Quiteer Loom 工作流',
     author: 'Quiteer Loom',
     trustBadge: '内置原生',
     tokenFootprint: '极低',
     description:
-      '教 Codex 与反重力开局用 shadow-check context 查栈、改后走毫秒级影子诊断、严守宿主只读与防死循环纪律。',
+      '让 AI 通过 Quiteer Loom 了解项目结构，在改动后检查代码，并将诊断数据保存在项目之外。',
     repoUrl: 'https://github.com/TaiAiAc/quiteer-loom',
     source: 'builtin:quiteer-shadow',
     installCommand: '内置直写用户全局 ~/.codex & ~/.gemini & ~/.claude skills',

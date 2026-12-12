@@ -27,6 +27,9 @@ const clients = computed(() => [
 ]);
 const matches = computed(() => filterSkills(scoped.value, scope.value, client.value === 'all' ? '' : client.value, query.value));
 const catalogItems = shallowRef<CatalogItem[]>([]);
+const emptyScope = computed(() => !catalog.value && !loading.value && !error.value && !scoped.value.length);
+const displayName = (name: string) => /^(quiteer-shadow|Quiteer Shadow 工作流)$/i.test(name) ? 'Quiteer Loom 工作流' : name;
+const displaySource = (source: string) => source === 'builtin:quiteer-shadow' ? 'Quiteer Loom 内置' : source;
 const peak = computed(() => matches.value.reduce((max, row) => Math.max(max, row.triggerTokens), 0));
 const scopeName = computed(() => scope.value === 'project' ? '项目影子目录' : '全局');
 let revision = 0;
@@ -56,6 +59,10 @@ async function refresh() {
     if (current !== revision) return;
     entries.value = rows;
     if (!clients.value.some(item => item.value === client.value)) client.value = 'all';
+    if (!scoped.value.length) {
+      const items = await readSkillCatalog(props.projectRoot, scope.value);
+      if (current === revision) catalogItems.value = items;
+    }
   } catch (reason) {
     if (current !== revision) return;
     entries.value = [];
@@ -77,7 +84,7 @@ function toggleCatalog() {
 
 watch(scope, () => {
   resetFilters();
-  if (catalog.value) void refresh();
+  void refresh();
 });
 watch(() => props.projectRoot, root => {
   if (!root) scope.value = 'global';
@@ -135,7 +142,7 @@ async function toggleSkill(row: InstalledSkill) {
   skillJobs.set(key, enabled ? '启用中…' : '停用中…');
   try {
     await setSkillEnabled(props.projectRoot, row, enabled);
-    if (!disposed) emit('notify', row.client + ' · ' + row.name + (enabled ? ' 已启用' : ' 已停用'));
+    if (!disposed) emit('notify', row.client + ' · ' + displayName(row.name) + (enabled ? ' 已启用' : ' 已停用'));
   } catch (reason) {
     if (!disposed) emit('notify', String(reason));
   } finally {
@@ -145,13 +152,13 @@ async function toggleSkill(row: InstalledSkill) {
 
 function remove(row: InstalledSkill) {
   confirmAction({
-    title: '卸载「' + row.name + '」？',
+    title: '卸载「' + displayName(row.name) + '」？',
     message: skillOrigin(row) + ' · ' + row.client + '。将 ' + row.path + ' 移至 Loom 备份目录。' +
       (row.link ? '仅移走链接，保留源文件。' : '保留其他同名副本。'),
     danger: true, confirmLabel: '确认卸载',
   }, row.name, async root => {
     await removeSkill(root, row);
-    return '已移除并备份 ' + row.name + ' · ' + row.client;
+    return '已移除并备份 ' + displayName(row.name) + ' · ' + row.client;
   });
 }
 </script>
@@ -173,7 +180,7 @@ function remove(row: InstalledSkill) {
     <div class="skills-bar">
       <SSegment v-model="scope" size="sm" :list-props="{ 'aria-label': '技能范围' }"
         :items="[{ value: 'global', label: '全局技能', disabled: busy }, { value: 'project', label: '项目技能', disabled: busy || !projectRoot }]" />
-      <div v-if="!catalog" class="skills-actions">
+      <div v-if="!catalog" class="skill-filters">
         <SSelect v-model="client" size="sm" :items="clients" :trigger-props="{ 'aria-label': '筛选客户端' }" />
         <SInput v-model="query" class="skill-query" size="sm" clearable placeholder="搜索名称、来源或路径"
           :control-props="{ 'aria-label': '搜索已安装技能' }" />
@@ -184,7 +191,11 @@ function remove(row: InstalledSkill) {
     <p v-else-if="scope === 'project'" class="skills-note">
       项目目录只读。精选安装仅写入此项目的影子目录，客户端在原项目中不会自动加载这些副本。
     </p>
-    <template v-if="catalog">
+    <div v-if="emptyScope" class="skills-empty">
+      <h2>已安装 · 0</h2>
+      <p>当前范围尚未安装技能，可从下方精选技能开始。</p>
+    </div>
+    <template v-if="catalog || emptyScope">
       <p v-if="loading" role="status">正在检查安装位置…</p>
       <div v-else-if="catalogItems.length" class="skills-meta">
         <h2>精选技能 · {{ scopeName }}</h2>
@@ -208,11 +219,11 @@ function remove(row: InstalledSkill) {
           </header>
           <p>{{ item.skill.description }}</p>
           <footer>
-            <small>{{ item.skill.source }} · {{ item.skill.trustBadge }}</small>
+            <small>{{ displaySource(item.skill.source) }} · {{ item.skill.trustBadge }}</small>
             <div v-for="row in managedCopies(item)" :key="row.id" class="skills-bar">
               <small :title="row.path">{{ row.client }}{{ row.link ? ' · 链接' : '' }}</small>
               <div v-if="row.manageable" class="skills-actions">
-                <SSwitch size="sm" :control-props="{ 'aria-label': row.client + ' ' + row.name }" :model-value="row.enabled !== false"
+                <SSwitch size="sm" :control-props="{ 'aria-label': row.client + ' ' + displayName(row.name) }" :model-value="row.enabled !== false"
                   :disabled="busy || !!job(row.name)" @update:model-value="toggleSkill(row)" />
                 <SButton size="sm" variant="ghost" color="destructive" :disabled="busy || !!job(row.name)" @click="remove(row)">卸载</SButton>
               </div>
@@ -235,9 +246,9 @@ function remove(row: InstalledSkill) {
       <ul v-else-if="matches.length" class="skills-list">
         <li v-for="row in matches" :key="row.id" class="skills-row">
           <div class="skills-info">
-            <div class="skills-line"><h3>{{ row.name }}</h3><span>{{ row.client }} · {{ skillOrigin(row) }}</span></div>
+            <div class="skills-line"><h3>{{ displayName(row.name) }}</h3><span>{{ row.client }} · {{ skillOrigin(row) }}</span></div>
             <code :title="row.path">{{ row.path }}</code>
-            <small>{{ row.source || '来源未登记' }} · {{ skillAccess(row) }}{{ row.enabled === false ? ' · 已停用' : '' }}</small>
+            <small>{{ displaySource(row.source) || '来源未登记' }} · {{ skillAccess(row) }}{{ row.enabled === false ? ' · 已停用' : '' }}</small>
             <small v-if="row.dependents?.length">请先停用 {{ row.dependents.join('、') }} 的链接</small>
           </div>
           <div class="skills-estimate">
@@ -246,10 +257,10 @@ function remove(row: InstalledSkill) {
           </div>
           <div class="skills-end">
             <template v-if="row.manageable">
-              <SSwitch size="sm" :model-value="row.enabled !== false" :control-props="{ 'aria-label': row.client + ' ' + row.name }"
+              <SSwitch size="sm" :model-value="row.enabled !== false" :control-props="{ 'aria-label': row.client + ' ' + displayName(row.name) }"
                 :disabled="busy || !!job(row.name)" @update:model-value="toggleSkill(row)" />
               <SButton size="sm" variant="ghost" color="destructive" :disabled="busy || !!job(row.name)"
-                :aria-label="'卸载 ' + row.client + ' 的 ' + row.name" @click="remove(row)">
+                :aria-label="'卸载 ' + row.client + ' 的 ' + displayName(row.name)" @click="remove(row)">
                 {{ job(row.name) || '卸载' }}
               </SButton>
             </template>
@@ -260,7 +271,6 @@ function remove(row: InstalledSkill) {
       <div v-else-if="!error" class="skills-empty">
         <SEmpty size="sm" :description="scoped.length ? '没有符合筛选条件的技能。' : '此范围暂未发现已安装技能。'" />
         <SButton v-if="scoped.length" variant="outline" size="sm" @click="resetFilters">清除筛选</SButton>
-        <SButton v-else variant="outline" size="sm" @click="toggleCatalog">浏览精选技能</SButton>
       </div>
     </template>
   </section>
@@ -293,7 +303,9 @@ function remove(row: InstalledSkill) {
   overflow-wrap: anywhere;
 }
 .skills-note, .skills-line span { font-size: 13px; }
-.skill-query { width: 220px; max-width: 100%; }
+.skill-filters { display: grid; grid-template-columns: minmax(120px, 2fr) minmax(170px, 3fr); align-items: center; gap: 8px; width: min(100%, 400px); }
+.skill-filters > * { min-width: 0; width: 100%; }
+@container skills (max-width: 650px) { .skill-filters { width: 100%; } }
 .skills-library :is(.skills-tile,.skills-list) {
   background: var(--loom-surface);
   border: 1px solid var(--loom-border);
@@ -317,7 +329,7 @@ function remove(row: InstalledSkill) {
 .skills-catalog { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; }
 .skills-tile { padding: 15px; display: grid; gap: 9px; grid-template-rows: auto 1fr auto; }
 .skills-tile p { font-size: 13px; line-height: 1.6; color: var(--loom-detail); }
-.skills-empty { display: grid; justify-items: center; gap: 8px; padding: 32px 8px; }
+.skills-empty { display: grid; justify-items: center; gap: 8px; padding: 24px; border: 1px dashed var(--loom-border); border-radius: 10px; text-align: center; }
 @container skills (max-width: 580px) {
   .skills-row { grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
   .skills-estimate { grid-row: 2; display: flex; flex-wrap: wrap; }

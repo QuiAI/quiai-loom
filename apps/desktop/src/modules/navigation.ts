@@ -6,9 +6,8 @@ export const mainTabs = [
   { id: 'cockpit', label: '监控' },
 ];
 export const monitorTabs = [
-  { id: 'cockpit', label: 'AI 驾驶舱' },
-  { id: 'runtime', label: '服务与插件状态', keywords: '运行态' },
-  { id: 'history', label: '操作记录' },
+  { id: 'cockpit', label: '驾驶舱' },
+  { id: 'runtime', label: '服务与插件运行态', keywords: '运行态' },
 ];
 export function sectionFor(id: string) {
   if (id === 'feishu-cli' || id.startsWith('sources-')) return 'library';

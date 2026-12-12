@@ -8,11 +8,13 @@ import LibrarySourceDialog from './LibrarySourceDialog.vue';
 import type { ConfirmationRequest } from './ConfirmActionDialog.vue';
 import type { SourcePage } from '../modules/source-pages';
 import { filterSourceRows, localSourceOwner, sourceBrowserData, sourceKinds, type SourceRow } from '../modules/source-browser';
+import { desktopRead } from '../modules/desktopRead';
 import { globalSources } from '../services/globalSources';
 import { isTauriRuntime, openWorkspaceSourceLink, type RegisteredWorkspace, type WorkspaceSourceItem } from '../composables/useShadowBridge';
 
 const props = defineProps<{
   page?: SourcePage;
+  projectRoot: string;
   workspaces: RegisteredWorkspace[];
   ready: boolean;
   error: string;
@@ -56,12 +58,11 @@ async function reload() {
   loading.value = true;
   libraryError.value = '';
   try {
-    const result = await globalSources({ action: 'list', all: true });
+    const result = await desktopRead(globalSources({ action: 'list', all: true }), '资料库暂时无法连接，请刷新重试。');
     if (id === requestId) library.value = result.entries;
-  } catch (reason) {
+  } catch {
     if (id !== requestId) return;
-    library.value = [];
-    libraryError.value = reason instanceof Error ? reason.message : String(reason);
+    libraryError.value = '资料库暂时无法连接，请刷新重试。';
   } finally {
     if (id === requestId) loading.value = false;
   }
@@ -185,7 +186,8 @@ function remove(row: SourceRow) {
     </SCard>
     <SEmpty v-else-if="ready && !loading && !error && !libraryError" size="sm"
       :description="search || scope !== 'all' ? '没有匹配的资料，请调整筛选条件。' : '暂无资料，可点击「+ 添加链接」登记。'" />
-    <LibrarySourceDialog v-if="editor" v-bind="editor" :workspaces="workspaces" :kinds="page?.kinds"
+    <slot name="tasks" />
+    <LibrarySourceDialog v-if="editor" :project-root="projectRoot" v-bind="editor" :workspaces="workspaces" :kinds="page?.kinds"
       @close="editor = undefined" @saved="saved" />
   </section>
 </template>

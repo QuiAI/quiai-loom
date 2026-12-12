@@ -26,8 +26,8 @@ const emit = defineEmits<{
 
 const { mode, setMode } = useTheme('DesktopSettings');
 const themes = [
-  { id: 'light', label: 'Geist Light', icon: 'lucide:sun' },
-  { id: 'dark', label: 'Geist Dark', icon: 'lucide:moon' },
+  { id: 'light', label: '浅色', icon: 'lucide:sun' },
+  { id: 'dark', label: '深色', icon: 'lucide:moon' },
   { id: 'auto', label: '跟随系统', icon: 'lucide:panels-top-left' },
 ] as const;
 const shortcut = /Macintosh/i.test(navigator.userAgent) ? '⌘ K' : 'Ctrl+K';
@@ -117,7 +117,7 @@ onMounted(async () => {
       <SCard :scrollable="false" class="loom-settings-group">
         <dl class="loom-settings-paths">
           <dt>默认缓存目录</dt>
-          <dd><code>~/.cache/shadow-toolchain</code></dd>
+          <dd><code>~/.cache/quiteer-loom</code></dd>
           <dt>默认配置目录</dt>
           <dd><code>~/.config/quiteer-loom</code></dd>
           <template v-if="stats">

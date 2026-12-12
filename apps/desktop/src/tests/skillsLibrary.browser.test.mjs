@@ -20,6 +20,7 @@ test('background installation leaves navigation available and local copies suppo
     const local = { id: 'a'.repeat(64), name: ids[1], scope: 'global', origin: 'global', client: 'Claude Code',
       path: '/fixture/local', source: '', manageable: true, enabled: true, removable: false, alwaysOnTokens: 1, triggerTokens: 2 };
     let installed = [local];
+    window.clearSkills = () => { installed = []; };
     window.writes = [];
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
@@ -71,4 +72,14 @@ test('background installation leaves navigation available and local copies suppo
   await button('确认卸载').click();
   await local.getByRole('button', { name: '安装', exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.writes), ['install', 'disable', 'detach']);
+  await page.evaluate(() => window.clearSkills());
+  await button('返回已安装').click();
+  await page.locator('.skills-library').getByRole('button', { name: '刷新', exact: true }).click();
+  await page.getByText('已安装 · 0').waitFor();
+  await page.locator('.skills-tile').filter({ hasText: 'Quiteer Loom 工作流' }).waitFor();
+  assert.doesNotMatch(await page.locator('.skills-library').innerText(), /quiteer-shadow|shadow-check|Quiteer Shadow/i);
+  await page.setViewportSize({ width: 900, height: 580 });
+  const filter = await page.getByLabel('筛选客户端').boundingBox();
+  const search = await page.getByLabel('搜索已安装技能').boundingBox();
+  assert.ok(Math.abs(filter.y - search.y) < 8);
 });

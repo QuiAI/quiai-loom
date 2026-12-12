@@ -12,7 +12,7 @@ export function useAutoHarness(project: Ref<string>, disabled: Ref<string>, enab
   let timer: ReturnType<typeof setTimeout> | undefined;
   let queue = Promise.resolve();
   let latest = 0;
-  function run(action: 'status' | 'connect' | 'on' | 'off' | 'sync') {
+  function run(action: 'connect' | Parameters<typeof configureHarness>[0]) {
     if (!isTauriRuntime() || !enabled.value) return;
     const target = project.value.trim();
     if (!target) return;

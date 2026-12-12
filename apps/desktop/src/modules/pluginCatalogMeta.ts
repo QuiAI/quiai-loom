@@ -13,7 +13,7 @@ interface CatalogMeta {
   primaryAction?: string;
 }
 export const pluginCatalogMeta: Readonly<Record<string, CatalogMeta>> = {
-  'quiteer-plugin-feishu-tables': { surface: 'tab', label: '飞书 CLI', page: 'feishu-cli', primaryAction: '打开飞书 CLI', keywords: '飞书表格 飞书任务 lark-cli' },
+  'quiteer-plugin-feishu-tables': { surface: 'tab', label: '飞书', page: 'feishu-cli', primaryAction: '打开飞书', keywords: '飞书表格 飞书任务 lark-cli' },
   'lanhu-design': { surface: 'tab', label: '蓝湖原型', page: 'sources-lanhu', primaryAction: '查看蓝湖原型' },
   'ai-harness': { surface: 'tab', label: 'AI 接入', page: 'setup', primaryAction: '管理 AI 接入' },
   context7: { surface: 'detail-only', label: 'Context7' },

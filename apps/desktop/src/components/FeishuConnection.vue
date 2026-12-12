@@ -20,7 +20,7 @@ const cliLabel = computed(() => {
   return props.action === 'check' ? '正在检测…' : '等待检测';
 });
 const stepTitle = computed(() => {
-  if (props.progress?.stage === 'install') return '正在安装飞书 CLI';
+  if (props.progress?.stage === 'install') return '正在安装飞书组件';
   if (props.progress?.stage === 'setup') return '第一步：在飞书确认创建或选择应用';
   if (props.progress?.stage === 'authorize') return '在飞书确认个人账号授权';
   return '正在检查飞书连接';
@@ -63,14 +63,14 @@ const stepTitle = computed(() => {
     <div class="record-row">
       <div class="section-stack cli-details">
         <div class="inline-group">
-          <strong>飞书 CLI</strong>
+          <strong>飞书组件</strong>
           <span class="muted" role="status">{{ cliLabel }}</span>
         </div>
         <span v-if="installation?.source === 'external'" class="muted cli-path">请通过原安装工具卸载。安装位置为 <code>{{ installation.executable }}</code></span>
       </div>
       <div class="inline-group">
-        <SButton v-if="installation === null || session.cliInstalled === false" size="sm" variant="outline" :disabled="!!action" @click="$emit('install')">安装飞书 CLI</SButton>
-        <SButton v-if="installation && installation.source !== 'external'" size="sm" variant="outline" :disabled="!!action" @click="$emit('uninstall')">卸载飞书 CLI</SButton>
+        <SButton v-if="installation === null || session.cliInstalled === false" size="sm" variant="outline" :disabled="!!action" @click="$emit('install')">安装飞书组件</SButton>
+        <SButton v-if="installation && installation.source !== 'external'" size="sm" variant="outline" :disabled="!!action" @click="$emit('uninstall')">卸载飞书组件</SButton>
         <SButton size="sm" variant="pure" :disabled="!!action" @click="$emit('check')">重新检测</SButton>
       </div>
     </div>

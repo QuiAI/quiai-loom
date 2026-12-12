@@ -114,6 +114,18 @@ export async function connectPluginDaemon(workspace: ShadowWorkspace): Promise<I
   throw new PluginError('PLUGIN_RUNTIME_UNAVAILABLE', 'Could not connect to the workspace daemon.');
 }
 
+// Only repeat graph reads and cache builds. Never replay configuration changes.
+export async function reconnectGraph<T extends { ok: boolean; code?: string }>(invoke: () => Promise<T>): Promise<T> {
+  try {
+    const reply = await invoke();
+    if (reply.ok || reply.code !== 'PLUGIN_TIMEOUT') return reply;
+  } catch (error) {
+    if (!(error instanceof Error) || !/IPC connection closed|IPC request .*timed out|ECONNRESET|EPIPE|ECONNREFUSED|Could not connect to the workspace daemon/.test(error.message)) throw error;
+  }
+  await delay(350);
+  return invoke();
+}
+
 export async function pluginCli(argv: string[]): Promise<number> {
   let result: PluginCommandResult<PluginCommandName>;
   try {
@@ -130,8 +142,15 @@ export async function pluginCli(argv: string[]): Promise<number> {
       }
       params.value = input.replace(/\r?\n$/, '');
     }
-    const client = await connectPluginDaemon(new ShadowWorkspace(projectRoot));
-    result = await client.call('plugin_command', params, 310_000);
+    const workspace = new ShadowWorkspace(projectRoot);
+    const graph = params.command === 'plugin_cli' && params.id === 'graphify' &&
+      ['build', 'query', 'god-nodes'].includes(params.args?.[0] ?? '');
+    const invoke = async () => {
+      const client = await connectPluginDaemon(workspace);
+      return client.call<PluginCommandResult<PluginCommandName>>('plugin_command', params,
+        graph && params.args?.[0] === 'build' ? 435_000 : 310_000);
+    };
+    result = graph ? await reconnectGraph(invoke) : await invoke();
   } catch (error) {
     result = pluginFailure(error);
   }

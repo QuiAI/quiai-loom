@@ -20,7 +20,7 @@ function previewCatalog(descriptors: PreviewDescriptor[]) {
     if (manifest.configSchema) schemas.set(manifest.id, [...manifest.configSchema]);
     const enabled = ['quiteer-plugin-feishu-tables','lanhu-design','ai-harness','graphify'].includes(manifest.id);
     const plugin: MarketplacePlugin = {
-      id: manifest.id, name: manifest.name, description: manifest.description, version: manifest.version,
+      id: manifest.id, name: manifest.id === 'quiteer-plugin-feishu-tables' ? '飞书' : manifest.name, description: manifest.description, version: manifest.version,
       category: manifest.category, mode: manifest.runtimeMode, icon: 'lucide:layers', enabled,
       recommended: manifest.recommendedForStacks.includes('vue'), status: enabled ? 'idle' : 'disabled',
       latestMs: null, p50Ms: null, cacheBytes: 0, doctor: [],
@@ -108,6 +108,7 @@ function createWorkspace(projectRoot: string, catalog: ReturnType<typeof preview
 
 function setEnabled(plugin: PluginEntry, enabled: boolean) {
   plugin.enabled = enabled;
+  if (!enabled) plugin.statusDetail = undefined;
   plugin.status = !enabled ? 'disabled' : plugin.doctor.some(c => c.status === 'missing') ? 'degraded' : 'idle';
 }
 

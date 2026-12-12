@@ -38,7 +38,6 @@ try {
   assert.equal(await nav.getByRole('button', { name: /飞书/ }).count(), 0);
   const children = page.getByRole('group', { name: '页面导航' });
   const library = nav.getByRole('button', { name: '资料', exact: true });
-  const cli = page.getByRole('button', { name: '连接与账号设置' });
   assert.equal(await page.getByRole('combobox', { name: '选择仓库' }).count(), 0);
   await page.getByRole('heading', { name: '待办队列' }).waitFor();
   await choose('Apple / Apple-web');
@@ -60,10 +59,28 @@ try {
     await page.getByText('Apple ' + kinds[0], { exact: true }).waitFor();
     assert.deepEqual((await page.locator('table strong').allTextContents()).sort(),
       ['Apple', 'Pear'].flatMap(owner => kinds.map(kind => owner + ' ' + kind)).sort());
-    assert.equal(await page.getByRole('heading', { name: '飞书账号' }).count(), 0);
+    assert.equal(await page.getByRole('heading', { name: '飞书账号' }).count(), name === '飞书资料' ? 1 : 0);
     await page.getByRole('button', { name: '+ 添加链接' }).click();
     await page.locator('#library-label').waitFor();
-    await page.getByText('全局可见', { exact: true }).waitFor();
+    await page.getByText('仅允许读取已选项目，不含回填。新增项目需重新选择。').waitFor();
+    await page.getByText('仅在所选范围可见', { exact: true }).waitFor();
+    if (name === '接口文档') {
+      await page.evaluate(() => {
+        window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+          if (command === 'global_sources') window.savedLink = JSON.parse(args.requestJson).entry;
+          return JSON.stringify({ ok: true, result: { entries: [] } });
+        } };
+      });
+      await page.locator('#library-label').fill('接口');
+      await page.locator('#library-url').fill('https://example.invalid/api');
+      await page.getByRole('button', { name: '保存链接' }).click();
+      await page.waitForFunction(() => window.savedLink);
+      const saved = await page.evaluate(() => { delete window.__TAURI_INTERNALS__; return window.savedLink; });
+      assert.equal(saved.global, false);
+      assert.deepEqual(saved.groups, ['Apple']);
+      assert.deepEqual(saved.agentGroups, [{ id: 'Apple', projects: ['/tmp/Apple'] }]);
+      assert.deepEqual(saved.agentProjects, []);
+    }
     await page.getByRole('button', { name: '取消', exact: true }).click();
     if (name === '其他') {
       await page.getByRole('combobox', { name: '筛选资料工作区' }).click();
@@ -101,19 +118,12 @@ try {
   await children.getByRole('button', { name: '飞书资料' }).click();
   await page.getByText('Pear feishu-table', { exact: true }).waitFor();
   assert.match(await current.textContent(), /Apple/);
-  await cli.click();
-  await page.getByRole('heading', { name: '飞书 CLI', exact: true }).waitFor();
-  assert.equal(await cli.getAttribute('aria-expanded'), 'true');
   await page.getByRole('heading', { name: '飞书账号' }).waitFor();
-  assert.equal(await page.getByLabel('搜索资料源').count(), 1);
-  await page.getByRole('button', { name: '收起设置' }).click();
-  await page.getByText('Pear feishu-table', { exact: true }).waitFor();
-  assert.equal(await cli.getAttribute('aria-expanded'), 'false');
-  await cli.click();
-  await page.getByRole('heading', { name: /^飞书任务/ }).waitFor();
+  assert.equal(await page.getByLabel('搜索飞书任务').count(), 0);
   await page.evaluate(() => {
     window.__TAURI_INTERNALS__ = {
       invoke: async (cmd, data) => {
+        if (cmd === 'get_feishu_session_status') return JSON.stringify({ loggedIn: true });
         if (cmd !== 'feishu_tasks_read') throw new Error('unexpected bridge command ' + cmd);
         const task = { task_guid: 'row-1', task_id: 'T01', title: '任务弹窗测试', tasklists: [], status: 'open' };
         return JSON.stringify({ ok: true, data: data.action === 'list' ? { tasks: [task], tasklists: [] }
@@ -122,6 +132,7 @@ try {
       },
     };
   });
+  await page.getByRole('button', { name: '重新检测', exact: true }).click();
   await page.getByRole('button', { name: '立即同步' }).click();
   const taskTitle = page.getByRole('button', { name: '任务弹窗测试', exact: true });
   await taskTitle.waitFor();
@@ -181,14 +192,16 @@ try {
   assert.equal(await palette.isVisible(), true);
   assert.equal(await commandSearch.getAttribute('aria-activedescendant'), null);
   await commandSearch.fill('操作记录');
+  assert.equal(await palette.getByRole('option').count(), 0);
+  await commandSearch.fill('工作区管理');
   await commandSearch.press('ArrowDown');
   await commandSearch.press('Enter');
   await palette.waitFor({ state: 'hidden' });
-  await page.getByRole('heading', { name: '操作记录', exact: true }).waitFor();
+  await page.getByRole('heading', { name: '工作区配置', exact: true }).waitFor();
   await nav.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByRole('button', { name: /Geist Light/ }).click();
+  await page.getByRole('button', { name: /浅色/ }).click();
   await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--loom-panel').trim() === '#fff');
-  await page.getByRole('button', { name: /Geist Dark/ }).click();
+  await page.getByRole('button', { name: /深色/ }).click();
   await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--loom-panel').trim() === '#0a0a0a');
   await page.getByRole('switch', { name: '全局命令快捷键' }).click();
   await page.keyboard.press('Control+k');
@@ -217,7 +230,7 @@ try {
     await freshNav.getByRole('button', { name:'设置', exact:true }).click();
     await fresh.getByRole('button', { name:'重新引导' }).click();
     await onboarding.getByRole('button', { name:'测试验收' }).click();
-    const preview = '将启用 飞书 CLI · 蓝湖原型' + (hasPortRadar ? ' · 端口雷达' : '');
+    const preview = '将启用 飞书 · 蓝湖原型' + (hasPortRadar ? ' · 端口雷达' : '');
     await onboarding.getByText(preview, { exact: true }).waitFor();
     await onboarding.getByRole('button', { name:'先以最小工作台进入' }).click();
     await fresh.reload();

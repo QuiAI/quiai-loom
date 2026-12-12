@@ -490,7 +490,7 @@ export class PluginMarket {
       if (command === 'plugin_list') {
         const list = this.runtime.list(stacksFor(this.workspace.paths.projectRoot));
         const graph = list.find(item => item.manifest.id === 'graphify');
-        if (graph) {
+        if (graph?.enabled) {
           const stacks: Set<string> | undefined = await import(new URL('../../../plugins/graphify/src/market.mjs', import.meta.url).href)
             .then(module => module.graphifyStacks(this.workspace.paths.projectRoot)).catch(() => undefined);
           graph.matchedStacks = graph.manifest.recommendedForStacks.filter(stack => graph.matchedStacks.includes(stack) || stacks?.has(stack));

@@ -66,6 +66,7 @@ test('desktop startup always offers a way out of a stalled or failed launch', { 
     await page.getByText('本地服务已连接').first().waitFor();
     await page.evaluate(() => {
       window.starts = [];
+      window.attempts = 0;
       const running = new Set();
       window.__TAURI_INTERNALS__ = {
         async invoke(command, { projectRoot, background } = {}) {
@@ -75,6 +76,7 @@ test('desktop startup always offers a way out of a stalled or failed launch', { 
             running.add(projectRoot);
           }
           if (command === 'query_daemon_health') {
+            if (projectRoot === '/base' && ++window.attempts < 3) throw new Error('starting');
             if (!running.has(projectRoot)) throw new Error('offline');
             return JSON.stringify({ ok: true, result: { pid: projectRoot === '/im' ? 33 : 22,
               projectRoot, projectHash: 'fixture', engines: { lint: { status: 'ready', detail: '' },
@@ -87,6 +89,8 @@ test('desktop startup always offers a way out of a stalled or failed launch', { 
     await page.getByRole('button', { name: /切换项目/ }).click();
     await page.locator('.project-menu').getByText('重新连接').click();
     await page.getByText('已手动停止', { exact: false }).first().waitFor();
+    await page.waitForFunction(() => window.attempts >= 3);
+    await page.locator('.loom-status-dot[data-active=true]').waitFor();
     await page.locator('.record-row').filter({ hasText: '已手动停止' }).getByRole('button', { name: '重新连接', exact: true }).click();
     await page.locator('.record-row').filter({ hasText: '/im' }).getByText('本地服务已连接').waitFor();
     await page.getByRole('main').getByRole('button', { name: '其他组', exact: true }).click();
@@ -94,6 +98,27 @@ test('desktop startup always offers a way out of a stalled or failed launch', { 
     assert.deepEqual(await page.evaluate(() => window.starts), [
       ['/base', false], ['/im', true], ['/contacts', true], ['/im', false],
     ]);
+  });
+
+  await t.test('a stalled library read times out and refresh can recover', async t => {
+    const page = await open(t);
+    await page.goto(url);
+    const library = page.getByRole('button', { name: '资料', exact: true });
+    await library.waitFor();
+    await page.evaluate(() => {
+      window.__TAURI_INTERNALS__ = { invoke: async command => {
+        if (command === 'global_sources' && !window.online) return new Promise(() => {});
+        return JSON.stringify({ ok: true, result: { entries: [] } });
+      } };
+    });
+    await library.click();
+    await page.getByText('正在读取资料…').waitFor();
+    await page.clock.fastForward(6500);
+    await page.getByText(/资料库暂时无法连接/).waitFor();
+    assert.equal(await page.getByText('正在读取资料…').count(), 0);
+    await page.evaluate(() => { window.online = true; });
+    await page.getByRole('button', { name: '刷新资料库' }).click();
+    await page.getByText(/暂无资料/).waitFor();
   });
 
   await t.test('long AI config paths wrap without widening the desktop or changing JSON', async t => {

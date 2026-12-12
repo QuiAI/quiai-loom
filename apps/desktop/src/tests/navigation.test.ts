@@ -6,7 +6,7 @@ import { usePluginMarketplace } from '../composables/usePluginMarketplace';
 test('legacy destinations keep their primary section', () => {
   assert.deepEqual(mainTabs.map(tab => tab.label), ['工作台', '待办', '资料', '工具', '监控']);
   for (const id of ['sources-feishu', 'sources-other', 'feishu-cli']) assert.equal(sectionFor(id), 'library');
-  for (const id of ['runtime', 'cockpit', 'history']) assert.equal(sectionFor(id), 'cockpit');
+  for (const id of ['runtime', 'cockpit']) assert.equal(sectionFor(id), 'cockpit');
   for (const id of ['setup', 'skills-hub', 'plugins-hub', 'plugin/custom']) assert.equal(sectionFor(id), 'tools');
 });
 

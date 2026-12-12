@@ -331,6 +331,7 @@ watch(() => result.value?.source, (source, previous) => {
     <details v-if="operationErrors.length === 1 && !detailsPlugin && operationErrors[0] !== pluginMessage(operationErrors[0])">
       <summary>查看技术详情</summary>{{ operationErrors[0] }}
     </details>
+    <SButton v-if="!busy && !result && operationErrors.length" size="sm" @click="refresh()">重新读取插件</SButton>
     <p v-if="busy && !result" role="status">正在读取插件目录…</p>
     <template v-if="result">
       <template v-if="!runtime">

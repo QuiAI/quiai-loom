@@ -135,7 +135,7 @@ export async function diagnose(cwd, signal) {
 
 export async function extract(engine, project, stage, signal) {
   const { code, stdout, stderr } = await run(engine.executable,
-    [...engine.prefix, '-BP', BRIDGE, 'build', project], stage, signal, 240_000);
+    [...engine.prefix, '-BP', BRIDGE, 'build', project], stage, signal, 420_000);
   if (code !== 0) {
     throw new GraphifyError('PLUGIN_CALL_FAILED', 'Graphify code-only build failed.',
       { exitCode: code, diagnostic: (stderr.trim() || stdout.trim()).slice(-2400) });
