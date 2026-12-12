@@ -1,4 +1,5 @@
 import { projectMarkers } from './useShadowBridge';
+import { pinLimit } from '../modules/navigation';
 import { marketState } from '../modules/pluginMarketplace';
 import { globalPluginMode } from '@shadow/protocol';
 import { computed, shallowRef, watch } from 'vue';
@@ -37,11 +38,12 @@ export function usePluginMarketplace(projectRoot: () => string | undefined, api 
   });
   function arrange(id: string, action: TabArrangement) {
     if (action === 'pin') {
+      if (!pins.value.includes(id) && pins.value.length >= pinLimit) return;
       pins.value = pins.value.includes(id) ? pins.value.filter(p => p !== id) : [id, ...pins.value];
       return;
     }
     const pinned = pins.value.includes(id);
-    const list = sortedTabs.value.filter(t => !t.id.startsWith('sources-') && pins.value.includes(t.id) === pinned).map(t => t.id);
+    const list = pinned ? [...pins.value] : sortedTabs.value.filter(t => !t.id.startsWith('sources-') && pins.value.includes(t.id) === pinned).map(t => t.id);
     const index = list.indexOf(id);
     const other = index + (action === 'up' ? -1 : 1);
     if (index < 0 || other < 0 || other >= list.length) return;

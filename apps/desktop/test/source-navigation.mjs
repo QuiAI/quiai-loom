@@ -26,34 +26,26 @@ try {
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port);
   const nav = page.getByRole('navigation', { name: '工作台主导航' });
 
-  const scope = page.getByRole('combobox', { name: '选择工作区' });
-  const current = page.getByRole('button', { name: '当前工作区', exact: true });
+  page.setDefaultTimeout(6000);
+  const current = nav.getByRole('button', { name: /切换项目/ });
+  const choose = async name => {
+    await current.click();
+    await page.locator('.project-menu').getByRole('button', { name, exact: true }).click();
+    await current.getByText(name, { exact: true }).waitFor();
+  };
   await current.getByText('全局', { exact: true }).waitFor();
   assert.equal(await page.locator('.loom-topbar [role="combobox"], .loom-topbar .loom-branch').count(), 0);
-  const children = nav.getByRole('group', { name: '资料库子目录' });
-  await children.getByRole('button', { name: '蓝湖原型' }).waitFor();
-  await nav.getByRole('button', { name: '收起资料库' }).click();
-  await children.waitFor({ state: 'hidden' });
-  await nav.getByRole('button', { name: '展开资料库' }).click();
-  await children.getByRole('button', { name: '飞书资料' }).waitFor();
-  assert.deepEqual(await children.getByRole('button').evaluateAll(items => items.map(item => item.getAttribute('aria-label'))),
-    ['飞书资料', '蓝湖原型', '接口文档', '其他']);
-  const cli = nav.getByRole('button', { name: '飞书 CLI', exact: true });
-  await cli.waitFor();
+  assert.equal(await nav.getByRole('button', { name: /飞书/ }).count(), 0);
+  const children = page.getByRole('group', { name: '页面导航' });
+  const library = nav.getByRole('button', { name: '资料', exact: true });
+  const cli = page.getByRole('button', { name: '连接与账号设置' });
   assert.equal(await page.getByRole('combobox', { name: '选择仓库' }).count(), 0);
   await page.getByRole('heading', { name: '待办队列' }).waitFor();
-  for (const name of ['资料库', '技能库', '插件市场']) {
-    await nav.getByRole('button', { name, exact: true }).click();
-    await page.getByRole('heading', { name: new RegExp('^' + name) }).first().waitFor();
-  }
-  await current.click();
-  await scope.click();
-  await page.getByRole('option', { name: 'Apple / Apple-web', exact: true }).click();
-  await scope.getByText('Apple / Apple-web', { exact: true }).waitFor();
-  await scope.click();
-  await page.getByRole('option', { name: 'Apple / Apple', exact: true }).click();
-  await current.getByText('Apple / Apple', { exact: true }).waitFor();
-  await nav.getByRole('button', { name: '资料库', exact: true }).click();
+  await choose('Apple / Apple-web');
+  await choose('Apple / Apple');
+  await library.click();
+  assert.deepEqual(await children.getByRole('button').allTextContents(),
+    ['全部资料', '飞书资料', '蓝湖原型', '接口文档', '其他']);
   await page.getByText('Pear api-doc', { exact: true }).waitFor();
   assert.equal(await page.locator('table strong').count(), 12);
   const searchSource = page.getByLabel('搜索资料源');
@@ -78,7 +70,7 @@ try {
       await page.getByRole('option', { name: 'Pear', exact: true }).click();
       assert.deepEqual((await page.locator('table strong').allTextContents()).sort(), kinds.map(kind => 'Pear ' + kind).sort());
       await current.getByText('Apple / Apple', { exact: true }).waitFor();
-      await nav.getByRole('button', { name: '资料库', exact: true }).click();
+      await library.click();
       await page.getByText('Apple feishu-table', { exact: true }).waitFor();
       assert.equal(await page.locator('table strong').count(), 12);
     }
@@ -97,24 +89,26 @@ try {
   await page.getByRole('option', { name: /Pear/ }).click();
   await page.getByText('Pear api-doc', { exact: true }).waitFor();
   assert.equal(await page.getByText('新增接口', { exact: true }).count(), 0);
-  await nav.getByRole('button', { name: '插件市场', exact: true }).click();
+  await nav.getByRole('button', { name: '工具', exact: true }).click();
+  await children.getByRole('button', { name: /^全部插件/ }).click();
   await page.getByRole('region', { name: '插件中心' }).getByRole('heading', { name: /^插件市场/ }).waitFor();
   const hasPortRadar = await page.locator('.marketplace-card').filter({ has: page.getByRole('heading', { name: /端口雷达/ }) }).count() > 0;
   await page.getByRole('button', { name: '刷新插件', exact: true }).click();
   await page.getByRole('heading', { name: '已发现插件 (2)' }).waitFor();
   assert.equal(await page.getByRole('heading', { name: /任务包列表/ }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '管理资料源' }).count(), 0);
-  await nav.getByRole('button', { name: '飞书资料', exact: true }).click();
+  await library.click();
+  await children.getByRole('button', { name: '飞书资料' }).click();
   await page.getByText('Pear feishu-table', { exact: true }).waitFor();
   assert.match(await current.textContent(), /Apple/);
-  await page.getByRole('button', { name: '打开飞书 CLI' }).click();
+  await cli.click();
   await page.getByRole('heading', { name: '飞书 CLI', exact: true }).waitFor();
-  assert.equal(await cli.getAttribute('aria-current'), 'page');
+  assert.equal(await cli.getAttribute('aria-expanded'), 'true');
   await page.getByRole('heading', { name: '飞书账号' }).waitFor();
-  assert.equal(await page.getByLabel('搜索资料源').count(), 0);
-  await page.getByRole('button', { name: '查看飞书资料' }).click();
+  assert.equal(await page.getByLabel('搜索资料源').count(), 1);
+  await page.getByRole('button', { name: '收起设置' }).click();
   await page.getByText('Pear feishu-table', { exact: true }).waitFor();
-  await nav.getByRole('button', { name: '收起资料库' }).click();
+  assert.equal(await cli.getAttribute('aria-expanded'), 'false');
   await cli.click();
   await page.getByRole('heading', { name: /^飞书任务/ }).waitFor();
   await page.evaluate(() => {
@@ -159,7 +153,7 @@ try {
       throw new Error('Unexpected command ' + command);
     };
   });
-  await nav.getByRole('button', { name: '待办队列', exact: true }).click();
+  await nav.getByRole('button', { name: '待办', exact: true }).click();
   await page.getByText('任务2', { exact: true }).waitFor();
   assert.equal(await page.locator('.todo-table tbody tr').count(), 3);
   const todoScope = page.getByRole('combobox', { name: '筛选待办工作区' });
@@ -203,10 +197,7 @@ try {
   await commandSearch.waitFor();
   await page.keyboard.press('Escape');
   await palette.waitFor({ state: 'hidden' });
-  await current.click();
-  await scope.click();
-  await page.getByRole('option', { name: '全局', exact: true }).click();
-  await scope.getByText('全局', { exact: true }).waitFor();
+  await choose('全局');
   await nav.getByRole('button', { name: '工作台', exact: true }).click();
   await page.getByRole('heading', { name: '待办队列' }).waitFor();
   assert.equal(await nav.getByRole('button', { name: 'Git 安全', exact: true }).count(), 0);
@@ -226,11 +217,11 @@ try {
     await freshNav.getByRole('button', { name:'设置', exact:true }).click();
     await fresh.getByRole('button', { name:'重新引导' }).click();
     await onboarding.getByRole('button', { name:'测试验收' }).click();
-    const preview = '侧栏将显示 飞书 CLI · 蓝湖原型' + (hasPortRadar ? ' · 端口雷达' : '');
+    const preview = '将启用 飞书 CLI · 蓝湖原型' + (hasPortRadar ? ' · 端口雷达' : '');
     await onboarding.getByText(preview, { exact: true }).waitFor();
     await onboarding.getByRole('button', { name:'先以最小工作台进入' }).click();
     await fresh.reload();
-    await fresh.getByRole('button', { name: '当前工作区', exact: true }).getByText('首次体验').waitFor();
+    await fresh.getByRole('button', { name: /切换项目/ }).getByText('首次体验').waitFor();
     assert.equal(await onboarding.count(), 0);
     await fresh.getByRole('navigation', { name:'工作台主导航' }).getByRole('button', { name:'设置', exact:true }).click();
     await fresh.getByRole('button', { name:'重新引导' }).click();
@@ -250,7 +241,8 @@ try {
         { id:'ui-fixture', name:'UI Fixture', path:'/tmp/ui-fixture', sources:[] },
       ])));
       await setup.goto('http://127.0.0.1:' + server.httpServer.address().port + '/?project=/tmp/ui-fixture');
-      await setup.getByRole('button', { name: 'AI 接入', exact: true }).click();
+      await setup.getByRole('button', { name: '工具', exact: true }).click();
+      await setup.getByRole('button', { name: 'AI 接入与技能' }).click();
       await setup.getByText('MCP 端点', { exact: true }).click();
       const tools = setup.getByLabel('选择 AI 工具', { exact: true });
       const switches = setup.locator('section.page-content .record-list').getByRole('switch');

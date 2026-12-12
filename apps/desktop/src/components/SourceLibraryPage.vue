@@ -131,6 +131,7 @@ function remove(row: SourceRow) {
       <h1>{{ page?.label ?? '资料库' }}</h1>
       <slot />
     </header>
+    <slot name="account" />
     <div class="source-toolbar">
       <SSelect v-model="scope" size="sm" :items="browser.options" :trigger-props="{ 'aria-label': '筛选资料工作区' }" />
       <SInput v-model="search" size="sm" clearable placeholder="搜索名称、别名、链接或用途"

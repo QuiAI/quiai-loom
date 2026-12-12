@@ -13,6 +13,7 @@ import { catalogIcon, formatBytes, inputType, lanhuLocalOnly, lanhuStorageError,
 
 const props = defineProps<{
   pinned: boolean;
+  pinFull: boolean;
   scopeName: string;
   current: boolean;
   initialView: PluginDetailView;
@@ -209,7 +210,7 @@ function save() {
         <SButton size="sm" :disabled="!plugin.enabled || !!storageError || (isolated && !localOnly)" @click="emit('workspace')">
           {{ localOnly ? '查看本地原型' : metaFor(plugin.id)?.primaryAction ?? '打开工作区' }}
         </SButton>
-        <label v-if="!metaFor(plugin.id)?.page?.startsWith('sources-')" class="marketplace-row">固定到侧栏 <SSwitch size="sm" :model-value="pinned" aria-label="固定到侧栏" @update:model-value="emit('pin')" /></label>
+        <label v-if="!['feishu-cli', 'sources-lanhu'].includes(metaFor(plugin.id)?.page ?? '')" class="marketplace-row">钉选到侧栏 <SSwitch :disabled="!pinned && (pinFull || !plugin.enabled)" size="sm" :model-value="pinned" aria-label="钉选到侧栏" @update:model-value="emit('pin')" /></label>
       </div>
       <section v-if="storageError" class="marketplace-detail-section">
         <SAlert color="warning" title="蓝湖快照需要核对" description="无法安全读取本地快照，请先核对备份。" role="alert" />

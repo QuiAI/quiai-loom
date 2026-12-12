@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { SButton, SIcon, useTheme } from '@vean/ui';
+import { SButton, SIcon, SPopover, useTheme } from '@vean/ui';
 import type { TabArrangement } from '../composables/usePluginMarketplace';
 import SidebarItem from './SidebarItem.vue';
 import DynamicNavTabs from './DynamicNavTabs.vue';
@@ -8,19 +8,24 @@ import { navigationIcon } from './navigationIcons';
 import CommandPalette, { type PaletteCommand } from './CommandPalette.vue';
 import { pluginIcon } from './plugins/pluginIcons';
 
+import { enterPopover } from '../popover-focus';
+import { sectionFor } from '../modules/navigation';
+
 interface NavigationItem {
   id: string;
   label: string;
+  keywords?: string;
   count?: number;
   notice?: string;
 }
 
 const props = defineProps<{
   tabs: NavigationItem[];
-  sourceTabs: NavigationItem[];
+  projects: { value: string; label: string }[];
+  project: string;
+  online: boolean;
   dynamicTabs: NavigationItem[];
   pins: string[];
-  tools: NavigationItem[];
   system: NavigationItem[];
   destinations: NavigationItem[];
   active: string;
@@ -28,16 +33,17 @@ const props = defineProps<{
   shortcutsEnabled: boolean;
   commands: PaletteCommand[];
 }>();
-const emit = defineEmits<{ navigate: [id: string]; execute: [id: string]; arrange: [id: string, action: TabArrangement] }>();
+const emit = defineEmits<{ reconnect: []; select: [value: string]; add: []; navigate: [id: string]; execute: [id: string]; arrange: [id: string, action: TabArrangement] }>();
 
 const { effectiveMode, setMode } = useTheme('DesktopShell');
 const canvas = ref<HTMLElement>();
 watch(() => props.active, () => canvas.value?.scrollTo(0, 0));
 const searching = ref(false);
-const libraryOpen = ref(true);
-watch(() => props.active, id => {
-  if (id === 'library' || id.startsWith('sources-')) libraryOpen.value = true;
-});
+const switching = ref(false);
+function closeMenu() {
+  switching.value = false;
+  expanded.value = false;
+}
 const shortcutLabel = /Macintosh/i.test(navigator.userAgent) ? '⌘ K' : 'Ctrl+K';
 const compactKey = 'quiteer-loom:compact-sidebar';
 const compact = ref(localStorage.getItem(compactKey) === 'true');
@@ -61,7 +67,7 @@ function toggleSidebar() {
 }
 
 function navigate(id: string) {
-  if (id === 'library') libraryOpen.value = true;
+  switching.value = false;
   expanded.value = false;
   emit('navigate', id);
 }
@@ -69,7 +75,7 @@ function navigate(id: string) {
 const commands = computed<PaletteCommand[]>(() => [
   ...props.commands.filter(item => item.group === '快捷操作'),
   ...props.destinations.map((item): PaletteCommand => ({
-    ...item, id: 'page:' + item.id, group: '切换页面', icon: 'lucide:panels-top-left', keywords: item.id,
+    ...item, id: 'page:' + item.id, group: '切换页面', icon: 'lucide:panels-top-left', keywords: [item.id, item.keywords].join(' '),
   })),
   ...props.commands.filter(item => item.group !== '快捷操作'),
 ]);
@@ -87,7 +93,7 @@ function shortcuts(event: KeyboardEvent) {
   if (!props.shortcutsEnabled || event.defaultPrevented || event.isComposing || !(event.ctrlKey || event.metaKey)
     || event.key.toLowerCase() !== 'k' || document.querySelector('[aria-modal="true"], dialog[open]')) return;
   event.preventDefault();
-  expanded.value = false;
+  closeMenu();
   searching.value = true;
 }
 
@@ -111,30 +117,31 @@ onUnmounted(() => {
           <span class="loom-brand-name">Quiteer Loom</span>
         </SButton>
       </div>
+      <SPopover placement="bottom-start" v-model:open="switching">
+        <template #trigger>
+          <SButton class="project-switch" variant="outline" size="sm" :title="project" :aria-label="'切换项目 · ' + project"
+            @keydown.tab="enterPopover">
+            <span class="loom-status-dot" :data-active="online" />
+            <span v-if="!collapsed" class="project-label">{{ project }}</span>
+            <SIcon v-if="!collapsed" :icon="navigationIcon('next')" />
+          </SButton>
+        </template>
+        <div class="project-menu">
+          <SButton v-for="item in projects" :key="item.value" :title="item.value" variant="ghost" size="sm"
+            @click="closeMenu(); emit('select', item.value)">{{ item.label }}</SButton>
+          <SButton v-if="online" variant="ghost" size="sm" @click="closeMenu(); emit('reconnect')">重新连接</SButton>
+          <SButton variant="outline" size="sm" @click="closeMenu(); emit('add')">添加新目录</SButton>
+          <SButton variant="ghost" size="sm" @click="navigate('workspaces')">工作区管理</SButton>
+        </div>
+      </SPopover>
       <div class="loom-sidebar-scroll">
         <div class="loom-nav-group" role="group" aria-label="常用功能">
-          <template v-for="item in tabs" :key="item.id">
-            <template v-if="item.id === 'library' && sourceTabs.length">
-              <div class="library-parent">
-                <SidebarItem :item="item" :active="active" @navigate="navigate" />
-                <SButton v-if="!collapsed" size="xs" variant="ghost" :aria-expanded="libraryOpen"
-                  :aria-label="libraryOpen ? '收起资料库' : '展开资料库'" aria-controls="library-pages"
-                  @click="libraryOpen = !libraryOpen">
-                  <SIcon :icon="navigationIcon('next')" aria-hidden="true" />
-                </SButton>
-              </div>
-              <div v-show="libraryOpen || collapsed" id="library-pages" role="group" aria-label="资料库子目录">
-                <SidebarItem v-for="page in sourceTabs" :key="page.id" :item="page" :active="active" @navigate="navigate" />
-              </div>
-            </template>
-            <SidebarItem v-else :item="item" :active="active" @navigate="navigate" />
-          </template>
+          <SidebarItem v-for="item in tabs" :key="item.id" :item="item" :active="sectionFor(active)" @navigate="navigate" />
         </div>
-        <div v-if="dynamicTabs.length || tools.length" class="loom-nav-group" role="group" aria-label="工具">
-          <div class="loom-nav-heading">工具</div>
-          <DynamicNavTabs v-if="dynamicTabs.length" :tabs="dynamicTabs" :active="active" :pins="pins"
+        <div v-if="dynamicTabs.length" class="loom-nav-group" role="group" aria-label="已钉选">
+          <div class="loom-nav-heading">已钉选</div>
+          <DynamicNavTabs :tabs="dynamicTabs" :active="active" :pins="pins"
             @navigate="navigate" @arrange="(id, action) => emit('arrange', id, action)" />
-          <SidebarItem v-for="item in tools" :key="item.id" :item="item" :active="active" @navigate="navigate" />
         </div>
       </div>
       <div class="loom-nav-group loom-nav-bottom">

@@ -17,7 +17,6 @@ import { pluginIcon } from './plugins/pluginIcons';
 
 const props = defineProps<{
   project: string;
-  workspace?: string;
   diagnosticNotice: string;
   checkError: string;
   health: DaemonHealthResult | null;
@@ -43,8 +42,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   navigate: [tab: string];
   preset: []; detail: [id: string];
-  pick: [];
-  connect: [];
   recheck: [];
   snapshot: [];
   scan: []; clients: []; recover: [id: string];
@@ -76,8 +73,6 @@ const pluginStates = computed(() => enabled.value.map(plugin => {
 }));
 const tools = computed(() => pluginStates.value.flatMap(card => card.page ? [{ ...card, page: card.page }] : []));
 const issues = computed(() => pluginStates.value.filter(card => card.state.attention));
-const projectLabel = computed(() => props.workspace && props.workspace !== props.project
-  ? props.workspace + ' / ' + props.project : props.project);
 const feishuCount = computed(() => props.sources.filter(s => s.kind === 'feishu-table').length);
 const lanhuSources = computed(() => props.sources.filter(s => s.kind === 'lanhu'));
 const lanhu = ref<{ pages: number; failed: number }>();
@@ -150,24 +145,11 @@ function snapshotDate(label: string) {
     <header class="workspace-heading">
       <div class="project">
         <h1 class="page-title">工作台</h1>
-        <p v-if="project" class="project-context">
-          <span class="project-name" :title="root">{{ projectLabel }}</span>
-          <span class="connection" :class="{ online: health && !connecting }">
-            {{ connecting ? '正在连接' : health ? '本地服务已连接' : '未连接本地服务' }}
-          </span>
-        </p>
-        <p v-else class="project-context">打开项目目录，查看待办和工具状态。</p>
       </div>
       <div class="header-actions">
-        <SButton v-if="!project" color="primary" size="sm" @click="emit('pick')">打开项目目录</SButton>
-        <template v-else>
-          <SButton v-if="!health" size="sm" variant="outline" color="secondary" :disabled="connecting" @click="emit('connect')">
-            <SIcon :icon="pluginIcon('lucide:plug')" aria-hidden="true" /> 重新连接
-          </SButton>
           <SButton color="primary" size="sm" @click="emit('addTodo')">
             <SIcon :icon="pluginIcon('lucide:plus')" aria-hidden="true" /> 新建待办
           </SButton>
-        </template>
       </div>
     </header>
 
@@ -193,10 +175,12 @@ function snapshotDate(label: string) {
             </li>
           </ul>
           <SEmpty v-else-if="!todoReadError" size="sm" class="empty" :icon="pluginIcon('lucide:circle-check')"
-            :description="project ? '暂无待办' : '打开项目后查看待办'" />
+            :description="project ? '暂无待办，点击「新建待办」记录下一步' : '打开项目后查看待办'" />
         </SCard>
 
-        <SCard v-if="issues.length || diagnosticErrors" class="panel" :scrollable="false">
+        <details v-if="issues.length || diagnosticErrors">
+          <summary>需要关注 · {{ issues.length + (diagnosticErrors ? 1 : 0) }}</summary>
+          <SCard class="panel" :scrollable="false">
           <template #header>
             <h2 class="panel-title"><SIcon class="attention" :icon="pluginIcon('lucide:circle-alert')" aria-hidden="true" /> 需要关注</h2>
           </template>
@@ -218,6 +202,7 @@ function snapshotDate(label: string) {
           </ul>
         </SCard>
 
+        </details>
         <SAlert v-if="checkError" color="warning" variant="soft" role="alert" title="运行环境自检失败" description="无法读取本机运行环境，请重新自检。">
           <SButton variant="outline" size="sm" @click="emit('recheck')">重新自检</SButton>
         </SAlert>
@@ -246,10 +231,10 @@ function snapshotDate(label: string) {
 
       <SCard class="panel tools" :scrollable="false">
         <template #header>
-          <h2 class="panel-title">项目工具
+          <h2 class="panel-title">已启用工具
             <span v-if="plugins.length" class="meta" aria-label="工作区指标">已启用 <span>{{ enabled.length }} / {{ plugins.length }}</span></span>
           </h2>
-          <SButton size="sm" variant="ghost" color="secondary" @click="emit('navigate', 'plugins-hub')">管理插件</SButton>
+          <SButton size="sm" variant="ghost" color="secondary" @click="emit('navigate', 'tools')">查看全部</SButton>
         </template>
         <ul v-if="tools.length" class="rows">
           <li v-for="card in tools" :key="card.id" class="tool">
@@ -278,11 +263,11 @@ function snapshotDate(label: string) {
             </details>
           </li>
         </ul>
-        <SEmpty v-else-if="!enabled.length" size="sm" class="empty"
+        <SButton v-else-if="enabled.length" variant="ghost" @click="emit('navigate', 'tools')">查看已启用工具及状态</SButton>
+        <SEmpty v-else size="sm" class="empty"
           :description="plugins.length ? '尚未启用插件' : project ? '尚未读取插件状态' : '可先选择常用工具'">
           <SButton size="sm" variant="outline" color="secondary" @click="emit('preset')">选择岗位预设</SButton>
         </SEmpty>
-        <SEmpty v-else size="sm" class="empty" description="在插件管理中查看已启用的插件" />
       </SCard>
     </div>
   </section>

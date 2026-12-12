@@ -17,7 +17,7 @@ const paths: Record<string, string> = {
 };
 
 const catalogIcons: Record<string, string> = {
-  library: 'layers', runtime: 'activity', 'sources-feishu': 'table-2', 'sources-lanhu': 'layers',
+  tools: 'package', library: 'layers', runtime: 'activity', 'sources-feishu': 'table-2', 'sources-lanhu': 'layers',
   'sources-api': 'book-open', 'feishu-cli': 'terminal',
   setup: 'sparkles', toolchain: 'code-xml', 'port-radar': 'network',
   'git-safety': 'shield-check', 'skills-hub': 'book-open',

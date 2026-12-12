@@ -590,6 +590,7 @@ test('desktop todo form and project isolation', async t => {
     });
     await workspacePage.addInitScript(() => { window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: window.workspaceInvoke }; });
     await workspacePage.goto(server.resolvedUrls.local[0], { waitUntil: 'domcontentloaded' });
+    await workspacePage.getByRole('button', { name: /切换项目/ }).click();
     await workspacePage.getByRole('button', { name: '工作区管理' }).first().click();
     await workspacePage.getByRole('button', { name: /新建工作区/ }).click();
     const nameInput = workspacePage.getByPlaceholder(/输入工作区项目名称/);
@@ -602,7 +603,7 @@ test('desktop todo form and project isolation', async t => {
     // New links live in the library. Edit a registered workspace link to exercise the local writer.
     registry[0].sources = [{ kind: 'custom', alias: 'orange', label: 'old link', url: 'https://example.invalid/old' }];
     await workspacePage.reload();
-    await workspacePage.getByRole('button', { name: '资料库', exact: true }).click();
+    await workspacePage.getByRole('button', { name: '资料', exact: true }).click();
     await workspacePage.getByRole('row').filter({ hasText: 'old link' }).getByRole('button', { name: '编辑' }).click();
     const form = workspacePage.getByRole('dialog');
     await form.locator('#source-label').fill('橙子测试');
@@ -614,6 +615,7 @@ test('desktop todo form and project isolation', async t => {
     assert.equal(JSON.parse(await readFile(file,'utf8'))[0].label, '橙子测试');
     assert.deepEqual(registry.map(ws => [ws.path,ws.sources.length]), [[b,1],[a,0]]);
     registry.forEach(ws => { ws.id = 'ws-legacy'; });
+    await workspacePage.getByRole('button', { name: /切换项目/ }).click();
     await workspacePage.getByRole('button', { name: '工作区管理' }).first().click();
     const remove = workspacePage.locator('.workspace-row').filter({hasText:b}).getByRole('button',{name:'移除'});
     await remove.click();

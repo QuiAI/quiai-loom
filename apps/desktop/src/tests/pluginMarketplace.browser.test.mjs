@@ -29,7 +29,12 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     });
     await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/?project=C%3A%2Ffixtures%2Fvue-desktop');
     const navigation = page.getByRole('navigation', { name: '工作台主导航' });
-    const plugins = navigation.getByRole('button', { name: '插件市场', exact: true });
+    const tools = navigation.getByRole('button', { name: '工具', exact: true });
+    const tabs = page.getByRole('group', { name: '页面导航' });
+    const plugins = async () => {
+      await tools.click();
+      await tabs.getByRole('button', { name: /^全部插件/ }).click();
+    };
     const settings = navigation.getByRole('button', { name: '设置', exact: true });
     const center = page.getByRole('region', { name: '插件中心' });
     const details = page.getByRole('region', { name: '插件详情' });
@@ -37,7 +42,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     const card = name => center.locator('.marketplace-card').filter({ has: page.getByRole('heading', { name, exact: true }) });
     const detailButton = plugin => plugin.getByRole('button', { name: '插件详情', exact: true });
     const project = 'Vue 桌面项目';
-    const current = page.getByRole('button', { name: '当前工作区', exact: true });
+    const current = navigation.getByRole('button', { name: /切换项目/ });
     const scope = page.getByRole('combobox', { name: '插件管理范围' });
     const expectScope = async name => {
       await scope.getByText(name, { exact: true }).waitFor();
@@ -51,15 +56,20 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
       await expectScope(name);
     };
     const openMarket = async (name = project) => {
-      await plugins.click();
+      await plugins();
       await expectScope('全局');
       if (name !== '全局') await selectScope(name);
     };
-    const runtime = navigation.getByRole('button', { name: '运行态', exact: true });
+    const runtime = async () => {
+      await navigation.getByRole('button', { name: '监控' }).click();
+      await tabs.getByRole('button', { name: '服务与插件状态' }).click();
+    };
     const operations = page.getByRole('region', { name: '运行态' });
     const aiTab = navigation.getByRole('button', { name:'AI 接入', exact:true });
-    await aiTab.click({ button:'right' });
-    await page.getByRole('button', { name:'固定到最前', exact:true }).click();
+    const pin = async name => page.locator('.tool-entry').filter({ hasText: name }).getByText('钉选到侧栏').click();
+    assert.equal(await navigation.locator('.dynamic-tabs').count(), 0);
+    await tools.click();
+    await pin('AI 接入');
     await page.reload();
     const mountedTabs = navigation.locator('.dynamic-tabs button.loom-nav-item:visible');
     assert.equal((await mountedTabs.first().innerText()).trim(), 'AI 接入');
@@ -91,7 +101,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     const diagnosticsCard = card('前端项目诊断');
     const diagnosticsTab = navigation.getByRole('button', { name: '代码诊断', exact: true });
     await diagnosticsCard.getByRole('switch').click();
-    await diagnosticsTab.waitFor();
+    await diagnosticsCard.locator('[role=switch][aria-checked=true]').waitFor();
     await detailButton(diagnosticsCard).click();
     assert.equal(await details.getByRole('button', { name: '一键清理缓存' }).count(), 0);
     await details.getByText('管理范围 · ' + project, { exact: true }).waitFor();
@@ -153,7 +163,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     const followGlobal = details.getByRole('button', { name: '跟随全局开关', exact: true });
     await port.locator('[role="switch"][aria-checked="false"]').waitFor();
     await portSwitch.click();
-    await portTab.waitFor();
+    await port.locator('[role=switch][aria-checked=true]').waitFor();
     await selectScope(project);
     await assertDetailButtons();
     assert.equal(await portSwitch.getAttribute('aria-checked'), 'true');
@@ -178,10 +188,14 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await detailButton(port).click();
     await followGlobal.click();
     await followGlobal.waitFor({ state: 'hidden' });
-    await portTab.waitFor();
+    assert.equal(await portTab.count(), 0);
     await details.getByRole('button', { name: /返回插件列表/ }).click();
     assert.equal(await portSwitch.getAttribute('aria-checked'), 'true');
 
+    await tools.click();
+    await pin('AI 接入');
+    await pin('端口雷达');
+    await openMarket();
     // Reordering follows the vertical rail, with a keyboard path and an explicit menu.
     const first = mountedTabs.first();
     const firstName = await first.getAttribute('aria-label');
@@ -198,9 +212,10 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await portTab.waitFor({ state: 'hidden' });
     await selectScope(project);
     assert.equal(await portSwitch.getAttribute('aria-checked'), 'false');
-    await navigation.getByRole('button', { name: '待办队列', exact: true }).click();
+    await navigation.getByRole('button', { name: '待办', exact: true }).click();
     await page.getByRole('heading', { name: '待办队列', exact: true }).waitFor();
-    await navigation.getByRole('button', { name: '工作区管理', exact: true }).click();
+    await current.click();
+    await page.getByRole('button', { name: '工作区管理', exact: true }).click();
     await page.getByRole('heading', { name: '工作区配置', exact: true }).waitFor();
     await openMarket();
     await center.getByText('演示数据', { exact: true }).waitFor();
@@ -208,11 +223,10 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await capture('marketplace');
 
     const shortcuts = navigation.getByRole('group', { name: '常用功能' });
-    const libraryPages = shortcuts.getByRole('group', { name: '资料库子目录' });
-    await libraryPages.getByRole('button', { name: '蓝湖原型' }).waitFor();
+    assert.equal(await shortcuts.getByRole('button', { name: /飞书/ }).count(), 0);
     assert.equal(await mountedTabs.filter({ hasText: '蓝湖原型' }).count(), 0);
-    assert.deepEqual(await shortcuts.locator(':scope > button, :scope > .library-parent > .loom-nav-item').evaluateAll(items => items.map(item => item.getAttribute('aria-label'))),
-      ['工作台', '待办队列', '资料库', '技能库', '驾驶舱', '插件市场', '运行态', '操作记录']);
+    assert.deepEqual(await shortcuts.getByRole('button').evaluateAll(items => items.map(item => item.getAttribute('aria-label'))),
+      ['工作台', '待办', '资料', '工具', '监控']);
     const navBox = await navigation.boundingBox();
     const headerBox = await page.locator('.loom-topbar').boundingBox();
     assert.ok(navBox.x + navBox.width <= headerBox.x && navBox.height > headerBox.height);
@@ -239,7 +253,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await diagnostics.click();
     assert.equal((await diagnostics.textContent()).trim(), '研发诊断与工具 (' + await cards.count() + ')');
     await diagnosticsCard.getByRole('switch').click();
-    await diagnosticsTab.waitFor();
+    await diagnosticsCard.locator('[role=switch][aria-checked=true]').waitFor();
     await diagnosticsCard.getByRole('switch').click();
     await diagnosticsTab.waitFor({ state: 'hidden' });
     await all.click();
@@ -271,7 +285,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await sentrySearch.fill('禁用 Sentry');
     await sentrySearch.press('Enter');
     await sentryCard.locator('[role="switch"][aria-checked="false"]').waitFor();
-    await runtime.click();
+    await runtime();
     await operations.getByRole('row', { name: /Graphify/ }).first().getByText('已暂停（可一键恢复）', { exact: true }).waitFor();
     await capture('operations');
     await openMarket();
@@ -321,14 +335,11 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
 
     const feishu = card('飞书 CLI');
     const cli = mountedTabs.and(navigation.getByRole('button', { name: '飞书 CLI', exact: true }));
-    const feishuSources = libraryPages.getByRole('button', { name: '飞书资料', exact: true });
-    await cli.waitFor();
+    assert.equal(await cli.count(), 0);
     await feishu.getByRole('switch').click();
-    await cli.waitFor({ state: 'hidden' });
-    await feishuSources.waitFor({ state: 'hidden' });
-    await libraryPages.getByRole('button', { name: '其他', exact: true }).waitFor();
+    await feishu.locator('[role=switch][aria-checked=false]').waitFor();
     await feishu.getByRole('switch').click();
-    await feishuSources.waitFor();
+    await feishu.locator('[role=switch][aria-checked=true]').waitFor();
     await feishu.getByRole('button', { name: '进入管理页' }).click();
     await page.getByRole('heading', { name: '飞书 CLI', exact: true }).waitFor();
     await page.getByRole('heading', { name: '飞书账号' }).waitFor();
@@ -339,11 +350,11 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await detailButton(lanhu).waitFor();
     assert.equal(await lanhuLink.count(), 0);
     await lanhu.getByRole('switch').click();
-    await lanhuLink.waitFor();
+    assert.equal(await lanhuLink.count(), 0);
     await lanhu.getByRole('button', { name: '进入管理页' }).click();
     await page.getByRole('heading', { name: '蓝湖原型', exact: true }).waitFor();
 
-    await runtime.click();
+    await runtime();
     const row = operations.getByRole('row', { name: /Graphify/ }).first();
     await row.getByText('已暂停（可一键恢复）', { exact: true }).waitFor();
     await row.getByRole('button', { name: '一键恢复' }).click();
@@ -359,7 +370,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await detailButton(graphify).click();
     await secret.waitFor();
     await details.getByRole('button', { name: /返回插件列表/ }).click();
-    await runtime.click();
+    await runtime();
     await row.getByRole('button', { name: 'Graphify 日志' }).click();
     const logs = page.getByRole('dialog', { name: 'Graphify · 运行日志' });
     await logs.getByText('已允许再次调用，等待下一次调用。', { exact: true }).waitFor();
@@ -398,14 +409,14 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await diagnosticsCard.getByRole('switch').click();
     await navigation.getByRole('button', { name:'工作台', exact:true }).click();
     await page.getByRole('heading', { name:'代码诊断', exact:true }).waitFor();
-    await page.getByRole('button', { name:'驾驶舱', exact:true }).waitFor();
-    await page.setViewportSize({ width: 320, height: 900 });
+    await navigation.getByRole('button', { name:'监控', exact:true }).waitFor();
+    await page.setViewportSize({ width: 900, height: 580 });
     await page.getByRole('button', { name: '展开侧栏' }).click();
-    await navigation.locator('.loom-nav-heading').waitFor();
-    const overflow = page.getByRole('button', { name:'蓝湖原型', exact:true });
-    await overflow.click();
-    await navigation.getByRole('button', { name: '蓝湖原型', exact: true }).and(navigation.locator('[aria-current="page"]')).waitFor();
-    await navigation.locator('.loom-nav-heading').waitFor({ state: 'hidden' });
+    await page.locator('.loom-nav-backdrop').waitFor();
+    await navigation.getByRole('button', { name: '资料', exact: true }).click();
+    await page.locator('.loom-nav-backdrop').waitFor({ state: 'hidden' });
+    await tabs.getByRole('button', { name: '蓝湖原型' }).click();
+    await navigation.getByRole('button', { name: '资料', exact: true }).and(navigation.locator('[aria-current="page"]')).waitFor();
     await page.keyboard.press('Escape');
     await page.keyboard.press('Control+k');
     await searchCommands.fill('禁用 蓝湖原型');
@@ -416,9 +427,15 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await presets.getByRole('button', { name:'前端开发' }).click();
     await presets.getByRole('button', { name:'覆盖' }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="岗位快捷预设"] [aria-pressed="true"]')?.textContent.trim() === '前端开发');
-    for (const name of ['代码诊断', 'AI 接入', '蓝湖原型', '端口雷达']) {
-      await navigation.getByRole('button', { name, exact: true }).waitFor();
-    }
+    assert.equal(await mountedTabs.count(), 2);
+    await tools.click();
+    await pin('代码诊断');
+    assert.equal(await mountedTabs.count(), 3);
+    const git = page.locator('.tool-entry').filter({ hasText: 'Git 安全' });
+    assert.equal(await git.getByText('钉选到侧栏').isDisabled(), true);
+    await page.locator('.tool-entry').filter({ hasText: '代码诊断' }).getByText('取消钉选').click();
+    assert.equal(await git.getByText('钉选到侧栏').isEnabled(), true);
+    await openMarket();
     assert.equal(await card('Sentry Observability').getByRole('switch').getAttribute('aria-checked'), 'true');
     await navigation.getByRole('button', { name:'工作台', exact:true }).click();
     await page.getByRole('heading', { name:'代码诊断', exact:true }).waitFor();
@@ -437,7 +454,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
         await page.getByRole('alertdialog').getByRole('button', { name: '取消' }).click();
       }
       await guide.waitFor({ state: 'hidden' });
-      await diagnosticsTab.waitFor();
+      assert.equal(await diagnosticsTab.count(), 0);
       await openMarket();
       assert.equal(await sentryCard.getByRole('switch').getAttribute('aria-checked'), 'true');
       await settings.click();
@@ -462,7 +479,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     }
     // With no current directory, the global catalog must not use the first registered project.
     await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/?project=');
-    await plugins.click();
+    await plugins();
     await scope.getByText('全局', { exact: true }).waitFor();
     for (const name of projectOnly) {
       await card(name).getByText('在上方选择工作区后管理').waitFor();

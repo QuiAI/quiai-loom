@@ -26,7 +26,7 @@ export const pluginCatalogMeta: Readonly<Record<string, CatalogMeta>> = {
   'port-radar': { surface: 'tab', label: '端口雷达', page: 'port-radar', primaryAction: '查看监听端口' },
   'git-safety': { surface: 'overview-widget', label: 'Git 安全', page: 'git-safety', primaryAction: '查看安全快照' },
 };
-export const mountLabels = { tab: '侧栏入口', 'overview-widget': '工作台模块', 'detail-only': '插件详情' };
+export const mountLabels = { tab: '页内入口', 'overview-widget': '工作台模块', 'detail-only': '插件详情' };
 export function metaFor(id: string): CatalogMeta | undefined {
   return pluginCatalogMeta[id];
 }
@@ -42,17 +42,6 @@ export function registeredPresetIds(preset: RolePreset, catalog: readonly { id: 
   const registered = new Set(catalog.map(plugin => plugin.id));
   return preset.plugins.filter(id => registered.has(id));
 }
-
-export const baseTabs = [
-  { id: 'overview', label: '工作台' },
-  { id: 'todos', label: '待办队列' },
-  { id: 'library', label: '资料库' },
-  { id: 'skills-hub', label: '技能库' },
-  { id: 'cockpit', label: '驾驶舱' },
-  { id: 'plugins-hub', label: '插件市场' },
-  { id: 'runtime', label: '运行态' },
-  { id: 'history', label: '操作记录' },
-];
 
 export function recommendedRole(stack: readonly string[], git = false) {
   const matches = (pattern: RegExp) => stack.some(item => pattern.test(item));

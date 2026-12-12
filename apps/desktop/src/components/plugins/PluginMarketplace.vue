@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pinLimit } from '../../modules/navigation';
 import { conflictingPlugins, lanhuStorageError } from '../../modules/pluginMarketplace';
 import { globalPluginMode, type QuiteerPluginManifest } from '@shadow/protocol';
 import { manageResource, resourceChanged } from '../../services/pluginResources';
@@ -359,7 +360,7 @@ watch(() => result.value?.source, (source, previous) => {
     </template>
 
     <PluginDetailPage v-if="detailsPlugin && detailsTarget" :key="detailsPlugin.id" :sentry="detailMarket.sentry" :plugin="detailsPlugin" :details="details"
-      :initial-view="detailsTarget.view" :scope-name="scopeFor(detailsPlugin.id)" :current="current || detailMarket === projectMarket" :runtime="runtime" :pinned="detailMarket.pins.value.includes(metaFor(detailsPlugin.id)?.page ?? '')"
+      :initial-view="detailsTarget.view" :scope-name="scopeFor(detailsPlugin.id)" :current="current || detailMarket === projectMarket" :runtime="runtime" :pin-full="detailMarket.pins.value.length >= pinLimit" :pinned="detailMarket.pins.value.includes(metaFor(detailsPlugin.id)?.page ?? '')"
       @pin="detailMarket.arrange(metaFor(detailsPlugin!.id)!.page!, 'pin')" @workspace="emit('workspace', metaFor(detailsPlugin!.id)!.page!)"
       @recover="recover" @logs="openLogs(detailsPlugin!.id)" @restart="runAndNotify({action:'restart', pluginId:detailsPlugin!.id}, '插件已重启')"
       :busy="busy" :error="detailMarket.error.value" @close="closeDetails"

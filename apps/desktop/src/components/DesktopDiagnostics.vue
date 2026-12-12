@@ -50,13 +50,12 @@ function exportResult() {
 <template>
   <section class="page-content diagnostics-page">
     <header class="loom-page-heading">
-      <div><h1>项目诊断</h1><p>{{ notice || '诊断已就绪' }}<template v-if="!notice && lastCheck"> · {{ new Date(lastCheck).toLocaleString('zh-CN') }}</template></p></div>
+      <div><h1>项目诊断</h1><p v-if="health">{{ notice || '诊断已就绪' }}<template v-if="!notice && lastCheck"> · {{ new Date(lastCheck).toLocaleString('zh-CN') }}</template></p></div>
       <div class="inline-group">
         <SButton size="sm" variant="outline" :disabled="!result" @click="exportResult">导出 JSON</SButton>
         <SButton v-if="health" size="sm" color="primary" :disabled="scanning || loading" @click="emit('scan')">
           <SIcon :icon="pluginIcon('lucide:refresh-cw')" /> {{ scanning ? '诊断中…' : notice ? '立即扫描' : '重新诊断' }}
         </SButton>
-        <SButton v-else size="sm" color="primary" :disabled="loading || !project.trim()" @click="emit('connect')">{{ loading ? '连接中…' : '重新连接' }}</SButton>
       </div>
     </header>
 
