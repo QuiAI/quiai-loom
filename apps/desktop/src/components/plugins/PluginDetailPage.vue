@@ -3,7 +3,7 @@ import SentryIssues, { type SentryIssue } from './SentryIssues.vue';
 import { runtimeChecks } from '../../services/pluginResources';
 import PluginResourceControls from './PluginResourceControls.vue';
 import { pluginIcon } from './pluginIcons';
-import { failureReason, marketProblem, pluginMessage, type PluginDetailView } from './pluginHealth';
+import { marketProblem, pluginMessage, type PluginDetailView } from './pluginHealth';
 import { computed, onMounted, onUnmounted, reactive, shallowRef, useId, useTemplateRef, watch } from 'vue';
 import { SAlert, SButton, SEmpty, SIcon, SInput, SSegment, SSwitch, STag } from '@vean/ui';
 import type { ConfigField, DoctorCheck, PluginConfig, PluginDetails, PluginEntry } from '../../services/pluginMarketplaceApi';
@@ -45,16 +45,10 @@ const storageError = computed(() => lanhuStorageError(props.plugin));
 const issue = computed(() => pluginIssue(props.plugin));
 const isolated = computed(() => props.plugin.status === 'circuit_open');
 const localOnly = computed(() => lanhuLocalOnly(props.plugin));
-const isolationReason = computed(() => {
-  if (localOnly.value) return marketProblem(props.plugin);
-  const reason = failureReason(props.plugin);
-  const code = props.plugin.lastError?.code;
-  const detail = reason ? `最近一次错误为${reason}${code ? `（${code}）` : ''}。` : '';
-  return `连续调用失败，已暂停此插件。其他插件仍可使用。${detail}`;
-});
+const isolationReason = computed(() => marketProblem(props.plugin));
 const isolationHint = computed(() => localOnly.value
   ? '需要更新资料时，可恢复同步。恢复后仍需手动拉取。'
-  : '请先查看运行日志，排查并修复问题后再解除熔断。隔离期间无法重启或重新体检。');
+  : '恢复后可以再次调用，不会自动重做之前的操作。');
 onMounted(() => pageHeading.value?.focus());
 watch(configForm, form => {
   if (form && props.initialView === 'config' && !storageError.value) {
@@ -78,11 +72,11 @@ const basicFields = computed(() => (props.details?.configSchema ?? []).filter(fi
   !optionalKeys[props.plugin.id]?.includes(field.key)));
 const shownFields = computed(() => expandedSettings.value ? props.details?.configSchema ?? [] : basicFields.value);
 const usage: Record<string, string> = {
-  'flutter-dart': 'Harness 按需查询设备和调试会话。无需预先连接设备。',
+  'flutter-dart': 'AI 工具按需查询设备和调试会话。无需预先连接设备。',
   'lanhu-design': '公开原型可直接读取。私有原型请在资料库登录，已有会话可复用。',
   context7: '可直接查询依赖文档。需要提高配额时再添加 API Key。',
   dbhub: '只读查询数据库结构。连接串包含数据库类型，无需重复填写。',
-  'frontend-diagnostics': '按项目检测可用的检查引擎，Harness 可直接请求诊断。',
+  'frontend-diagnostics': '按项目检测可用的检查引擎，AI 工具可直接请求诊断。',
   'ai-harness': '在 AI 接入页查看客户端的同步状态。',
 };
 const draft = reactive<PluginConfig>({});
@@ -218,27 +212,32 @@ function save() {
         <label v-if="!metaFor(plugin.id)?.page?.startsWith('sources-')" class="marketplace-row">固定到侧栏 <SSwitch size="sm" :model-value="pinned" aria-label="固定到侧栏" @update:model-value="emit('pin')" /></label>
       </div>
       <section v-if="storageError" class="marketplace-detail-section">
-        <SAlert color="warning" title="蓝湖快照需要核对" :description="storageError.message" role="alert" />
+        <SAlert color="warning" title="蓝湖快照需要核对" description="无法安全读取本地快照，请先核对备份。" role="alert" />
+        <details><summary>高级与技术详情</summary>
         <p>在缓存目录下核对 <code>lanhu-snapshots</code> 与 <code>plugins/lanhu-design/snapshots</code>，先备份，再处理迁移。</p>
         <div v-if="details?.cachePath" class="marketplace-command">
           <code>{{ details.cachePath }}</code>
           <SButton size="sm" variant="outline" color="secondary" @click="emit('copy', details.cachePath, '缓存路径')">复制插件缓存路径</SButton>
         </div>
+        </details>
       </section>
       <div v-else-if="isolated" class="section-stack">
         <SAlert color="warning" :title="localOnly ? '蓝湖同步已暂停' : '插件已暂停'" :description="isolationReason" />
         <p>{{ isolationHint }}</p>
         <div class="inline-group">
           <SButton size="sm" variant="outline" color="secondary" :disabled="busy" @click="emit('logs')">查看运行日志</SButton>
-          <SButton size="sm" :disabled="busy" @click="emit('recover', plugin.id)">{{ localOnly ? '恢复同步' : '解除熔断' }}</SButton>
+          <SButton size="sm" :disabled="busy" @click="emit('recover', plugin.id)">{{ localOnly ? '恢复同步' : '一键恢复' }}</SButton>
           <SButton size="sm" variant="outline" color="secondary" v-if="!localOnly" disabled :title="isolationHint">尝试重启</SButton>
           <SButton size="sm" variant="ghost" color="secondary" :disabled="busy" @click="emit('toggle', false)">暂时禁用</SButton>
         </div>
       </div>
       <SAlert v-else-if="issue?.kind === 'conflict'" color="warning" title="插件冲突" :description="plugin.conflictNotice" />
-      <SAlert v-if="error" color="destructive" title="插件操作未完成" :description="error" role="alert" />
+      <SAlert v-if="error" color="destructive" title="插件操作未完成" :description="pluginMessage(error)" role="alert" />
       <SAlert v-else-if="plugin.enabled && issue?.kind === 'doctor' && !storageError && !plugin.doctor.length" color="warning" :title="issue.label"
         description="重新体检可查看具体检查结果。" />
+      <details v-if="plugin.lastError || error"><summary>查看技术详情</summary>
+        <p>{{ error }}</p><code>{{ plugin.lastError?.code }} {{ plugin.lastError?.message }}</code>
+      </details>
       <PluginResourceControls :plugin="plugin" :busy="busy" />
       <section class="marketplace-detail-section">
         <div class="marketplace-section-heading">
@@ -251,21 +250,24 @@ function save() {
           </SButton>
         </div>
         <p v-if="plugin.doctorStatus === 'warn' && !plugin.doctor.length && !isolated">上次体检有提醒，重新体检可查看具体项目。</p>
-        <p v-else-if="isolated && !plugin.doctor.length">解除熔断后可重新体检。</p>
+        <p v-else-if="isolated && !plugin.doctor.length">一键恢复后可重新体检。</p>
         <ul v-if="plugin.doctor.length" class="marketplace-doctor">
           <li v-for="check in plugin.doctor" :key="check.id">
             <div class="marketplace-section-heading">
               <div class="marketplace-row">
                 <SIcon :icon="pluginIcon(checkDisplay(check).icon)" class="marketplace-check-icon" aria-hidden="true" />
-                <strong>{{ check.label }}</strong><code v-if="check.version">{{ check.version }}</code>
+                <strong>{{ pluginMessage(check.label) }}</strong><code v-if="check.version">{{ check.version }}</code>
               </div>
               <STag :color="checkDisplay(check).color" variant="soft" size="md">{{ checkDisplay(check).label }}</STag>
             </div>
             <small v-if="check.message">{{ pluginMessage(check.message) }}</small>
-            <div v-if="check.installCommand && !Object.hasOwn(runtimeChecks, plugin.id)" class="marketplace-command">
+            <details v-if="check.installCommand && !Object.hasOwn(runtimeChecks, plugin.id)">
+              <summary>查看技术详情</summary>
+              <div class="marketplace-command">
               <code>{{ check.installCommand }}</code>
               <SButton size="sm" variant="outline" color="secondary" @click="emit('copy', check.installCommand, '安装命令')">复制命令</SButton>
-            </div>
+              </div>
+            </details>
           </li>
         </ul>
       </section>
@@ -286,7 +288,7 @@ function save() {
               {{ pendingAction === 'sentry_list_issues' ? '拉取中…' : '拉取异常' }}
             </SButton>
           </div>
-          <SAlert v-if="issueError" color="destructive" :title="issueError" />
+          <SAlert v-if="issueError" color="destructive" :title="pluginMessage(issueError)" />
           <SEmpty v-if="!issues.length && !issueError" size="sm" description="暂无异常摘要。" />
           <SentryIssues v-if="issues.length" :issues="issues" :busy="busy || loadingIssues" :copying="copying"
             @copy="queryIssues('sentry_get_crash_packet', $event)" />
@@ -306,7 +308,7 @@ function save() {
         </form>
         <section v-if="isVerification" class="marketplace-detail-section">
           <h2>按需验证</h2>
-          <p>Harness 在验证时自动查找浏览器或 Electron 实例。平时无需打开浏览器或配置调试地址。</p>
+          <p>AI 工具在验证时自动查找浏览器或 Electron 实例。平时无需打开浏览器或配置调试地址。</p>
         </section>
         <form v-else-if="details.configSchema.length" ref="configForm" tabindex="-1" aria-label="配置与环境变量" class="marketplace-detail-section" @submit.prevent="save">
           <div class="marketplace-section-heading">
@@ -346,7 +348,7 @@ function save() {
         </form>
 
         <SButton size="sm" variant="ghost" :aria-expanded="maintenance" @click="maintenance = !maintenance">
-          {{ maintenance ? '收起维护信息' : '缓存与技术信息' }}
+          {{ maintenance ? '收起技术详情' : '高级与技术详情' }}
         </SButton>
         <section v-if="maintenance && !storageError" class="marketplace-detail-section">
           <div class="marketplace-section-heading">

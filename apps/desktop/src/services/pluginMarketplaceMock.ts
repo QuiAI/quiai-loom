@@ -201,7 +201,7 @@ export function createMarketplaceMock(descriptors = Object.values(import.meta.gl
         }
         entry.status = entry.mode === 'daemon-sidecar' || entry.mode === 'in-process' ? 'running' : 'idle';
         entry.statusDetail = undefined;
-        log = request.action === 'recover' ? '熔断已解除，等待下一次调用。' : '已重启插件。';
+        log = request.action === 'recover' ? '已允许再次调用，等待下一次调用。' : '已重启插件。';
         break;
     }
     const id = String(++state.sequence);

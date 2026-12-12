@@ -53,3 +53,14 @@ export const baseTabs = [
   { id: 'runtime', label: '运行态' },
   { id: 'history', label: '操作记录' },
 ];
+
+export function recommendedRole(stack: readonly string[], git = false) {
+  const matches = (pattern: RegExp) => stack.some(item => pattern.test(item));
+  const id = matches(/^(flutter|dart|tauri|electron)$/i) ? 'client-cross'
+    : matches(/^(prisma|drizzle|typeorm|sqlalchemy|sqlite|database-config|postgres)$/i) ? 'backend-fullstack'
+    : matches(/^(vue|react|vite|frontend-diagnostics)/i) ? 'frontend'
+    : matches(/^playwright$/i) ? 'qa-verify'
+    : matches(/^(node|javascript|typescript)$/i) ? 'frontend'
+    : git || matches(/^(git|rust|python|java|go)$/i) ? 'backend-fullstack' : undefined;
+  return ROLE_PRESETS.find(preset => preset.id === id);
+}

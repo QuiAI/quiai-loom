@@ -245,3 +245,35 @@ test('sync replaces Loom launchers and hooks once while preserving unrelated set
     assert.equal(editConfig(format, first.text, first.claims, desired).text, first.text);
   }
 });
+
+test('desktop verifies complete clients, skips personal settings and only updates missing files', async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-desktop-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const root = path.join(home, 'project');
+  for (const dir of ['project', '.codex', '.cursor', '.claude', '.gemini']) fs.mkdirSync(path.join(home, dir));
+  const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'),
+    CLAUDE_CONFIG_DIR: path.join(home, '.claude'), DSH_HOME: path.join(home, '.dsh'),
+    SHADOW_TOOLCHAIN_CACHE_DIR: path.join(home, 'cache') };
+  const script = fileURLToPath(new URL('../dist/cli/desktop-harness.js', import.meta.url));
+  const run = async (action: string) => JSON.parse((await promisify(execFile)(process.execPath,
+    [script, action, root, process.execPath, '', JSON.stringify({ codex: true, cursor: true, 'claude-code': true, antigravity: false })], { env })).stdout);
+  const claude = path.join(home, '.claude/.claude.json');
+  const personal = '{"mcpServers":{"shadow-toolchain":{"command":"shadow-mcp","env":{"CUSTOM":"yes"}}}}';
+  fs.writeFileSync(claude, personal);
+  const cursor = path.join(home, '.cursor/mcp.json');
+  assert.deepEqual((await run('status')).agents, []);
+  assert.equal(fs.existsSync(cursor), false);
+  const first = await run('on');
+  assert.deepEqual(first.agents.sort(), ['codex', 'cursor']);
+  assert.match(first.errors[0], /claude-code .*已有个人配置/);
+  assert.equal(fs.readFileSync(claude, 'utf8'), personal);
+  assert.equal(fs.existsSync(path.join(home, '.claude/settings.json')), false);
+  const before = fs.statSync(cursor).mtimeMs;
+  fs.unlinkSync(path.join(home, '.codex/hooks.json'));
+  assert.deepEqual((await run('status')).agents, ['cursor']);
+  fs.writeFileSync(claude, '{}');
+  assert.deepEqual((await run('sync')).agents.sort(), ['claude-code', 'codex', 'cursor']);
+  assert.equal(fs.statSync(cursor).mtimeMs, before);
+  assert.deepEqual(fs.readdirSync(path.join(home, '.gemini')), []);
+  assert.deepEqual(fs.readdirSync(root), []);
+});

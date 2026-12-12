@@ -227,7 +227,7 @@ export async function queryDaemonHealth(projectRoot: string): Promise<DaemonHeal
   const raw = await invoke<string>('query_daemon_health', { projectRoot });
   const parsed = JSON.parse(raw) as { ok: boolean; result?: DaemonHealthResult; error?: { message: string } };
   if (!parsed.ok || !parsed.result) {
-    throw new Error(parsed.error?.message ?? 'Daemon health query failed');
+    throw new Error(parsed.error?.message ?? '无法读取本地服务状态');
   }
   return parsed.result;
 }
@@ -285,10 +285,17 @@ export async function triggerIncrementalLint(projectRoot: string): Promise<void>
   if (!reply.result.scannedFiles?.length) throw new Error('Lint 没有执行扫描');
 }
 
+export async function projectMarkers(projectRoot: string): Promise<string[]> {
+  const invoke = getTauriInvoke();
+  if (!invoke || !projectRoot) return [];
+  const markers = await invoke<string[]>('project_markers', { projectRoot });
+  return Array.isArray(markers) ? markers : [];
+}
+
 export async function detectInstalledAgents(): Promise<Record<AgentAdapterId, boolean>> {
   const invoke = getTauriInvoke();
   if (!invoke) {
-    return { 'claude-code': false, antigravity: true, codex: true, cursor: false, deepseek: false, workbuddy: false };
+    return { 'claude-code': false, antigravity: false, codex: false, cursor: false, deepseek: false, workbuddy: false };
   }
   const raw = await invoke<string>('detect_installed_agents');
   return JSON.parse(raw) as Record<AgentAdapterId, boolean>;
@@ -317,7 +324,7 @@ export async function writeAgentConfig(
 }
 
 export interface HarnessReport { enabled: boolean; project: string; agents: string[]; errors: string[] }
-export async function configureHarness(action: 'sync' | 'on' | 'off', project: string, disabled: string): Promise<HarnessReport> {
+export async function configureHarness(action: 'status' | 'sync' | 'on' | 'off', project: string, disabled: string): Promise<HarnessReport> {
   const invoke = getTauriInvoke();
   if (!invoke) throw new Error('请在桌面应用中管理自动接入。');
   return JSON.parse(await invoke<string>('configure_harness', { action, project, disabled }));
@@ -659,7 +666,7 @@ export async function queryWorkspaceTodos(projectRoot: string): Promise<Workspac
 
 async function writeTodo(command: string, args: Record<string, unknown>) {
   const invoke = getTauriInvoke();
-  if (!invoke) throw new Error('请在桌面端连接守护进程。');
+  if (!invoke) throw new Error('请在桌面端连接本地服务。');
   let raw: string;
   try {
     raw = await invoke<string>(command, args);
@@ -667,13 +674,13 @@ async function writeTodo(command: string, args: Record<string, unknown>) {
     if (command === 'create_todo') {
       throw new Error(`未收到创建确认，请检查连接后在原表单重试。 ${String(err)}`);
     }
-    throw new Error(`请检查守护进程连接后重试。 ${String(err)}`);
+    throw new Error(`请检查本地服务连接后重试。 ${String(err)}`);
   }
   const reply = JSON.parse(raw);
   if (command === 'create_todo' && reply?.error?.code === 'METHOD_NOT_FOUND') {
-    throw new Error('请用当前版本重启项目守护进程，再从此表单提交。');
+    throw new Error('请用当前版本重启项目本地服务，再从此表单提交。');
   }
-  if (reply?.ok !== true) throw new Error(reply?.error?.message || '守护进程未确认写入。');
+  if (reply?.ok !== true) throw new Error(reply?.error?.message || '本地服务未确认写入。');
   return reply.result;
 }
 
@@ -722,7 +729,7 @@ export async function editWorkspaceTodoItem(
   },
 ): Promise<WorkspaceTodoItem> {
   if (payload.expectedRevision === undefined) {
-    throw new Error('请重启当前项目的守护进程，刷新待办并重新打开最新记录。');
+    throw new Error('请重启当前项目的本地服务，刷新待办并重新打开最新记录。');
   }
   const item = await writeTodo('edit_todo', {
     projectRoot,

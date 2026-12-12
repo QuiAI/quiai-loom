@@ -29,7 +29,7 @@ const emit = defineEmits<{ refreshActivity: []; refreshLocks: []; unlock: [file?
       <template #header>
         <div>
           <h2 class="panel-title">跨会话文件锁</h2>
-          <div class="muted">单目录多开会话时自动持有 10 分钟文件租约，其他会话试图改同一文件将被 <code>shadow-check guard</code> 以退出码 2 拦截。</div>
+          <div class="muted">多个会话同时工作时，正在编辑的文件会锁定 10 分钟，避免互相覆盖。</div>
         </div>
         <div class="inline-group">
           <SButton variant="pure" size="sm" @click="emit('refreshLocks')">刷新锁表</SButton>

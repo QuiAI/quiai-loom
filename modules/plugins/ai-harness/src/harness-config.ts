@@ -35,7 +35,7 @@ function loomHook(hook: unknown): boolean {
     /^(?:["']?(?:.*[\\/])?shadow-check(?:\.exe)?["']?)\s+(?:bootstrap|guard|--fresh|source-prompt)(?:\s|$)/i.test(hook.command.trim());
 }
 
-export function editConfig(format: Format, input: string, owned: Fields, desired: Fields, name = 'shadow-toolchain'): Edit {
+export function editConfig(format: Format, input: string, owned: Fields, desired: Fields, name = 'shadow-toolchain', strict = false): Edit {
   const suffix = name === 'shadow-toolchain' ? '' : ' [' + name + ']';
   const start = '# >>> Quiteer Loom managed MCP' + suffix;
   const end = '# <<< Quiteer Loom managed MCP' + suffix;
@@ -46,7 +46,7 @@ export function editConfig(format: Format, input: string, owned: Fields, desired
     const servers = json(text).mcpServers ?? {};
     if (!object(servers)) throw new Error('mcpServers 格式无效。');
     const current = servers[name];
-    if (current !== undefined && !same(current, owned.mcp) && !(desired.mcp && loomServer(current))) conflicts.push(name);
+    if (current !== undefined && !same(current, owned.mcp) && !(!strict && desired.mcp && loomServer(current))) conflicts.push(name);
     else if (!same(current, desired.mcp)) text = set(text, ['mcpServers', name], desired.mcp);
     if (!conflicts.length) { if (desired.mcp) claims.mcp = desired.mcp; else delete claims.mcp; }
   } else if (format === 'hooks') {
@@ -61,7 +61,7 @@ export function editConfig(format: Format, input: string, owned: Fields, desired
         const row = list[i];
         const managed = same(row, owned[event]);
         if (!managed && (!Array.isArray(row?.hooks) || !row.hooks.some(loomHook))) continue;
-        if (!want && !managed) { conflicts.push(event); continue; }
+        if ((!want || strict) && !managed) { conflicts.push(event); continue; }
         const others = managed ? [] : row.hooks.filter((hook: unknown) => !loomHook(hook));
         const replacement = others.length ? { ...row, hooks: others } : found ? undefined : want;
         if (!others.length) found = true;
@@ -84,7 +84,7 @@ export function editConfig(format: Format, input: string, owned: Fields, desired
       text = text.replace(block, () => next);
       parseToml(text);
       return { text, claims: mcp ? { block: next, mcp } : {}, conflicts };
-    } else if (desired.mcp && loomServer(current) && object(current)) {
+    } else if (!strict && desired.mcp && loomServer(current) && object(current)) {
       // Keep nested tool permissions outside the managed launcher block.
       const lines = text.split(/(?<=\n)/);
       const first = lines.findIndex(line => line.trim() === header);
@@ -117,7 +117,7 @@ export function editConfig(format: Format, input: string, owned: Fields, desired
     const serverName = name === 'shadow-toolchain' ? 'loom' : name;
     const collision = entries.some((row, n) => n !== index && object(row) && Array.isArray(row.insert)
       && row.insert.some((p: Fields) => p?.id === providerId || (object(p?.config) && p.config.serverName === serverName)));
-    if (collision && desired.mcp && index < 0) {
+    if (!strict && collision && desired.mcp && index < 0) {
       for (const [i, row] of entries.entries()) {
         if (!object(row) || !Array.isArray(row.insert)) continue;
         const j = row.insert.findIndex(p => p?.id === providerId && loomServer(p.config));
@@ -139,18 +139,18 @@ export function editConfig(format: Format, input: string, owned: Fields, desired
 }
 
 /** Reconcile all entries in memory before the host file is replaced once. */
-export function editHostConfig(format: Format, original: string, owned: Fields, desired: Fields, pluginsOnly = false): Edit {
+export function editHostConfig(format: Format, original: string, owned: Fields, desired: Fields, pluginsOnly = false, strict = false): Edit {
   if (pluginsOnly && format === 'hooks') return { text: original, claims: {}, conflicts: [] };
-  if (format === 'hooks') return editConfig(format, original, owned, desired);
+  if (format === 'hooks') return editConfig(format, original, owned, desired, undefined, strict);
   const { plugins: before = {}, ...coreOwned } = owned;
   const { plugins: after = {}, ...coreDesired } = desired;
   if (!object(before) || !object(after)) throw new Error('Invalid plugin claims.');
-  const edit: Edit = pluginsOnly ? { text: original, claims: {}, conflicts: [] } : editConfig(format, original, coreOwned, coreDesired);
+  const edit: Edit = pluginsOnly ? { text: original, claims: {}, conflicts: [] } : editConfig(format, original, coreOwned, coreDesired, undefined, strict);
   const claims: Fields = Object.create(null);
   for (const id of [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()) {
     const previous = before[id];
     const next = after[id];
-    const result = editConfig(format, edit.text, object(previous) ? previous : {}, object(next) ? next : {}, 'loom-' + id);
+    const result = editConfig(format, edit.text, object(previous) ? previous : {}, object(next) ? next : {}, 'loom-' + id, strict);
     edit.text = result.text;
     edit.conflicts.push(...result.conflicts);
     if (Object.keys(result.claims).length) claims[id] = result.claims;

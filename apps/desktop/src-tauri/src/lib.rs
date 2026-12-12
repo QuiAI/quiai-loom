@@ -334,6 +334,15 @@ fn reveal_history_export(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn project_markers(project_root: String) -> Vec<&'static str> {
+    let root = std::path::Path::new(&project_root);
+    [("package.json", "node"), ("pubspec.yaml", "dart"), (".git", "git")]
+        .into_iter()
+        .filter_map(|(file, marker)| root.join(file).exists().then_some(marker))
+        .collect()
+}
+
+#[tauri::command]
 async fn configure_harness(action: String, project: String, disabled: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || setup_tools::configure_harness(&action, &project, &disabled))
         .await.map_err(|e| e.to_string())?
@@ -1051,6 +1060,7 @@ pub fn run() {
             query_telemetry,
             detect_installed_agents,
             detect_runtime_prereqs,
+            project_markers,
             configure_harness,
             run_startup_self_check,
             get_feishu_session_status,

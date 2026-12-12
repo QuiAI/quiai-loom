@@ -255,8 +255,8 @@ watch(selected, async (task, _, onCleanup) => {
         <SButton size="sm" class="loom-primary-action" :disabled="pending" @click="refreshKey++">立即同步</SButton>
         <label class="inline-group task-policy">
           <SSwitch size="sm" :model-value="allowComplete ?? false" :disabled="saving || allowComplete === undefined"
-            :control-props="{ 'aria-label': '允许 Harness 标记完成' }" @update:model-value="saveSetting" />
-          允许 Harness 标记完成
+            :control-props="{ 'aria-label': '允许 AI 工具 标记完成' }" @update:model-value="saveSetting" />
+          允许 AI 工具 标记完成
         </label>
       </div>
       <SAlert v-if="settingsError" color="warning" :description="settingsError" role="alert" />

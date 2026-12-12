@@ -87,7 +87,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     };
     await assertDetailButtons();
     await center.getByRole('button', { name: '体检全局已启用插件' }).waitFor();
-    await card('Graphify').getByRole('button', { name: '恢复使用' }).waitFor();
+    await card('Graphify').getByRole('button', { name: '一键恢复' }).waitFor();
     const diagnosticsCard = card('前端项目诊断');
     const diagnosticsTab = navigation.getByRole('button', { name: '代码诊断', exact: true });
     await diagnosticsCard.getByRole('switch').click();
@@ -204,7 +204,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await page.getByRole('heading', { name: '工作区配置', exact: true }).waitFor();
     await openMarket();
     await center.getByText('演示数据', { exact: true }).waitFor();
-    await center.getByText('根据当前项目技术栈推荐').waitFor();
+    await center.getByText('根据项目内容推荐').waitFor();
     await capture('marketplace');
 
     const shortcuts = navigation.getByRole('group', { name: '常用功能' });
@@ -272,25 +272,25 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await sentrySearch.press('Enter');
     await sentryCard.locator('[role="switch"][aria-checked="false"]').waitFor();
     await runtime.click();
-    await operations.getByRole('row', { name: /Graphify/ }).first().getByText('已熔断', { exact: true }).waitFor();
+    await operations.getByRole('row', { name: /Graphify/ }).first().getByText('已暂停（可一键恢复）', { exact: true }).waitFor();
     await capture('operations');
     await openMarket();
     await center.getByRole('button', { name: '快速启用 Context7 依赖文档' }).click();
     assert.equal(await card('Context7 依赖文档').getByRole('switch').getAttribute('aria-checked'), 'true');
 
-    await graphify.getByRole('button', { name: '恢复使用', exact: true }).waitFor();
+    await graphify.getByRole('button', { name: '一键恢复', exact: true }).waitFor();
     assert.equal(await graphify.getByRole('button', { name: /^(环境体检|配置)$/ }).count(), 0);
     await detailButton(graphify).click();
     const secret = details.getByLabel('访问令牌', { exact: true });
     await details.getByText(/连续调用失败/).waitFor();
     assert.equal(await details.getByText(/微内核/).count(), 0);
-    await details.getByText(/连续调用超时/).waitFor();
+    assert.doesNotMatch(await details.innerText(), /PLUGIN_|shadow-check plugin recover/);
     for (const name of ['重新体检', '查看运行日志', '尝试重启', '暂时禁用']) {
       const action = details.getByRole('button', { name, exact: true }).first();
       await action.waitFor();
       assert.equal(await action.isDisabled(), ['重新体检', '尝试重启'].includes(name), name);
     }
-    assert.equal(await details.getByRole('button', { name: '解除熔断' }).isEnabled(), true);
+    assert.equal(await details.getByRole('button', { name: '一键恢复' }).isEnabled(), true);
     await secret.waitFor();
     assert.equal(await secret.inputValue(), '********');
     assert.ok((await details.boundingBox()).width > 700);
@@ -310,7 +310,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     assert.equal(await secret.inputValue(), 'another-fixture-token');
     await details.getByRole('button', { name: '保存配置' }).click();
     await page.waitForFunction(() => document.querySelector('input[autocomplete="new-password"]')?.value === '********');
-    await details.getByRole('button', { name: '缓存与技术信息' }).click();
+    await details.getByRole('button', { name: '高级与技术详情' }).click();
     await details.getByRole('button', { name: '一键清理缓存' }).click();
     const confirm = page.getByRole('alertdialog', { name: '清理 Graphify 的外部缓存？' });
     await confirm.getByRole('button', { name: '清理缓存', exact: true }).click();
@@ -345,8 +345,8 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
 
     await runtime.click();
     const row = operations.getByRole('row', { name: /Graphify/ }).first();
-    await row.getByText('已熔断', { exact: true }).waitFor();
-    await row.getByRole('button', { name: '解除熔断' }).click();
+    await row.getByText('已暂停（可一键恢复）', { exact: true }).waitFor();
+    await row.getByRole('button', { name: '一键恢复' }).click();
     await row.getByText('空闲', { exact: true }).waitFor();
     await row.getByRole('button', { name: '重启', exact: true }).waitFor();
     // Inspecting the runtime or configuration must not invoke another doctor.
@@ -355,14 +355,14 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     assert.equal(await details.getByRole('button', { name: '重新体检' }).isEnabled(), true);
     await details.getByRole('button', { name: /返回运行态/ }).click();
     await openMarket();
-    assert.equal(await graphify.getByRole('button', { name: /^(环境体检|配置|恢复使用)$/ }).count(), 0);
+    assert.equal(await graphify.getByRole('button', { name: /^(环境体检|配置|一键恢复)$/ }).count(), 0);
     await detailButton(graphify).click();
     await secret.waitFor();
     await details.getByRole('button', { name: /返回插件列表/ }).click();
     await runtime.click();
     await row.getByRole('button', { name: 'Graphify 日志' }).click();
     const logs = page.getByRole('dialog', { name: 'Graphify · 运行日志' });
-    await logs.getByText('熔断已解除，等待下一次调用。', { exact: true }).waitFor();
+    await logs.getByText('已允许再次调用，等待下一次调用。', { exact: true }).waitFor();
     const doctorLogs = logs.getByText('环境体检已完成。', { exact: true });
     assert.equal(await doctorLogs.count(), 0);
     await capture('logs');
@@ -444,6 +444,9 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     }
     for (const action of ['取消', 'Escape', '仅追加', '覆盖']) {
       await page.getByRole('button', { name: '重新引导' }).click();
+      const recommended = guide.getByRole('button', { name: /跨端客户端.*推荐/ });
+      assert.equal(await recommended.getAttribute('aria-pressed'), 'true');
+      await guide.getByRole('button', { name: '通用办公 / 产品' }).click();
       await guide.getByRole('button', { name: '进入工作区' }).click();
       const confirmation = guide.getByRole('group', { name: '确认应用岗位预设' });
       await confirmation.getByText(/覆盖将关闭.*Sentry Observability/).waitFor();

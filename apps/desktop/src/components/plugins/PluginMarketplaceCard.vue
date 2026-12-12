@@ -3,7 +3,7 @@ import PluginResourceControls from './PluginResourceControls.vue';
 import { computed } from 'vue';
 import { SButton, SCard, SIcon, SSwitch, STag } from '@vean/ui';
 import { pluginIcon } from './pluginIcons';
-import { marketProblem, type PluginDetailView } from './pluginHealth';
+import { pluginPurpose, marketProblem, type PluginDetailView } from './pluginHealth';
 import type { PluginEntry } from '../../services/pluginMarketplaceApi';
 import { catalogIcon, lanhuLocalOnly, lanhuStorageError, marketState, requiresPluginWorkspace } from '../../modules/pluginMarketplace';
 
@@ -28,11 +28,11 @@ const diagnosis = computed(() => marketProblem(props.plugin));
         <SIcon :icon="pluginIcon(catalogIcon(plugin))" aria-hidden="true" />
       </span>
       <h3 :title="plugin.id">{{ plugin.name }}</h3>
-      <span class="marketplace-status" :data-tone="state.color" :title="diagnosis">{{ isolated && !storageError && !lanhuLocalOnly(plugin) ? '已暂停' : state.label }}</span>
+      <span class="marketplace-status" :data-tone="state.color" :title="diagnosis">{{ state.label }}</span>
       <SSwitch v-if="!requiresWorkspace" size="sm" :model-value="plugin.enabled" :disabled="busy" :aria-label="`启用 ${plugin.name}`"
         @update:model-value="value => emit('toggle', Boolean(value))" />
     </div>
-    <p class="marketplace-description">{{ plugin.description }}</p>
+    <p class="marketplace-description">{{ pluginPurpose(plugin) }}</p>
     <p v-if="diagnosis" class="marketplace-diagnosis">
       <SIcon :icon="pluginIcon('lucide:circle-alert')" aria-hidden="true" />{{ diagnosis }}
     </p>
@@ -49,7 +49,9 @@ const diagnosis = computed(() => marketProblem(props.plugin));
         <SButton size="sm" variant="ghost" color="secondary" :disabled="busy"
           @click="emit('open', 'details')">插件详情</SButton>
         <SButton v-if="isolated && !storageError" size="sm" variant="outline" color="secondary"
-          title="重新允许插件调用，不会自动重试之前的操作" :disabled="busy" @click="emit('recover')">恢复使用</SButton>
+          title="重新允许插件调用，不会自动重试之前的操作" :disabled="busy" @click="emit('recover')">一键恢复</SButton>
+        <SButton v-if="diagnosis && !isolated && !storageError && !plugin.conflictNotice" size="sm" :disabled="busy"
+          @click="emit('open', 'doctor')">重新检查</SButton>
         <SButton v-if="current && plugin.uiSurface === 'workspace-page' && plugin.workspacePage && plugin.enabled && !state.attention"
           size="sm" color="primary" :disabled="busy" @click="emit('workspace')">{{ lanhuLocalOnly(plugin) ? '查看本地原型' : '进入管理页' }}</SButton>
       </div>
