@@ -10,7 +10,7 @@ description: 检查 Flutter 设备，连接本机 Dart VM Service，区分已选
 
 ## 依赖
 
-在「插件 → 研发诊断与工具 → Flutter / Dart 调试」打开「环境体检」。需要 Flutter SDK、配套 Dart SDK 和 Dart MCP。VM Service 查询需要 Node.js 22 或更高版本。Loom 可从 `FLUTTER_ROOT/bin` 或 `PATH` 查找 SDK。常规体检无需设备或会话，Harness 可用 `shadow-check plugin flutter-dart doctor --extended --json` 进一步核对设备、客户端和已保存会话。
+在「插件市场 → 研发诊断与工具 → Flutter / Dart 调试」打开「环境体检」。需要 Flutter SDK、配套 Dart SDK 和 Dart MCP。VM Service 查询需要 Node.js 22 或更高版本。Loom 可从 `FLUTTER_ROOT/bin` 或 `PATH` 查找 SDK。常规体检无需设备或会话，Harness 可用 `shadow-check plugin flutter-dart doctor --extended --json` 进一步核对设备、客户端和已保存会话。
 
 ## 一步验证
 

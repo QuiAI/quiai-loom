@@ -4,18 +4,18 @@ Quiteer Loom 是按项目启用插件的本地工作台。团队在桌面整理�
 
 [下载桌面版](https://github.com/TaiAiAc/quiteer-loom/releases/latest) · [使用文档](https://taiaiac.github.io/quiteer-loom/) · [按岗位上手](./apps/docs/guide/roles.md) · [反馈问题](https://github.com/TaiAiAc/quiteer-loom/issues)
 
-本文面向 **v0.4.0**，正式安装包以 Releases 标签为准。使用 v0.3.9 时先看[迁移指南](./apps/docs/guide/migrate-040.md)。
+本文面向 **v0.4.1**，正式安装包以 Releases 标签为准。使用 v0.3.9 时先看[迁移指南](./apps/docs/guide/migrate-040.md)。
 
 ## 第一次使用
 
 1. **安装并选项目。** 在 Releases 选择匹配本机架构的安装包。macOS 用 DMG，Windows 用 EXE 或 MSI，Linux 用 AppImage、DEB 或 RPM。[macOS 首次打开说明](./apps/docs/guide/getting-started.md#macos-首次允许打开)
 2. **连接并写入。** 顶栏选择工作区，选岗位预设或最小工作台，点「连接」。核对目录和已连接状态，在「概览 → 工作区待办」添加「核对退款按钮文案」，记下返回的编号。
-3. **验明项目。** 在插件中心确认 AI 接入（`ai-harness`）已启用，按[接入管理](./apps/docs/guide/harness-startup.md)配置并重载客户端。先调用 `get_daemon_status` 确认 daemon 在线且 `projectRoot` 指向刚才的项目，再调用 `list_todos` 读回编号和标题。离线也可能读到缓存。
+3. **验明项目。** 在插件市场确认 AI 接入（`ai-harness`）已启用，按[接入管理](./apps/docs/guide/harness-startup.md)配置并重载客户端。先调用 `get_daemon_status` 确认 daemon 在线且 `projectRoot` 指向刚才的项目，再调用 `list_todos` 读回编号和标题。离线也可能读到缓存。
 4. **交叉核验。** 在同一项目根目录用下方 CLI 核对 `ok: true`、`result.projectRoot` 及相同编号和标题。若只有列表可读，请按[离线或错项目](./apps/docs/guide/troubleshooting.md)排查。
 
 ## 日常怎么用
 
-7 类岗位用法对应 5 组预设。首次引导提供前 4 组，「跨端客户端」可在插件中心选择。打开[插件目录](./apps/docs/plugins/index.md)核对以下 12 个官方插件的依赖、权限与验证步骤。
+7 类岗位用法对应 5 组预设。首次引导提供前 4 组，「跨端客户端」可在插件市场选择。打开[插件目录](./apps/docs/plugins/index.md)核对以下 12 个官方插件的依赖、权限与验证步骤。
 
 | 分类 | 插件与 ID | 可以核对的结果 |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ Quiteer Loom 是按项目启用插件的本地工作台。团队在桌面整理�
 | 研发诊断与工具 | 前端项目诊断 `frontend-diagnostics`、Flutter / Dart `flutter-dart`、DBHub `dbhub`、Web / Electron 验证 `web-electron-verify` | 本轮错误与覆盖范围、分析结果、数据库结构、页面验证结果 |
 | 研发运维与安全 | Sentry `sentry-observability`、端口雷达 `port-radar`、Git 安全 `git-safety` | 只读事件证据、端口占用者、文件租约和 worktree 重叠 |
 
-在「插件市场 → 飞书 CLI」启用插件后，从「工具 → 飞书 CLI」管理安装、账号和飞书任务。已登记的链接都在「资料库」，按飞书资料、蓝湖原型、接口文档和其他分类。列表默认展示全部工作区，可单独筛选。[飞书使用指南](./apps/docs/guide/harness-workflow.md)
+在「插件市场 → 飞书 CLI」启用插件后，从「插件市场 → 飞书 CLI → 打开工具」管理安装、账号和飞书任务。已登记的链接都在「资料库」，按飞书资料、蓝湖原型、接口文档和其他分类。列表默认展示全部工作区，可单独筛选。[飞书使用指南](./apps/docs/guide/harness-workflow.md)
 
 `plugins/antigravity` 是客户端接入包，单独维护。工作区按本地路径区分，插件设置、缓存和客户端配置在工作树外。Git 快照使用独立引用 `refs/quiteer-snapshots/*`。[存储位置](./apps/docs/guide/architecture.md) · [命令与 MCP 对照](./apps/docs/reference/capabilities.md)
 

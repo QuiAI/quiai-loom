@@ -1,12 +1,12 @@
 ---
-description: 用 Quiteer Loom v0.4.0 的 Git 安全插件检查跨会话文件租约、工作树路径重叠和快照覆盖范围。
+description: 用 Quiteer Loom v0.4.1 的 Git 安全插件检查跨会话文件租约、工作树路径重叠和快照覆盖范围。
 ---
 
 # Git 安全插件
 
 <span id="文件锁、快照与恢复"></span>
 
-改动前查文件租约，多分支并行时查工作树重叠，大改之前再打快照。在「插件 → 研发运维与安全」确认当前工作区已启用「Git 安全」并连接守护进程。终端可以在仓库根目录检查。
+改动前查文件租约，多分支并行时查工作树重叠，大改之前再打快照。在「插件市场 → 研发运维与安全」确认当前工作区已启用「Git 安全」并连接守护进程。终端可以在仓库根目录检查。
 
 ```sh
 shadow-check plugin doctor git-safety --project . --json
@@ -16,7 +16,7 @@ shadow-check overlaps --project . --json
 
 ## 两个 Agent 同时改同一文件
 
-在「概览 → 驾驶舱 → 跨会话文件锁」点「刷新锁表」，查看文件路径、调用方和持有会话。开启相应写入前 Hook 后，`shadow-check guard` 会为目标文件申请租约。不同会话尝试写入同一路径时，有效的租约会让后来的 `guard` 以退出码 `2` 阻止本次操作。
+在「监控 → 驾驶舱 → 跨会话文件锁」点「刷新锁表」，查看文件路径、调用方和持有会话。开启相应写入前 Hook 后，`shadow-check guard` 会为目标文件申请租约。不同会话尝试写入同一路径时，有效的租约会让后来的 `guard` 以退出码 `2` 阻止本次操作。
 
 - 默认租约为 **10 分钟**，同一会话再次申请会续期。并行会话需要不同的会话 ID。普通编辑器直接写入、未接入 Hook 或守护进程离线时，都不能依赖租约拦截。
 - POSIX 上文件名首尾空白和字面反斜杠有意义。例如 `src/name\part.ts` 和 `src/name/part.ts` 各有自己的租约。核对时以锁表中的完整路径为准。
@@ -36,7 +36,7 @@ CLI 的 `locks unlock` **省略文件会释放全部锁**。通过 MCP 释放单
 
 ## 确认能恢复什么
 
-在「设置 → Git 安全」填写标签，点「立即打安全快照」，然后在「历史安全快照」核对引用和提交号。终端等价操作如下。
+在「插件市场 → Git 安全」填写标签，点「立即打安全快照」，然后在「历史安全快照」核对引用和提交号。终端等价操作如下。
 
 ```sh
 shadow-check snapshot before-refactor --project .
@@ -54,7 +54,7 @@ git for-each-ref refs/quiteer-snapshots/
 
 ## CLI、MCP 与停用影响
 
-下表使用 v0.4.0 的工具名。使用旧安装包时，先以当前客户端的 `tools/list` 返回值为准，详见 [CLI 与 MCP 对照](/reference/capabilities)。
+下表使用 v0.4.1 的工具名。使用旧安装包时，先以当前客户端的 `tools/list` 返回值为准，详见 [CLI 与 MCP 对照](/reference/capabilities)。
 
 | 操作 | CLI | MCP |
 | --- | --- | --- |

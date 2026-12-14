@@ -24,7 +24,7 @@
 | 后端 | 后端 / 全栈 | 为测试库配置只读凭据，用 `shadow-check plugin dbhub schema --json` 读回已知表名，检查是否截断。[DBHub](../plugins/dbhub) |
 | 全栈 | 后端 / 全栈 | 在联调环境执行 `shadow-check ports list`，将前端和 API 的监听端口、PID 与「端口雷达」逐项对照。[端口雷达](../plugins/port-radar) |
 | 产品 | 通用办公 / 产品 | 选定已授权需求表，执行 `shadow-check pull requirements --strict`，对照原表的一条需求编号和最近修改的字段。[飞书 CLI](./harness-workflow) |
-| 运营 | 通用办公 / 产品 | 在「概览」添加「复核活动上线时间」，执行 `shadow-check todo --project . --strict`，把读回的编号和标题发给交接人。[待办验收](./getting-started#verify) |
+| 运营 | 通用办公 / 产品 | 在「工作台 → 新建待办」输入「复核活动上线时间」，执行 `shadow-check todo --project . --strict`，把读回的编号和标题发给交接人。[待办验收](./getting-started#verify) |
 | 设计 | 通用办公 / 产品 | 同步原型目录并选页，执行 `shadow-check sources catalog proto get --json`，核对选中页面和失败列表。[蓝湖原型](../plugins/lanhu) |
 | 测试 | 测试验收 | 打开唯一一个待测调试页面，运行 `shadow-check plugin web-electron-verify attach-check --json`，用 `page` 确认附着对象，用 `backend` 确认验证工具。[Web / Electron 验证](../plugins/web-electron-verify) |
 

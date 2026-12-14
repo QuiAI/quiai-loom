@@ -1,6 +1,6 @@
 # CLI 与 MCP 对照
 
-本页按 **v0.4.0** 源码整理。顶栏「下载」指向最新正式版。若下载的是 **v0.3.9**，请用[升级对照表](#git-安全与旧版名称)中的旧版 Git 工具名，例如 `list_file_locks`。v0.4.0 对应 `git-safety_list_file_locks`。
+本页按 **v0.4.1** 源码整理。顶栏「下载」指向最新正式版。若下载的是 **v0.3.9**，请用[升级对照表](#git-安全与旧版名称)中的旧版 Git 工具名，例如 `list_file_locks`。v0.4.1 对应 `git-safety_list_file_locks`。
 
 先用 `shadow-check --version` 核对本机 CLI，再在客户端查看当前服务的 `tools/list`。客户端可能另加服务前缀，表中列出服务返回的工具名。
 
@@ -47,7 +47,7 @@ MCP 的 `add_todo` 与 `update_todo` 在 `ENOENT` 或 `ECONNREFUSED` 时可以�
 
 `git-safety` 提供以下四项能力，均要求 daemon 在线。**旧 CLI 短命令仍可用。MCP 客户端需要按实际版本选择名称。** 若切换过版本，重连后再查看 `tools/list`。插件被停用时四项均隐藏，关闭快照能力时还会单独隐藏创建快照的工具。
 
-| v0.4.0 CLI | 兼容短命令 | v0.4.0 MCP | v0.3.9 MCP |
+| v0.4.1 CLI | 兼容短命令 | v0.4.1 MCP | v0.3.9 MCP |
 | --- | --- | --- | --- |
 | `shadow-check plugin git-safety locks` | `shadow-check locks` | `git-safety_list_file_locks` | `list_file_locks` |
 | `shadow-check plugin git-safety locks unlock <文件>` | `shadow-check locks unlock <文件>` | `git-safety_release_file_lock` | `release_file_lock` |
@@ -72,6 +72,7 @@ MCP 的 `add_todo` 与 `update_todo` 在 `ENOENT` 或 `ECONNREFUSED` 时可以�
 | 按任务查来源 | `shadow-check task <任务ID或别名>` | `get_task_packet` | 重新按来源策略读取，旧参数 `version` 不选择归档版本 |
 | 管理归档 | — | `manage_task_version` | 固定、取消固定或清理本地版本。清理和删除需 `confirmed: true` |
 | 查看蓝湖目录 | `shadow-check plugin lanhu-design sources catalog <别名> get` | — | 兼容 `shadow-check sources catalog <别名> get`，读取本地目录状态 |
+| 蓝湖定时拉取 | `shadow-check sources catalog proto schedule 30 --json` | — | 将示例别名 `proto` 换成真实来源。按分钟保存计划，最短 10 分钟，用 `schedule off` 关闭。[调度与重试](/plugins/lanhu#按来源定时拉取) |
 | 重新读取蓝湖 | `shadow-check pull <别名> --fresh` | `pull_source` | 明确要求刷新才访问远端，普通查询读带时间的本地快照 |
 | 回填飞书表格 | `shadow-check feishu report-back --url <链接> --record-id <ID> --note "已核验"` | `report_back_source` | 写远端记录。CLI 表格命令可启动 daemon。MCP 需在线 |
 
@@ -79,7 +80,7 @@ MCP 的 `add_todo` 与 `update_todo` 在 `ENOENT` 或 `ECONNREFUSED` 时可以�
 
 ## 飞书任务
 
-飞书任务由 `quiteer-plugin-feishu-tables` 提供。先在「插件市场 → 飞书 CLI」启用插件，再到「工具 → 飞书 CLI」绑定个人账号。以下四项都需要项目 daemon 在线、有效登录和对应的飞书 Task v2 权限。
+飞书任务由 `quiteer-plugin-feishu-tables` 提供。先在「插件市场 → 飞书 CLI」启用插件，再到「插件市场 → 飞书 CLI → 打开工具」绑定个人账号。以下四项都需要项目 daemon 在线、有效登录和对应的飞书 Task v2 权限。
 
 | 意图 | CLI 示例 | MCP 工具 | 范围 |
 | --- | --- | --- | --- |
