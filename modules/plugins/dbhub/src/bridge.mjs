@@ -140,7 +140,9 @@ export async function previewDatabase(ctx, request) {
       const cancel = () => { void worker.terminate(); reject(new Error('Read timed out')); };
       signal.addEventListener('abort', cancel, { once: true });
       worker.once('message', resolve);
-      worker.once('error', () => reject(new Error('Cannot open database')));
+      worker.once('error', error => reject(error.code === 'SQLITE_ACTIVE_WAL'
+        ? new PluginError('PLUGIN_SQLITE_ACTIVE_WAL', 'Active SQLite WAL')
+        : new Error('Cannot open database')));
       worker.once('exit', () => {
         signal.removeEventListener('abort', cancel);
         reject(new Error('Read interrupted'));

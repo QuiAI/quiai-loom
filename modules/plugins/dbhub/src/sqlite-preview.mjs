@@ -6,7 +6,8 @@ import { existsSync } from 'node:fs';
 const { file, schema, table, timeout } = workerData;
 // Immutable snapshots never create a journal, WAL or shared-memory sidecar.
 // Do not offer an inconsistent snapshot of an active WAL database.
-if (file === ':memory:' || existsSync(file + '-wal') || existsSync(file + '-journal')) throw new Error('Busy database');
+if (existsSync(file + '-wal')) throw Object.assign(new Error('Active SQLite WAL'), { code: 'SQLITE_ACTIVE_WAL' });
+if (file === ':memory:' || existsSync(file + '-journal')) throw new Error('Busy database');
 const db = new DatabaseSync(pathToFileURL(file).href + '?mode=ro&immutable=1', {
   readOnly: true, allowExtension: false, timeout,
 });

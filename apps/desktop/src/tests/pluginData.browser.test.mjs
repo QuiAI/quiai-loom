@@ -125,6 +125,15 @@ test('dedicated pages read issues and local SQLite, with project-scoped todo cre
   await field('当前连接').click();
   await page.getByRole('option', { name: '默认连接' }).click();
   await button('main.orders').waitFor();
+  const writer = new DatabaseSync(path.join(base, 'orders.sqlite'));
+  try {
+    writer.exec("PRAGMA journal_mode=WAL; INSERT INTO orders VALUES (26, 'pending')");
+    await button('刷新').click();
+    await page.getByText(/SQLite WAL.*一致快照.*checkpoint/).waitFor();
+    assert.ok(!(await page.locator('body').innerText()).includes('orders.sqlite'));
+  } finally { writer.close(); }
+  await button('重试').click();
+  await button('main.orders').waitFor();
   offline = true;
   await button('刷新').click();
   await page.getByText(/无法读取数据库/).waitFor();

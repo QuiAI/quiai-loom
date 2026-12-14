@@ -1,0 +1,27 @@
+{
+  "workspaces": { "flags": ["--yes"], "values": [], "inline": [] },
+  "harness": {
+    "flags": [],
+    "values": ["--project", "--sidecar"],
+    "inline": ["--project=", "--disable="]
+  },
+  "history": {
+    "flags": ["--yes"],
+    "values": ["--project", "--input", "--search", "--status", "--page", "--token", "--key", "--value"],
+    "inline": ["--project="]
+  },
+  "feishu": {
+    "flags": ["--yes", "--progress"],
+    "values": [
+      "--project", "--cache-dir", "--mode", "--app-id", "--app-secret", "--url", "--task-id",
+      "--title", "--release", "--record-id", "--status", "--status-field", "--note", "--note-field",
+      "--expected-cli", "--input", "--fields", "--stamp", "--max-versions"
+    ],
+    "inline": ["--project="]
+  },
+  "setup": {
+    "flags": ["--no-rules", "--no-lint", "--no-typecheck"],
+    "values": ["--project", "--cache-dir"],
+    "inline": ["--disable=", "--external-mcp="]
+  }
+}

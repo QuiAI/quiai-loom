@@ -253,3 +253,46 @@ fn invalid_native_options_fail_before_setup_or_hook_execution() {
     assert!(String::from_utf8(result.stderr).unwrap().contains("--typo"));
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn forwarded_commands_reject_unknown_options_before_loading_the_runtime() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_shadow-check"))
+            .args(args)
+            .current_dir(home.path())
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .output()
+            .unwrap()
+    };
+    for command in [
+        &["workspaces", "list"][..],
+        &["workspaces", "add", "."],
+        &["workspaces", "remove", "id", "--yes"],
+        &["harness", "status"],
+        &["harness", "sync", "--project", ".", "--disable=lint"],
+        &["history", "list", "--search", "two words", "--page", "1"],
+        &["history", "restore", "id", "--token", "private", "--yes"],
+        &["feishu", "status"],
+        &["feishu", "update", "--url", "private", "--input", "-"],
+        &["plugin", "ai-harness", "harness", "status"],
+        &["plugin", "ai-harness", "setup", "deepseek"],
+        &["plugin", "quiteer-plugin-feishu-tables", "feishu", "status"],
+    ] {
+        let mut args = command.to_vec();
+        args.extend(["--qa-unknown-option", "--json"]);
+        let result = run(&args);
+        assert_eq!(result.status.code(), Some(2), "{args:?}");
+        let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(error["ok"], false);
+        assert_eq!(error["incomplete"], true);
+        assert_eq!(error["code"], "INVALID_ARGUMENT");
+        assert!(error["message"].as_str().unwrap().contains("--qa-unknown-option"));
+    }
+    let plain = run(&["harness", "status", "--typo=private"]);
+    assert_eq!(plain.status.code(), Some(2));
+    let message = String::from_utf8(plain.stderr).unwrap();
+    assert!(message.contains("--typo") && !message.contains("private"));
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}

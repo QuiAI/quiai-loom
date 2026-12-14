@@ -1,3 +1,4 @@
+import { SQLITE_WAL_MESSAGE } from '@shadow/protocol';
 import { invoke } from '@tauri-apps/api/core';
 import { desktopRead } from '../modules/desktopRead';
 
@@ -12,10 +13,15 @@ export interface Preview {
   rows: unknown[][];
 }
 
+export class ActiveWalError extends Error {
+  constructor() { super(SQLITE_WAL_MESSAGE); }
+}
+
 export async function pluginData<T>(projectRoot: string, id: 'dbhub' | 'sentry-observability',
   input: Record<string, unknown>, timeout = 35000): Promise<T> {
-  const reply = await desktopRead(invoke<{ ok: boolean; result: T }>('plugin_data', { projectRoot, id, input }),
+  const reply = await desktopRead(invoke<{ ok: boolean; result: T; code?: string }>('plugin_data', { projectRoot, id, input }),
     '连接超时', timeout);
+  if (id === 'dbhub' && reply?.ok === false && reply.code === 'PLUGIN_SQLITE_ACTIVE_WAL') throw new ActiveWalError();
   if (!reply?.ok || !reply.result) throw new Error('无法读取数据');
   return reply.result;
 }

@@ -482,7 +482,10 @@ export class PluginMarket {
     try {
       return { ok: true, result: await desktopData(this.runtime, this.storage, id, input, loadSentry,
         () => loadPluginModule<typeof import('../../../plugins/dbhub/src/bridge.mjs')>(DBHUB_BRIDGE)) };
-    } catch {
+    } catch (error) {
+      if (id === 'dbhub' && error instanceof PluginError && error.code === 'PLUGIN_SQLITE_ACTIVE_WAL') {
+        return { ok: false, ...error.failure() };
+      }
       return { ok: false, message: '无法读取数据，请检查连接设置后重试。' };
     }
   }

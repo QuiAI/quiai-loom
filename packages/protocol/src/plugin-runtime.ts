@@ -55,12 +55,15 @@ interface Runtime {
   logs: PluginLogEntry[];
 }
 
+export const SQLITE_WAL_MESSAGE = '检测到 SQLite WAL 文件，无法直接预览。请先导出一致快照并连接快照文件，或在原数据库执行 checkpoint 合并 WAL，关闭连接后再试。';
+
 const messages: Partial<Record<PluginErrorCode, string>> = {
   PLUGIN_TIMEOUT: 'Plugin invocation timed out.',
   PLUGIN_STORAGE_UNSAFE: 'Unsafe plugin cache path.',
   PLUGIN_STORAGE_ERROR: 'Plugin storage error.',
   PLUGIN_PROCESS_EXIT: 'Plugin process exited unexpectedly.',
   PLUGIN_CALL_FAILED: 'Plugin invocation failed.',
+  PLUGIN_SQLITE_ACTIVE_WAL: SQLITE_WAL_MESSAGE,
   PLUGIN_AUTH_REQUIRED: 'HTTP 401 · 身份验证失败，请检查访问令牌。',
   PLUGIN_ACCESS_DENIED: 'HTTP 403 · 当前账号或访问令牌没有读取权限。',
   PLUGIN_RUNTIME_UNAVAILABLE: 'Plugin runtime adapter could not be loaded.',

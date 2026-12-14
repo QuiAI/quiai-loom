@@ -164,6 +164,43 @@ Subcommands (designed for AI Coding Agents — ultra-compact plain-text output):
     println!("{}", help);
 }
 
+// Node receives the original argv. Validate before it can migrate a registry,
+// write client settings or start a daemon, including the plugin aliases.
+fn validate_forwarded_options(command: &str, args: &[String]) -> Result<(), String> {
+    type Options = std::collections::HashMap<String, Vec<String>>;
+    let schema: std::collections::HashMap<String, Options> = serde_json::from_str(include_str!(
+        "../../../modules/toolchain/runtime/forwarded-options.json"
+    )).expect("invalid forwarded option definitions");
+    let options = &schema[command];
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let flag = arg.as_str();
+        if !flag.starts_with('-') || matches!(flag, "--json" | "--help" | "-h" | "--global") {
+            continue;
+        }
+        if options["flags"].contains(arg)
+            || options["inline"].iter().any(|p| flag.starts_with(p)) {
+            continue;
+        }
+        if !options["values"].contains(arg) {
+            return Err(format!("未知选项 (unknown option): {}。请查看 shadow-check --help", flag.split('=').next().unwrap()));
+        }
+        if iter.next().is_none_or(|value| value.starts_with("--")) {
+            return Err(format!("{flag} 缺少参数值。"));
+        }
+    }
+    Ok(())
+}
+
+fn argument_error(message: String) -> ExitCode {
+    if env::args().any(|arg| arg == "--json") {
+        println!("{}", serde_json::json!({"ok":false,"code":"INVALID_ARGUMENT","incomplete":true,"message":message}));
+    } else {
+        eprintln!("shadow-check: {message}");
+    }
+    ExitCode::from(2)
+}
+
 fn parse_cli_args() -> Result<CliOptions, String> {
     let mut project_root = env::var("SHADOW_TOOLCHAIN_PROJECT").unwrap_or_else(|_| {
         env::current_dir()
@@ -333,6 +370,15 @@ fn parse_cli_args() -> Result<CliOptions, String> {
         }
     }
 
+    if matches!(subcommand, Subcommand::Harness | Subcommand::Workspaces | Subcommand::History | Subcommand::Feishu) {
+        validate_forwarded_options(&args[0], &args[1..])?;
+        // Leave positional arguments and option values entirely to Node.
+        if args[1..].iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
+            subcommand = Subcommand::Help;
+        }
+        i = args.len();
+    }
+
     let mut external_mcp = None;
     while i < args.len() {
         match args[i].as_str() {
@@ -388,8 +434,6 @@ fn parse_cli_args() -> Result<CliOptions, String> {
             other if !other.starts_with('-') || other.starts_with("--disable=") || other == "--no-rules" || matches!(other, "--module" | "--popout") => {
                 files.push(other.to_string());
             }
-            // These commands pass the original argv to the Node parser.
-            _ if matches!(subcommand, Subcommand::Harness | Subcommand::Workspaces | Subcommand::History | Subcommand::Feishu) => {}
             arg => return Err(format!("未知选项或缺少参数值 (unknown option or missing value): {}。请查看 shadow-check --help", arg.split('=').next().unwrap())),
         }
         i += 1;
@@ -957,6 +1001,13 @@ fn main() -> ExitCode {
             };
         }
         let args: Vec<String> = env::args().skip(2).collect();
+        if let [id, group, rest @ ..] = args.as_slice() {
+            if matches!((id.as_str(), group.as_str()), ("ai-harness", "harness" | "setup") | ("quiteer-plugin-feishu-tables", "feishu")) {
+                if let Err(message) = validate_forwarded_options(group, rest) {
+                    return argument_error(message);
+                }
+            }
+        }
         return match admin_ops::run_plugin(&args) {
             Ok(status) => ExitCode::from(status),
             Err(message) => {
@@ -983,14 +1034,7 @@ fn main() -> ExitCode {
     }
     let mut opts = match parse_cli_args() {
         Ok(opts) => opts,
-        Err(message) => {
-            if env::args().any(|arg| arg == "--json") {
-                println!("{}", serde_json::json!({"ok":false,"code":"INVALID_ARGUMENT","incomplete":true,"message":message}));
-            } else {
-                eprintln!("shadow-check: {message}");
-            }
-            return ExitCode::from(2);
-        }
+        Err(message) => return argument_error(message),
     };
     if opts.subcommand == Subcommand::Skills {
         // Global skills use the actual client directories, with no repository or daemon.
@@ -1747,6 +1791,22 @@ fn handle_unreachable(strict: bool, err: &str) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forwarded_options_keep_values_and_confirmation_flags() {
+        for (command, args) in [
+            ("workspaces", &["remove", "existing", "--yes", "--json"][..]),
+            ("harness", &["sync", "--project", "my repo", "--sidecar", "shadow-check", "--disable=lint"]),
+            ("history", &["list", "--project=.", "--page", "1", "--search", "text --json", "--status", "failed"]),
+            ("history", &["restore", "id", "--token", "stamp", "--yes"]),
+            ("history", &["--input", "-"]),
+            ("feishu", &["report-back", "--url", "url", "--input", "-", "--progress"]),
+            ("feishu", &["uninstall", "--yes", "--expected-cli", "path"]),
+        ] {
+            let argv = args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+            validate_forwarded_options(command, &argv).unwrap();
+        }
+    }
 
     #[test]
     fn extracts_antigravity_path_and_blocks_pnpm_typecheck() {
