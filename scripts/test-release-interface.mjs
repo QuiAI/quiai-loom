@@ -42,9 +42,9 @@ test('saved todos and recovered rich drafts remain readable across themes and Es
       async invoke(command) {
         if (command === 'take_main_navigation') { const value = navigation; navigation = null; return value; }
         if (command === 'read_workspaces_registry') return JSON.stringify([{id:'ws', name:'测试项目',path:project,folders:[project],sources:[]}]);
-        if (command === 'query_todos') return JSON.stringify({ok:true,result:{todos:[
+        if (command === 'query_all_todos') return JSON.stringify({ok:true,result:{groups:[{projectRoot:project,workspace:'测试项目',todos:[
           {id:'T-01',title:'已保存标题',note:'已保存正文',contentHtml:'<p>已保存正文</p>',priority:'normal',status:'pending',createdAt:'2026-12-01T10:00:00Z'}
-        ]}});
+        ]}]}});
         if (command === 'list_installed_skills') return '[]';
         return '{}';
       },
@@ -52,16 +52,17 @@ test('saved todos and recovered rich drafts remain readable across themes and Es
   });
   await page.goto(url);
   const button = name => page.getByRole('button', {name, exact:true});
-  await button('+ 新增待办').click();
+  await button('新建待办').click();
   const dialog = page.getByRole('dialog');
   const title = dialog.locator('#todo-title');
   const body = dialog.locator('[contenteditable=true]');
   await title.fill('草稿标题'); await body.fill('草稿正文');
   await body.press('Escape');
   await dialog.waitFor({state:'hidden'});
-  const toggle = page.getByRole('switch',{name:'切换夜间模式'});
   for (const dark of [true,false]) {
-    if ((await toggle.getAttribute('aria-checked') === 'true') !== dark) await toggle.click();
+    await button('主题设置').click();
+    await page.getByRole('tab', { name: dark ? '深色' : '浅色' }).click();
+    await page.keyboard.press('Escape');
     for (const [opener, content] of [['继续草稿','草稿'],['编辑','已保存']]) {
       await button(opener).first().click();
       assert.equal(await title.inputValue(), content + '标题');
@@ -81,7 +82,7 @@ test('documentation CLI copy, themes, diagrams and command tables fit desktop an
   for (const width of [1280,390]) {
     await page.setViewportSize({width,height:800});
     await page.goto(url);
-    await page.getByRole('link',{name:'安装命令行'}).click();
+    await page.getByRole('link',{name:'独立 CLI', exact:true}).click();
     const code = page.locator('.language-sh').first();
     await code.locator('button.copy').click({force:true});
     await page.waitForFunction(() => navigator.clipboard.readText().then(s => s.includes('scripts/install-cli.sh')));
@@ -98,9 +99,12 @@ test('documentation CLI copy, themes, diagrams and command tables fit desktop an
         for (const img of await article.locator('img').all()) {
           assert.ok(await img.evaluate(el => el.complete && el.naturalWidth > 0 && el.clientWidth <= el.parentElement.clientWidth + 1));
         }
-        for (const token of await article.locator('td code').all()) {
-          assert.equal(await token.evaluate(el => getComputedStyle(el).whiteSpace),'nowrap');
-        }
+        // Long CLI names wrap on narrow screens. Check every fragment stays inside its cell.
+        const overflow = await article.locator('td code').evaluateAll(tokens => tokens.filter(token => {
+          const cell = token.closest('td').getBoundingClientRect();
+          return [...token.getClientRects()].some(rect => rect.left < cell.left - 1 || rect.right > cell.right + 1);
+        }).map(token => token.textContent));
+        assert.deepEqual(overflow, [], route + ' at ' + width + 'px');
       }
     }
   }
