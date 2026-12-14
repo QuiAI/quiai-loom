@@ -107,6 +107,8 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await detailButton(diagnosticsCard).click();
     assert.equal(await details.getByRole('button', { name: '一键清理缓存' }).count(), 0);
     await details.getByText('管理范围 · ' + project, { exact: true }).waitFor();
+    await details.getByRole('button', { name: '打开工具' }).click();
+    await details.locator('div[tabindex="-1"]:focus').waitFor();
     assert.equal(await details.locator('header').getByRole('switch').getAttribute('aria-checked'), 'true');
     await details.getByRole('button', { name: /返回插件列表/ }).click();
     await expectScope('全局');
@@ -136,6 +138,7 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     assert.deepEqual(focus, { inner: 'none', outer: true });
     await projects.fill('web,desktop');
     await token.fill('fixture-token');
+    assert.equal(await details.getByRole('button', { name: '去获取' }).getAttribute('title'), 'https://sentry.io/settings/account/api/auth-tokens/');
     assert.equal(await environment.getAttribute('placeholder'), '选填，留空查询所有环境');
     await save.click();
     await page.waitForFunction(() => document.querySelector('input[autocomplete="new-password"]')?.value === '********');
@@ -450,6 +453,15 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await page.getByRole('heading', { name:'前端项目诊断', exact:true }).waitFor();
     await page.getByRole('heading', { name: 'Git 安全', exact: true }).waitFor();
     await page.getByLabel('工作区指标').getByText('7 / ' + catalogSize, { exact: true }).waitFor();
+    const grid = page.locator('.overview-tool-grid');
+    const priorities = await page.locator('.priorities').boundingBox();
+    assert.ok((await grid.boundingBox()).y >= priorities.y + priorities.height);
+    const columns = () => grid.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+    await page.setViewportSize({ width: 1440, height: 960 });
+    assert.equal(await columns(), 3);
+    await page.setViewportSize({ width: 900, height: 720 });
+    assert.equal(await columns(), 2);
+    await page.setViewportSize({ width: 1440, height: 1000 });
     assert.equal(await page.getByRole('button', { name: '创建快照', exact: true }).isDisabled(), true);
     await settings.click();
     const guide = page.getByRole('dialog', { name: '选择岗位预设' });

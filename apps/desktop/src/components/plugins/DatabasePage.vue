@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { SAlert, SButton, SInput, SSelect, STag } from '@vean/ui';
 import ModalLayer from '../ModalLayer.vue';
-import { ActiveWalError, cellText, pluginData, type Preview, type Profile, type TableRef } from '../../services/pluginData';
+import { ActiveWalError, dsnPlaceholder, cellText, pluginData, type Preview, type Profile, type TableRef } from '../../services/pluginData';
 import './dataPages.css';
 
 const props = defineProps<{ root: string }>();
@@ -21,13 +21,13 @@ const editing = ref(false);
 const adding = ref(false);
 const busy = ref(false);
 const error = ref('');
-const blank = { name: '默认连接', schema: '', timeout: 10000, dsn: '' };
+const blank = { name: '默认连接', schema: '', timeout: '10000', dsn: '' };
 const draft = ref({ ...blank });
 function edit(add = false) {
   error.value = '';
   editing.value = true;
   adding.value = add;
-  draft.value = add ? { ...blank, name: '' } : { ...active.value, dsn: '' };
+  draft.value = add ? { ...blank, name: '' } : { ...active.value, timeout: String(active.value.timeout), dsn: '' };
 }
 function close() {
   if (busy.value) return;
@@ -99,7 +99,7 @@ onMounted(() => load());
         </div>
         <label>连接串
           <SInput v-model="draft.dsn" type="password" :disabled="busy" :control-props="{ 'aria-label': '连接串', autocomplete: 'off' }"
-            :placeholder="active && !adding ? '留空保留原连接串' : '粘贴只读连接串'" />
+            :placeholder="active && !adding ? '留空保留原连接串' : dsnPlaceholder" />
         </label>
         <small>支持 SQLite、PostgreSQL、MySQL 和 SQL Server。请使用只读账号，每张表最多预览 20 行。</small>
         <details :open="adding">

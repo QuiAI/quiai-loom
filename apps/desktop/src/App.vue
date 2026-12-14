@@ -418,14 +418,14 @@ const startingFolders = ref(new Set<string>());
 const folderFailures = ref<Record<string, string>>({});
 const probingFolders = new Map<string, symbol>();
 
-async function startFolder(folder: string, background = false): Promise<void> {
+async function startFolder(folder: string, inBackground = false): Promise<void> {
   if (startingFolders.value.has(folder)) return;
   if (folder === projectRoot.value) return connectAndStart();
   probingFolders.delete(folder);
   startingFolders.value.add(folder);
   delete folderFailures.value[folder];
   try {
-    await startManagedDaemon(folder, background);
+    await startManagedDaemon(folder, inBackground);
     folderHealthMap.value[folder] = await queryDaemonHealth(folder);
   } catch (err) {
     folderHealthMap.value[folder] = null;
@@ -962,18 +962,23 @@ function handleLogoutFeishu(): void {
 const selectedWorkspace = computed(
   () => workspaces.value.find((w) => w.path === selectedWorkspacePath.value) ?? workspaces.value[0],
 );
+function repositoryOptions(ws: RegisteredWorkspace) {
+  const folders = workspaceFolders(ws);
+  return folders.map(value => {
+    const leaf = folderBasename(value);
+    const unique = folders.filter(path => folderBasename(path) === leaf).length === 1;
+    return { value, label: unique ? leaf : value };
+  });
+}
 const workspaceSelectItems = computed(() => {
   const items = [{ value: globalOption, label: '全局' }];
   const seen = new Set<string>();
   for (const ws of workspaces.value) {
-    const folders = workspaceFolders(ws);
-    for (const value of folders) {
+    const options = repositoryOptions(ws);
+    for (const { value, label } of options) {
       if (seen.has(value)) continue;
       seen.add(value);
-      const leaf = folderBasename(value);
-      const unique = folders.filter(folder => folderBasename(folder) === leaf).length === 1;
-      const label = folders.length === 1 ? ws.name : ws.name + ' / ' + (unique ? leaf : value);
-      items.push({ value, label });
+      items.push({ value, label: options.length === 1 ? ws.name : ws.name + ' / ' + label });
     }
   }
   if (projectRoot.value && !activeWorkspace.value) items.push({ value: projectRoot.value, label: folderBasename(projectRoot.value) });
@@ -982,6 +987,12 @@ const workspaceSelectItems = computed(() => {
 const activeWorkspace = computed(() =>
   workspaces.value.find((w) => workspaceFolders(w).includes(projectRoot.value)),
 );
+const sidebarWorkspaces = computed(() => {
+  const items = workspaces.value.map(ws => ({ value: workspaceFolders(ws)[0], label: ws.name }));
+  if (projectRoot.value && !activeWorkspace.value) items.push({ value: projectRoot.value, label: folderBasename(projectRoot.value) });
+  return [{ value: globalOption, label: '全局' }, ...items];
+});
+const repositoryItems = computed(() => activeWorkspace.value ? repositoryOptions(activeWorkspace.value) : []);
 const currentScopeLabel = computed(() =>
   workspaceSelectItems.value.find(item => item.value === (projectRoot.value || globalOption))?.label ?? '全局');
 watch([workspaces, registryReady], () => {
@@ -1090,17 +1101,6 @@ async function handleAddWorkspaceFolder(): Promise<void> {
   showToast(`已添加源文件夹：${folderBasename(picked.path)}`);
 }
 
-async function handleSetPrimaryFolder(folderPath: string): Promise<void> {
-  const ws = selectedWorkspace.value;
-  if (!ws || ws.path === folderPath) return;
-  const folders = workspaceFolders(ws);
-  ws.path = folderPath;
-  ws.folders = folders.includes(folderPath) ? folders : [folderPath, ...folders];
-  await persistWorkspaces();
-  selectedWorkspacePath.value = folderPath;
-  showToast(`已将「${folderBasename(folderPath)}」设为主要文件夹`);
-}
-
 function handleRemoveWorkspaceFolder(folderPath: string): void {
   const ws = selectedWorkspace.value;
   if (!ws) return;
@@ -1121,7 +1121,8 @@ function handleRemoveWorkspaceFolder(folderPath: string): void {
         ws.path = remaining[0];
       }
       await persistWorkspaces();
-      if (projectRoot.value === folderPath) selectWorkspaceFolder('');
+      selectedWorkspacePath.value = ws.path;
+      if (projectRoot.value === folderPath) selectWorkspaceFolder(remaining[0]);
       showToast(`已移除源文件夹：${folderBasename(folderPath)}`);
     },
   });
@@ -1151,13 +1152,13 @@ function selectWorkspaceFolder(folderPath: string, rememberSelection = true): vo
 }
 
 function activateWorkspace(ws: RegisteredWorkspace): void {
-  selectWorkspaceFolder(ws.path);
+  selectWorkspaceFolder(workspaceFolders(ws)[0]);
 }
 
 async function handleDeleteWorkspace(target: RegisteredWorkspace): Promise<void> {
   requestConfirm({
     title: `移除工作区「${target.name}」？`,
-    message: `移除目录 ${target.path} 的工作区登记及关联链接。宿主目录和待办将保留。`,
+    message: `移除以下目录的工作区登记及关联链接，本地文件和待办将保留。\n${workspaceFolders(target).join('、')}`,
     confirmLabel: '确认移除',
     danger: true,
     onConfirm: async () => {
@@ -1367,6 +1368,11 @@ function changeMarketScope(value: string) {
 function openCurrentPlugins() {
   marketRoot.value = projectRoot.value;
   switchTab('plugins-hub', true);
+}
+
+function openMarketTool(page: string, currentScope = false) {
+  if (!currentScope && separateMarket.value && page !== 'workspaces') selectWorkspaceFolder(marketRoot.value);
+  switchTab(page);
 }
 
 function inspectTool(id: string) {
@@ -1696,7 +1702,7 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
 <template>
   <SConfigProvider :key="themeRevision" persist-theme :toast="{ position: 'bottom-right' }">
   <DesktopShell :tabs="primaryTabs" :system="systemTabs" :dynamic-tabs="pinnedTools"
-    :projects="workspaceSelectItems" :project="currentScopeLabel" :online="!!health && !loading"
+    :projects="sidebarWorkspaces" :project="activeWorkspace?.name ?? currentScopeLabel" :online="!!health && !loading"
     @reconnect="connectAndStart" @select="selectWorkspaceFolder" @add="switchTab('workspaces'); handlePickWorkspaceDir()"
     :pins="marketplace.pins.value" @arrange="(id, action) => marketplace.arrange(id, action, pinnedTools.map(item => item.id))" :active="activeTab"
     :destinations="destinations" :version="desktopVersion"
@@ -1730,6 +1736,12 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
       <SButton size="sm" variant="outline" @click="connectAndStart">重新连接</SButton>
       <details v-if="errorMsg"><summary>查看连接详情</summary>{{ plainText(errorMsg) }}</details>
     </SAlert>
+    <div v-if="repositoryItems.length > 1 && !sourcePage && !['workspaces', 'todos', 'plugins-hub', 'settings', 'library'].includes(activeTab)" class="repository-picker">
+      <span class="muted">当前仓库</span>
+      <SSelect size="sm" :model-value="projectRoot" :items="repositoryItems"
+        :trigger-props="{ 'aria-label': '切换仓库', title: projectRoot }"
+        @update:model-value="value => selectWorkspaceFolder(String(value))" />
+    </div>
     <div v-if="subTabs.length" class="section-tabs" role="group" aria-label="页面导航">
       <SButton v-for="tab in subTabs" :key="tab.id" size="sm" variant="ghost"
         :aria-pressed="selectedSubTab === tab.id" @click="switchTab(tab.id)">{{ tab.label }}</SButton>
@@ -1831,7 +1843,7 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
       <section v-else-if="activeTab === 'workspaces'" class="page-content">
         <div class="inline-group workspace-selection">
           <strong>当前工作区</strong>
-          <span>{{ currentScopeLabel }}</span>
+          <span>{{ activeWorkspace?.name ?? currentScopeLabel }}</span>
           <span v-if="currentWorktree" class="loom-branch">
             <SIcon :icon="pluginIcon('lucide:git-branch')" aria-hidden="true" />{{ currentWorktree.branch || '分离 HEAD' }}
           </span>
@@ -1862,7 +1874,7 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
                   <STag v-if="isWorkspaceActive(ws)" color="primary" variant="soft" size="sm">当前使用</STag>
                 </div>
                 <div class="workspace-row-details">
-                  <div class="muted mono">{{ ws.path }}</div>
+                  <div v-if="workspaceFolders(ws).length === 1" class="muted mono">{{ ws.path }}</div>
                   <small class="muted">{{ workspaceFolders(ws).length }} 个文件夹 · {{ ws.sources.length }} 个链接</small>
                 </div>
                 <div class="workspace-row-actions inline-group">
@@ -1878,7 +1890,7 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
               <template #header>
                 <div>
                   <h2 class="panel-title">项目设置 · {{ selectedWorkspace.name }}</h2>
-                  <div class="muted">支持同一工作区绑定多个本地代码文件夹，并指定其中一个为「主要」目录</div>
+                  <div class="muted">可绑定多个平级仓库，在工作台或工具页切换当前仓库。</div>
                 </div>
               </template>
 
@@ -1910,8 +1922,6 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
                       <div class="grow-field">
                         <div class="inline-group">
                           <strong>{{ folderBasename(folder) }}</strong>
-                          <STag v-if="folder === selectedWorkspace.path" color="primary" variant="soft" size="sm">主要</STag>
-                          <STag v-if="projectRoot === folder" color="accent" variant="soft" size="sm">当前选中</STag>
                           <STag v-if="startingFolders.has(folder) || (projectRoot === folder && loading)" variant="soft" size="sm">连接中…</STag>
                           <STag v-else-if="folderHealthMap[folder]" color="primary" variant="soft" size="sm">
                             本地服务已连接
@@ -1930,14 +1940,6 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
                         <SButton v-if="folderHealthMap[folder] === null && !startingFolders.has(folder) && !(projectRoot === folder && loading)"
                           variant="pure" size="sm" @click="startFolder(folder)">
                           {{ folderFailures[folder] ? '重新连接' : '启动本地服务' }}
-                        </SButton>
-                        <SButton
-                          v-if="folder !== selectedWorkspace.path"
-                          variant="pure"
-                          size="sm"
-                          @click="handleSetPrimaryFolder(folder)"
-                        >
-                          设为主要
                         </SButton>
                         <SButton
                           v-if="workspaceFolders(selectedWorkspace).length > 1"
@@ -2037,9 +2039,10 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
         :project-market="activeTab === 'plugins-hub' && !marketRoot && projectRoot ? marketplace : undefined"
         :project-label="currentScopeLabel"
         :scope="(activeTab === 'runtime' ? projectRoot : marketRoot) || globalOption" :scope-items="workspaceSelectItems"
+        :scope-root="activeTab === 'runtime' ? projectRoot : marketRoot"
         :current="!separateMarket" :local-overrides="localOverrides" @scope="changeMarketScope" @defaults-changed="projectRoot && marketplace.refresh()"
         :detail-id="detailId" @closed="detailId = ''" :runtime="activeTab === 'runtime'"
-        @workspace="switchTab" @confirm="requestConfirm" @notify="showToast"
+        @workspace="openMarketTool" @confirm="requestConfirm" @notify="showToast"
         @copy="(value, label) => copyText('marketplace', value, label)" @inspect="inspectTool">
         <template #default="{ id }">
           <DesktopDiagnostics v-if="id === 'frontend-diagnostics' && frontendDiagnosticsEnabled" :result="diagResult" :health="health"

@@ -9,9 +9,31 @@ import { ShadowToolchainDaemon } from '../src/daemon/daemon.js';
 import { createShadowMcpServer } from '../src/mcp/server.js';
 import { getTaskPacket, listTaskPackets, manageTaskVersion } from '../src/tools/task-packet.js';
 import { ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
-import { getLarkCliStatus, larkRequest, loginWithLarkCli, logoutLarkCli, verificationLink } from '../../plugins/feishu-tables/src/lark-cli-adapter.mjs';
+import { applyLocalProxy, cliError, getLarkCliStatus, larkRequest, loginWithLarkCli, logoutLarkCli, verificationLink } from '../../plugins/feishu-tables/src/lark-cli-adapter.mjs';
 import { createTableRequest, tableOperation } from '../../plugins/feishu-tables/src/feishu-client.mjs';
 import { materializeTableArchive } from '../../plugins/feishu-tables/src/materializer.mjs';
+
+test('Feishu CLI respects explicit proxies and accepts only a shared Windows loopback proxy', async () => {
+  const local = 'http://127.0.0.1:7890/';
+  const env = { NO_PROXY: 'internal' };
+  await applyLocalProxy(env, async () => [local, local]);
+  assert.deepEqual(env, { NO_PROXY: 'internal', HTTPS_PROXY: 'http://127.0.0.1:7890' });
+  const explicit = { https_proxy: 'http://localhost:8118' };
+  await applyLocalProxy(explicit, async () => [local, local]);
+  assert.deepEqual(explicit, { https_proxy: 'http://localhost:8118' });
+  for (const pair of [[local, 'https://accounts.feishu.cn/'], ['invalid', 'invalid'],
+    ...['http://example.com:8000/', 'http://user@127.0.0.1:7890/'].map(url => [url, url])]) {
+    const direct = {};
+    await applyLocalProxy(direct, async () => pair);
+    assert.deepEqual(direct, {});
+  }
+  const failure = cliError({ code: 3 }, '', JSON.stringify({ error: {
+    subtype: 'unknown', message: 'dial tcp: lookup private-host: no such host',
+  } }));
+  assert.equal(failure.code, 'network_error');
+  assert.match(failure.message, /DNS/);
+  assert.doesNotMatch(failure.message, /private-host|unknown/);
+});
 
 const baseUrl = 'https://team.feishu.cn/base/appA?table=tblA';
 const sheetUrl = 'https://team.feishu.cn/sheets/book?sheet=sheetA';

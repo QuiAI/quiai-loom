@@ -187,7 +187,7 @@ function snapshotDate(label: string) {
           </h2>
           <SButton size="sm" variant="ghost" color="secondary" @click="emit('navigate', 'tools')">查看全部</SButton>
         </template>
-        <ul v-if="tools.length" class="rows">
+        <ul v-if="tools.length" class="rows overview-tool-grid">
           <li v-for="card in tools" :key="card.id" class="tool">
             <div class="tool-main">
               <SIcon class="tool-icon" :icon="navigationIcon(card.page ?? 'plugins-hub')" aria-hidden="true" />
@@ -209,7 +209,8 @@ function snapshotDate(label: string) {
               <summary>{{ card.id === 'git-safety' ? '最近快照' : '最近调用' }}</summary>
               <ol class="rows">
                 <li v-for="item in widgets[card.id].timeline" :key="item.key" class="event">
-                  <span>{{ item.id === 'cli' ? '本地服务组件' : item.id === 'toolchain' ? '代码检查组件' : item.id === 'cache' ? '本机存储' : plainText(item.label) }}</span><span class="meta">{{ plainText(item.detail) }}</span>
+                  <span>{{ plainText(item.label) }}</span>
+                  <span v-if="item.detail" class="meta">{{ plainText(item.detail) }}</span>
                 </li>
               </ol>
             </details>
@@ -284,7 +285,7 @@ function snapshotDate(label: string) {
 .project { min-inline-size: 0; flex: 1 1 240px; }
 .page-title { margin: 0; font-size: 24px; line-height: 1.3; font-weight: 600; letter-spacing: -.02em; }
 .workbench, .priorities { display: grid; align-items: start; gap: 16px; min-inline-size: 0; }
-.workbench { grid-template-columns: minmax(0, 1.35fr) minmax(350px, 1fr); gap: 20px; }
+.workbench { grid-template-columns: minmax(0, 1fr); gap: 20px; }
 .priorities { grid-template-columns: minmax(0, 1fr); }
 .overview-page .panel {
   min-inline-size: 0;
@@ -302,7 +303,7 @@ function snapshotDate(label: string) {
 .panel-title .attention { font-size: 17px; }
 .rows { list-style: none; margin: 0; padding: 0; }
 .row, .tool { min-block-size: 42px; padding-block: 8px; }
-.row + .row, .tool + .tool { border-block-start: 1px solid var(--loom-border); }
+.row + .row { border-block-start: 1px solid var(--loom-border); }
 .row-label, .task-control { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
 .task-control { gap: 10px; }
 .task-control :deep(label) { min-inline-size: 0; cursor: pointer; }
@@ -316,9 +317,10 @@ function snapshotDate(label: string) {
 }
 .completed { color: var(--loom-muted); text-decoration: line-through; }
 .empty { border: 0; min-block-size: 108px; }
-.tool { padding-block: 12px; }
-.tool:first-child { padding-block-start: 2px; }
-.tool:last-child { padding-block-end: 4px; }
+.tool { padding: 12px; border: 1px solid var(--loom-border); border-radius: 8px; min-inline-size: 0; }
+.tool-main { flex-wrap: wrap; }
+.tool-main .row-label { flex-basis: 108px; }
+.tool-actions { margin-inline-start: auto; }
 .tool-icon { flex: none; font-size: 18px; color: var(--loom-muted); }
 .tool-actions { gap: 4px; }
 .history { margin: 5px 0 0 28px; font-size: 12px; color: var(--loom-muted); }
@@ -331,12 +333,7 @@ function snapshotDate(label: string) {
 .environment .rows { margin-block-end: 10px; }
 .check-detail { display: block; max-inline-size: min(340px, 70vw); overflow-wrap: anywhere; }
 
-@container workspace (max-width: 740px) {
-  .workbench { grid-template-columns: minmax(0, 1fr); }
-}
 @container workspace (max-width: 365px) {
-  .tool-main { flex-wrap: wrap; }
-  .tool-actions { margin-inline-start: auto; }
   .row-label { flex-basis: 120px; }
   .project-context { flex-wrap: wrap; gap: 4px 12px; }
 }
