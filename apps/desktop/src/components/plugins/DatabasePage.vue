@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { SAlert, SButton, SInput, SSelect, STag } from '@vean/ui';
 import ModalLayer from '../ModalLayer.vue';
-import { cellText, pluginData, type Preview, type Profile, type TableRef } from '../../services/pluginData';
+import { ActiveWalError, cellText, pluginData, type Preview, type Profile, type TableRef } from '../../services/pluginData';
 import './dataPages.css';
 
 const props = defineProps<{ root: string }>();
@@ -40,7 +40,7 @@ async function run(work: () => Promise<void>) {
   busy.value = true;
   error.value = '';
   try { await work(); }
-  catch { error.value = '无法读取数据库，请检查连接、只读权限和运行组件后重试。'; }
+  catch (cause) { error.value = cause instanceof ActiveWalError ? cause.message : '无法读取数据库，请检查连接、只读权限和运行组件后重试。'; }
   finally { busy.value = false; }
 }
 function read<T>(input: Record<string, unknown>, timeout = 10000) {

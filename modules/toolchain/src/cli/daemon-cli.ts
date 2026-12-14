@@ -236,6 +236,20 @@ async function runHeadlessSetup(projectRoot: string, target = 'all', disableFlag
   for (const f of written) console.log(`  ✓ ${f}`);
 }
 
+// The native CLI embeds this same schema. Direct Node invocations and plugin
+// aliases must also fail before opening a workspace or changing client settings.
+function forwardedOptionError(command: string, args: string[]) {
+  const file = new URL('../../runtime/forwarded-options.json', import.meta.url);
+  const options: { flags: string[]; values: string[]; inline: string[] } = JSON.parse(fs.readFileSync(file, 'utf8'))[command];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!arg.startsWith('-') || ['--json', '--help', '-h', '--global'].includes(arg)
+      || options.flags.includes(arg) || options.inline.some(prefix => arg.startsWith(prefix))) continue;
+    if (!options.values.includes(arg)) return '未知选项 (unknown option): ' + arg.split('=')[0];
+    if (args[++i] === undefined || args[i].startsWith('--')) return arg + ' 缺少参数值。';
+  }
+}
+
 async function main(): Promise<void> {
   if (process.argv[2] === 'all-todos') {
     try {
@@ -280,6 +294,15 @@ async function main(): Promise<void> {
   }
   // Legacy plugin entry points bypass pluginCli and otherwise fall back to cwd.
   const command = process.argv[2];
+  if (['workspaces', 'harness', 'history', 'feishu', 'setup'].includes(command)) {
+    const message = forwardedOptionError(command, process.argv.slice(3));
+    if (message) {
+      if (process.argv.includes('--json')) console.log(JSON.stringify({ ok: false, code: 'INVALID_ARGUMENT', incomplete: true, message }));
+      else console.error(message);
+      process.exitCode = 2;
+      return;
+    }
+  }
   if (process.argv.includes('--global')) {
     if (process.argv.some(arg => arg === '--project' || arg.startsWith('--project=')) ||
         !['feishu', 'feishu-tasks', 'start', 'stop', 'status'].includes(command) ||

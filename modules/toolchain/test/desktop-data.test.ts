@@ -87,3 +87,36 @@ test('desktop Sentry filters unresolved issues and returns stack summaries witho
   assert.ok(reply.ok && !JSON.stringify(reply.result).includes('"level"'));
   assert.deepEqual(fs.readdirSync(root), []);
 });
+
+test('DBHub refuses live SQLite WAL without reading stale rows or replacing the active profile', async t => {
+  const { root, call } = fixture(t, 'dbhub');
+  const { DatabaseSync } = await import('node:sqlite');
+  const file = path.join(root, 'private.sqlite');
+  const db = new DatabaseSync(file);
+  const save = { action: 'save', name: 'original', schema: 'main', timeout: 5000,
+    dsn: 'sqlite:///' + file.replaceAll('\\', '/') };
+  const preview = { action: 'preview', name: 'original', schema: 'main', table: 'items' };
+  try {
+    db.exec('CREATE TABLE items (id INTEGER)');
+    assert.equal((await call(save)).ok, true);
+    db.exec('PRAGMA journal_mode=WAL; INSERT INTO items VALUES (42)');
+    const before = fs.readFileSync(file + '-wal');
+    assert.ok(before.length);
+    for (const input of [preview, { action: 'tables' }, { ...save, name: 'replacement' }]) {
+      const result = await call(input);
+      assert.equal(result.ok, false);
+      assert.equal(result.code, 'PLUGIN_SQLITE_ACTIVE_WAL');
+      assert.equal(result.incomplete, true);
+      assert.match(result.message!, /WAL.*一致快照.*checkpoint.*合并 WAL/);
+      assert.ok(!JSON.stringify(result).includes('private.sqlite'));
+    }
+    assert.deepEqual(fs.readFileSync(file + '-wal'), before);
+    assert.deepEqual((await call({ action: 'settings' })).result,
+      { profiles: [{ name: 'original', schema: 'main', timeout: 5000 }] });
+  } finally { db.close(); }
+  assert.deepEqual(((await call(preview)).result as { rows: string[][] }).rows, [['42']]);
+  fs.writeFileSync(file + '-journal', '');
+  const blocked = await call(preview);
+  assert.equal(blocked.ok, false);
+  assert.doesNotMatch(blocked.message!, /WAL|private.sqlite/);
+});
