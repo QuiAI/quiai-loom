@@ -622,7 +622,7 @@ async function fetchSelectedPages(
 
 export async function pullLanhuSelectedPages(
   projectDir: string, address: string, selectedUrls: string[], fetchBatch: LanhuBatchFetcher,
-  options: { skipCached?: boolean } = {},
+  options: { skipCached?: boolean; preserveSelection?: boolean } = {},
 ): Promise<LanhuPullResult> {
   const { catalog } = getLanhuCatalogState(projectDir, address);
   if (!catalog) throw new LanhuDeferredError('尚无蓝湖目录，请先点击「同步目录」。');
@@ -633,7 +633,7 @@ export async function pullLanhuSelectedPages(
     const saved = updateLanhuSelection(projectDir, address, selected.map(page => page.url));
     return { ...saved, pulledCount: 0, skippedCount, message: `所选 ${skippedCount} 页均有缓存，已跳过拉取。` };
   }
-  const result = startLanhuPull(projectDir, address, catalog, selected, targets, fetchBatch);
+  const result = startLanhuPull(projectDir, address, catalog, selected, targets, fetchBatch, undefined, options);
   return result.completion ?? { catalog, nextPullAt: result.nextPullAt, pulledCount: 0, skippedCount, message: result.message };
 }
 

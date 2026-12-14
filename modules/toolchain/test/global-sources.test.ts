@@ -14,7 +14,7 @@ import { PluginMarket } from '../src/plugins/market.js';
 import { saveLanhuCatalog } from '../src/tools/lanhu-policy.js';
 import { globalSourcesFile, manageGlobalSources, sourceGroupsFile } from '../src/tools/global-sources.js';
 import {
-  deleteConfiguredSource, handleGlobalSources, listConfiguredSources, listLocalSources, manageDocumentLogin,
+  createLanhuScheduler, deleteConfiguredSource, handleGlobalSources, listConfiguredSources, listLocalSources, manageDocumentLogin,
   pullConfiguredSource, reportBackConfiguredSource, saveConfiguredSource,
 } from '../src/tools/sources-registry.js';
 import { globalServiceRoot, ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
@@ -209,6 +209,17 @@ test('global previews use the global cache, reject stale or scoped IDs and never
   assert.match(JSON.stringify(await handleGlobalSources(service, inspect(document, 'read'), market)), /Preview/);
   save({ ...document, global: false, projects: [a] });
   assert.throws(() => handleGlobalSources(service, inspect(document, 'read'), market), /变更/);
+  const scheduler = createLanhuScheduler(service, true, () => market);
+  const schedule = { enabled: true, minutes: 30 };
+  const configure = { ...inspect(prototype, 'schedule'), schedule };
+  assert.throws(() => handleGlobalSources(service, { ...configure, revision: prototype.revision + 1 }, market, scheduler), /变更/);
+  await assert.rejects(async () => handleGlobalSources(service, {
+    ...configure, schedule: { ...schedule, minutes: 9 },
+  }, market, scheduler), /最低 10/);
+  await handleGlobalSources(service, configure, market, scheduler);
+  const restored = createLanhuScheduler(service, true, () => market);
+  const state = await handleGlobalSources(service, inspect(prototype, 'get'), market, restored);
+  assert.ok('schedule' in state && state.schedule?.minutes === 30);
   const pageUrl = 'https://lanhuapp.com/home.html';
   saveLanhuCatalog(project(a).paths.rootDir, address, [{ url: pageUrl, title: 'project-only' }]);
   const read = async () => JSON.stringify(await handleGlobalSources(service, inspect(prototype, 'get'), market));

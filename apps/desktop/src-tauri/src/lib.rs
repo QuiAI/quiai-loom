@@ -652,27 +652,23 @@ async fn manage_lanhu_catalog(
     action: String,
     selected_urls: Option<Vec<String>>,
     page_url: Option<String>,
+    schedule: Option<serde_json::Value>,
 ) -> Result<String, String> {
     let daemons = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        ensure_daemon_started(&daemons, &project_root, false)?;
+        let scope_change = matches!(action.as_str(), "resume-schedules" | "pause-schedules");
+        // Lifecycle notifications must never restart a stopped service.
+        if !scope_change {
+            ensure_daemon_started(&daemons, &project_root, false)?;
+        }
         let ep = resolve_workspace_endpoint(&project_root, None);
-        let urls_json = serde_json::to_string(&selected_urls.unwrap_or_default())
-            .map_err(|e| format!("序列化勾选列表失败: {}", e))?;
-        let page_json = match page_url {
-            Some(url) => escape_json_string(&url),
-            None => "null".to_string(),
-        };
-        let req = format!(
-            r#"{{"id":{},"method":"lanhu_catalog","params":{{"alias":{},"action":{},"selectedUrls":{},"pageUrl":{}}}}}"#,
-            escape_json_string(&next_id("lanhu-catalog")),
-            escape_json_string(&alias),
-            escape_json_string(&action),
-            urls_json,
-            page_json
-        );
-        let timeout = if action == "pull" { 1_800_000 } else { 305_000 };
-        shadow_core::ipc::send_ndjson_request_with_timeout(&ep.socket_path, &req, timeout)
+        let req = serde_json::json!({
+            "id": next_id("lanhu-catalog"), "method": "lanhu_catalog",
+            "params": { "alias": alias, "action": action, "selectedUrls": selected_urls.unwrap_or_default(),
+                "pageUrl": page_url, "schedule": schedule }
+        });
+        let timeout = if scope_change { 3000 } else if action == "pull" { 1_800_000 } else { 305_000 };
+        shadow_core::ipc::send_ndjson_request_with_timeout(&ep.socket_path, &req.to_string(), timeout)
     })
     .await
     .map_err(|e| format!("IPC 异步任务失败: {}", e))?

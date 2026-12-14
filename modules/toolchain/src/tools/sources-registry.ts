@@ -14,7 +14,8 @@ import type { PluginRuntimeContext, PluginRuntimeManager } from '@shadow/protoco
 import { FEISHU_PLUGIN_ID, runFeishuCommand } from '../plugins/feishu-adapter.js';
 import { runPluginProcess } from '../plugins/process.js';
 
-import { manageCatalog } from './lanhu-catalog.js';
+import { scheduleKey, LanhuScheduler } from './lanhu-schedule.js';
+import { manageCatalog, scheduledCatalog } from './lanhu-catalog.js';
 import type { LanhuCatalogParams } from './lanhu-catalog.js';
 import type { PluginMarket } from '../plugins/market.js';
 import { LANHU_PLUGIN_ID, readLanhuSnapshot, requestsLanhuPull } from './lanhu-policy.js';
@@ -65,19 +66,48 @@ export async function manageDocumentLogin(workspace: ShadowWorkspace, alias: str
   return { compactText: await documentSession(workspace, source.url, action, source.kind === 'lanhu') };
 }
 
-export async function manageLanhuCatalog(workspace: ShadowWorkspace, params: LanhuCatalogParams, market: PluginMarket) {
+export async function manageLanhuCatalog(workspace: ShadowWorkspace, params: LanhuCatalogParams, market: PluginMarket, scheduler?: LanhuScheduler) {
   const source = listConfiguredSources(workspace).find(s => s.alias === params.alias);
   if (!source || source.kind !== 'lanhu') throw new Error('请选择当前项目已登记的蓝湖来源。');
   if (source.libraryId && !['get', 'page'].includes(params.action)) throw new Error('资料库链接仅授予 Agent 读取权限。');
-  return catalogForSource(workspace, source, params, market);
+  return catalogForSource(workspace, source, params, market, scheduler);
 }
 
-function catalogForSource(workspace: ShadowWorkspace, source: ConfiguredDataSource, params: LanhuCatalogParams, market: PluginMarket) {
+export function createLanhuScheduler(workspace: ShadowWorkspace, global: boolean, market: () => PluginMarket) {
+  return new LanhuScheduler(workspace.paths.rootDir, async (key, current) => {
+    const lookup = () => global
+      ? manageGlobalSources(workspace, { action: 'list' }).entries.find(row => scheduleKey(row.source, row.id) === key)?.source
+      : listLocalSources(workspace).find(row => scheduleKey(row) === key);
+    const source = lookup();
+    if (source?.kind !== 'lanhu') return;
+    documentUrl(source.url);
+    return scheduledCatalog(workspace.paths.rootDir, source.url, catalogHost(workspace, source, market(), false),
+      () => current() && lookup()?.kind === 'lanhu');
+  });
+}
+
+async function catalogForSource(workspace: ShadowWorkspace, source: ConfiguredDataSource, params: LanhuCatalogParams,
+  market: PluginMarket, scheduler?: LanhuScheduler, libraryId?: string) {
+  const key = scheduleKey(source, libraryId);
+  if (params.action === 'schedule') {
+    if (!scheduler) throw new Error('本地服务不支持定时拉取，请重启服务。');
+    const schedule = scheduler.configure(key, params.schedule);
+    return { schedule, compactText: schedule.enabled ? '已开启定时拉取，每 ' + schedule.minutes + ' 分钟。' : '已关闭定时拉取。' };
+  }
+  const result = await manageCatalog(workspace.paths.rootDir, source.url, params, catalogHost(workspace, source, market, params.action === 'get'));
+  if (!scheduler || params.action !== 'get') return result;
+  const schedule = scheduler.status(key);
+  return { ...result, schedule, compactText: result.compactText + (schedule.enabled
+    ? ' 定时拉取每 ' + schedule.minutes + ' 分钟。' + (schedule.message ?? '') : '') };
+}
+
+function catalogHost(workspace: ShadowWorkspace, source: ConfiguredDataSource, market: PluginMarket, reading: boolean):
+  Parameters<typeof manageCatalog>[3] {
   market.prepareLanhuCache();
   // This source may belong to a different workspace than the desktop's current one.
   // Reading a cached catalog must not require a working online adapter.
   let syncBlocked: 'disabled' | 'circuit_open' | 'unavailable' | undefined;
-  if (params.action === 'get' && market.runtime.has(LANHU_PLUGIN_ID)) {
+  if (reading && market.runtime.has(LANHU_PLUGIN_ID)) {
     try {
       const { status } = market.runtime.state(LANHU_PLUGIN_ID, 0);
       if (status === 'disabled' || status === 'circuit_open') syncBlocked = status;
@@ -86,16 +116,16 @@ function catalogForSource(workspace: ShadowWorkspace, source: ConfiguredDataSour
       syncBlocked = 'unavailable';
     }
   }
-  return manageCatalog(workspace.paths.rootDir, source.url, params, {
+  return {
     syncBlocked,
     run: (action, task, batchSize) => market.runLanhu(action, currentHistoryCaller(), task, batchSize),
     sync: ctx => syncLanhuCatalogFromSource(workspace, source.url, ctx),
     fetch: (ctx, targets, started, onPage, shouldAbort) =>
       fetchLanhuPagesFromSource(workspace, source.url, targets, ctx, started, onPage, shouldAbort),
-  });
+  };
 }
 
-export function handleGlobalSources(workspace: ShadowWorkspace, raw: unknown, market: PluginMarket) {
+export function handleGlobalSources(workspace: ShadowWorkspace, raw: unknown, market: PluginMarket, scheduler?: LanhuScheduler) {
   if ((raw as { action?: string } | null)?.action !== 'inspect') return manageGlobalSources(workspace, raw);
   const { params, source } = resolveLibraryInspection(workspace, raw);
   const lanhu = source.kind === 'lanhu';
@@ -109,7 +139,7 @@ export function handleGlobalSources(workspace: ShadowWorkspace, raw: unknown, ma
     return readSourceDocument(workspace, source.url, source.alias).then(compactText => ({ compactText }));
   }
   if (!lanhu) throw new Error('请选择蓝湖链接。');
-  return catalogForSource(workspace, source, { alias: source.alias, action: op, selectedUrls, pageUrl }, market);
+  return catalogForSource(workspace, source, { alias: source.alias, action: op, selectedUrls, pageUrl, schedule: params.schedule }, market, scheduler, params.id);
 }
 
 export function resolveSource(sources: ConfiguredDataSource[], query: string): ConfiguredDataSource {

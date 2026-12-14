@@ -137,10 +137,11 @@ fn inspect_health(raw: &str, project_hash: &str) -> Result<DaemonHealth, String>
         })
     };
     let global = health["scope"] == "global"
+        && supports("lanhuCatalogActions", &["schedule"])
         && supports("ipcMethods", &["global_sources", "plugin_command", "list_todos", "list_all_todos"]);
     let project = health["scope"] == "project"
         && supports("ipcMethods", &["plugin_command", "read_lanhu_snapshot", "document_login", "lanhu_catalog"])
-        && supports("lanhuCatalogActions", &["enqueue-refresh", "retry-failed"]);
+        && supports("lanhuCatalogActions", &["enqueue-refresh", "retry-failed", "schedule"]);
     if global || project {
         Ok(DaemonHealth::Ready)
     } else {
@@ -335,6 +336,7 @@ pub fn ensure_daemon_started(
     args.push(ep.project_root.clone());
 
     let mut command = Command::new(&cmd);
+    command.env("QUITEER_DESKTOP_MANAGED", "1");
     hide_console_window(&mut command);
     {
         let mut children = state.children.lock().map_err(|_| "守护进程状态不可用")?;
@@ -521,7 +523,7 @@ mod tests {
         let mut health = serde_json::json!({"ok": true, "result": {
             "pid": 42, "projectHash": "project",
             "ipcMethods": ["health", "document_login", "read_lanhu_snapshot", "lanhu_catalog"],
-            "lanhuCatalogActions": ["enqueue-refresh", "retry-failed"]
+            "lanhuCatalogActions": ["enqueue-refresh", "retry-failed", "schedule"]
         }});
         let legacy = health.to_string();
         assert_eq!(inspect_health(&legacy, "project"), Ok(DaemonHealth::Incompatible(42)));
@@ -544,7 +546,7 @@ mod tests {
     #[test]
     fn shared_service_does_not_need_project_engines() {
         let response = serde_json::json!({"ok":true, "result":{"pid":7, "projectHash":"shared",
-            "scope":"global","ipcMethods":["global_sources","plugin_command","list_todos","list_all_todos"]}});
+            "scope":"global","lanhuCatalogActions":["schedule"],"ipcMethods":["global_sources","plugin_command","list_todos","list_all_todos"]}});
         assert_eq!(inspect_health(&response.to_string(), "shared"), Ok(DaemonHealth::Ready));
         assert!(inspect_health(&response.to_string(), "another").is_err());
     }
