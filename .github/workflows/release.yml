@@ -10,7 +10,35 @@ permissions:
   contents: write
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      macos_note: ${{ steps.notes.outputs.macos_note }}
+      rc: ${{ steps.check.outputs.rc }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: notes
+        env:
+          MACOS_NOTE: ${{ secrets.APPLE_CERTIFICATE == '' && 'macOS 本版仅做本地签名，未经 Apple 公证。请核对官方来源和 SHA-256，拖入「应用程序」后尝试打开。如被拦截，请到「系统设置 → 隐私与安全性」点「仍要打开」并确认。若提示已损坏，请停止安装并反馈。' || 'macOS 安装包内的应用已通过 Developer ID 签名与 Apple 公证。' }}
+        run: echo "macos_note=$MACOS_NOTE" >> "$GITHUB_OUTPUT"
+      - id: check
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            node scripts/check-release-version.mjs "$GITHUB_REF_NAME"
+          else
+            node scripts/check-release-version.mjs
+          fi
+      - if: steps.check.outputs.rc == 'true'
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          test -s "docs/releases/$GITHUB_REF_NAME.md"
+
   build-desktop:
+    needs: version
     name: Build Desktop Installer (${{ matrix.platform }})
     strategy:
       fail-fast: false
@@ -34,7 +62,6 @@ jobs:
             tauri_args: '--target x86_64-unknown-linux-gnu'
     runs-on: ${{ matrix.os }}
     env:
-      MACOS_NOTE: ${{ secrets.APPLE_CERTIFICATE == '' && 'macOS 本版仅做本地签名，未经 Apple 公证。请核对官方来源和 SHA-256，拖入「应用程序」后尝试打开。如被拦截，请到「系统设置 → 隐私与安全性」点「仍要打开」并确认。若提示已损坏，请停止安装并反馈。' || 'macOS 安装包内的应用已通过 Developer ID 签名与 Apple 公证。' }}
       LOOM_CLI_RUNTIME_ID: ${{ github.sha }}
       TAURI_TARGET_TRIPLE: ${{ matrix.target }}
     steps:
@@ -73,14 +100,13 @@ jobs:
           const arch = { 'aarch64-apple-darwin': 'arm64', 'x86_64-apple-darwin': 'x64' }[process.env.TAURI_TARGET_TRIPLE];
           require('./apps/desktop/src-tauri/resources/toolchain/node_modules/@oxlint/binding-darwin-' + arch);
           NODE
-      - name: Check updater public key and stable tag
+      - name: Check embedded updater key
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
           LOOM_UPDATER_PUBLIC_KEY: ${{ vars.LOOM_UPDATER_PUBLIC_KEY }}
         run: |
           test -n "$LOOM_UPDATER_PUBLIC_KEY" || { echo "Configure LOOM_UPDATER_PUBLIC_KEY before releasing"; exit 1; }
-          test "v$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")" = "$GITHUB_REF_NAME"
       - name: Build complete macOS application before signing
         if: runner.os == 'macOS'
         env:
@@ -108,8 +134,22 @@ jobs:
           name: installer-${{ matrix.target }}
           path: dist-macos/*
           if-no-files-found: error
+      - name: Build RC installers without creating a stable release
+        if: runner.os != 'macOS' && needs.version.outputs.rc == 'true'
+        shell: bash
+        env:
+          LOOM_UPDATER_PUBLIC_KEY: ${{ vars.LOOM_UPDATER_PUBLIC_KEY }}
+          QUITEER_FEISHU_APP_ID: ${{ secrets.QUITEER_FEISHU_APP_ID }}
+          QUITEER_FEISHU_APP_SECRET: ${{ secrets.QUITEER_FEISHU_APP_SECRET }}
+        run: bash scripts/package-rc.sh
+      - uses: actions/upload-artifact@v4
+        if: runner.os != 'macOS' && needs.version.outputs.rc == 'true'
+        with:
+          name: installer-${{ matrix.target }}
+          path: dist-rc/*
+          if-no-files-found: error
       - name: Build Tauri Installer & Upload to GitHub Release
-        if: runner.os != 'macOS'
+        if: runner.os != 'macOS' && needs.version.outputs.rc == 'false'
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -126,7 +166,7 @@ jobs:
           releaseBody: |
             ## Quiteer Loom v__VERSION__
             - **桌面端安装包**：直接下载下方对应平台的 `.dmg`（macOS ARM64/Intel）、`.msi`/`.exe`（Windows）或 `.AppImage`/`.deb`（Linux），已随包内置 `shadow-check`、守护进程、`oxlint` 与飞书扫码模块。
-            - ${{ env.MACOS_NOTE }}
+            - ${{ needs.version.outputs.macos_note }}
             - **一键安装 CLI**：
               - macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/TaiAiAc/quiteer-loom/main/scripts/install-cli.sh | bash`
               - Windows PowerShell: `irm https://raw.githubusercontent.com/TaiAiAc/quiteer-loom/main/scripts/install-cli.ps1 | iex`
@@ -135,7 +175,7 @@ jobs:
           prerelease: false
 
   attach-packages-to-release:
-    needs: build-desktop
+    needs: [version, build-desktop]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -143,17 +183,41 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      - name: Prepare verified candidate draft
+        if: needs.version.outputs.rc == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MACOS_NOTE: ${{ needs.version.outputs.macos_note }}
+        run: |
+          cd artifacts
+          node --input-type=module <<'NODE'
+          import { collectInstallers } from '../scripts/updater-manifest.mjs';
+          import { readdirSync } from 'node:fs';
+          import assert from 'node:assert/strict';
+          const files = readdirSync('.');
+          collectInstallers(files);
+          for (const arch of ['aarch64', 'x64']) assert.ok(files.includes('Quiteer.Loom_' + process.env.GITHUB_REF_NAME.slice(1) + '_' + arch + '.dmg'));
+          for (const suffix of ['linux-x64.tar.gz', 'macos-arm64.tar.gz', 'macos-x64.tar.gz', 'windows-x64.zip']) assert.ok(files.includes('shadow-check-' + suffix));
+          assert.equal(files.length, 13);
+          NODE
+          sha256sum * > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          notes="$RUNNER_TEMP/notes.md"
+          cp "../docs/releases/$GITHUB_REF_NAME.md" "$notes"
+          printf '\n%s\n' "$MACOS_NOTE" >> "$notes"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --latest=false \
+            --title "Quiteer Loom $GITHUB_REF_NAME" --notes-file "$notes" ./*
       - name: Upload verified macOS packages and CLI archives
+        if: needs.version.outputs.rc == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tag="v$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")"
-          gh release upload "$tag" artifacts/* --clobber --repo "${GITHUB_REPOSITORY}"
+          gh release upload "${{ needs.version.outputs.tag }}" artifacts/* --clobber --repo "${GITHUB_REPOSITORY}"
 
   publish-updater-feed:
-    needs: attach-packages-to-release
+    needs: [version, attach-packages-to-release]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && needs.version.outputs.rc == 'false'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

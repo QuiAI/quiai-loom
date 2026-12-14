@@ -1,6 +1,6 @@
 [package]
 name = "quiteer-desktop"
-version = "0.4.0"
+version = "0.4.1-rc.1"
 edition = "2021"
 description = "Quiteer Loom — Modular AI Shadow Toolchain Desktop Workbench (Tauri 2)"
 
