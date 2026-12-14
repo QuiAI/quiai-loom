@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { SAlert, SButton, SInput, SSelect, STag } from '@vean/ui';
 import ModalLayer from '../ModalLayer.vue';
-import { ActiveWalError, cellText, pluginData, type Preview, type Profile, type TableRef } from '../../services/pluginData';
+import { ActiveWalError, dsnPlaceholder, cellText, pluginData, type Preview, type Profile, type TableRef } from '../../services/pluginData';
 import './dataPages.css';
 
 const props = defineProps<{ root: string }>();
@@ -99,7 +99,7 @@ onMounted(() => load());
         </div>
         <label>连接串
           <SInput v-model="draft.dsn" type="password" :disabled="busy" :control-props="{ 'aria-label': '连接串', autocomplete: 'off' }"
-            :placeholder="active && !adding ? '留空保留原连接串' : '粘贴只读连接串'" />
+            :placeholder="active && !adding ? '留空保留原连接串' : dsnPlaceholder" />
         </label>
         <small>支持 SQLite、PostgreSQL、MySQL 和 SQL Server。请使用只读账号，每张表最多预览 20 行。</small>
         <details :open="adding">

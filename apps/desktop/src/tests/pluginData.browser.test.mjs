@@ -23,6 +23,7 @@ test('dedicated pages read issues and local SQLite, with project-scoped todo cre
   const page = await browser.newPage({ viewport: { width: 900, height: 580 } });
   page.setDefaultTimeout(9000);
   const errors = [], todos = [], requests = [];
+  const opened = [];
   let configured = false;
   let offline = false;
   const issue = { id: '34', title: '加载失败', project: 'web', level: 'error', count: 16,
@@ -30,6 +31,8 @@ test('dedicated pages read issues and local SQLite, with project-scoped todo cre
   page.on('pageerror', e => errors.push(e.message));
   await page.exposeFunction('desktopInvoke', async (command, args) => {
     if (['plugin_list','plugin_status'].includes(command)) return market.command({ command });
+    if (command === 'open_source_url') { opened.push(args.url); return; }
+    if (command === 'plugin_config_get') return market.command({ command, id: args.id });
     if (command === 'plugin_data') {
       assert.equal(args.projectRoot, root);
       if (offline) return { ok: false };
@@ -68,6 +71,8 @@ test('dedicated pages read issues and local SQLite, with project-scoped todo cre
   for (const [key, value] of Object.entries({ 根地址: 'https://example.org', 组织标识: 'org', 项目标识: 'web', '只读 Token': 'test', 默认环境: 'prod' })) {
     await field(key).fill(value);
   }
+  await button('去获取').click();
+  assert.deepEqual(opened, ['https://sentry.io/settings/account/api/auth-tokens/']);
   await button('测试并保存').click();
   await button(issue.title).waitFor();
   assert.equal(await field('只读 Token').count(), 0);
@@ -95,7 +100,11 @@ test('dedicated pages read issues and local SQLite, with project-scoped todo cre
   assert.equal(await field('只读 Token').inputValue(), '');
   await button('取消').click();
 
-  await enter('DBHub');
+  await button('工具').click();
+  await page.getByRole('button', { name: /^全部插件/ }).click();
+  await page.getByRole('combobox', { name: '插件管理范围' }).click();
+  await page.getByRole('option', { name: 'Test', exact: true }).click();
+  await page.locator('.marketplace-card').filter({ hasText: 'DBHub' }).getByRole('button', { name: '插件详情' }).click();
   const dsn = name => {
     const file = path.join(base, name + '.sqlite');
     const db = new DatabaseSync(file);
@@ -104,7 +113,17 @@ test('dedicated pages read issues and local SQLite, with project-scoped todo cre
     db.close();
     return 'sqlite:///' + file.replaceAll('\\', '/');
   };
-  await field('连接串').fill(dsn('orders'));
+  const input = field('数据库连接串（DSN）');
+  assert.match(await input.getAttribute('placeholder'), /sqlite:.*postgresql:/);
+  await input.fill('invalid');
+  await button('测试连接').click();
+  await page.getByText(/连接失败，请检查连接串/).waitFor();
+  const orders = dsn('orders');
+  await input.fill(orders);
+  await button('测试连接').click();
+  await page.getByText(/连接成功，读取到 1 张表/).waitFor();
+  await button('进入数据页').click();
+  await field('连接串').fill(orders);
   await button('测试并保存').click();
   await page.getByText('只读模式').waitFor();
   await button('main.orders').click();

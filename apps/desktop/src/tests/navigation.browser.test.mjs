@@ -47,6 +47,7 @@ test('desktop sections, project recovery and keyboard shortcuts', async t => {
   await button('调整主色').click();
   await page.getByRole('group', { name: '主题设置' }).waitFor();
   await page.keyboard.press('Escape');
+  await page.getByRole('group', { name: '主题设置' }).waitFor({ state: 'detached' });
   await button('工作台').click();
   await nav.locator('.project-switch').click();
   const reconnect = page.locator('.project-menu').getByText('重新连接');

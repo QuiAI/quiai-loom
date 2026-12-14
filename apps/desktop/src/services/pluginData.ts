@@ -2,6 +2,8 @@ import { SQLITE_WAL_MESSAGE } from '@shadow/protocol';
 import { invoke } from '@tauri-apps/api/core';
 import { desktopRead } from '../modules/desktopRead';
 
+export const dsnPlaceholder = 'sqlite:///C:/data/app.db 或 postgresql://user@host:5432/db';
+
 export interface Issue {
   id: string; project: string; title: string; level?: string; count: number; lastSeen: string; url: string;
 }

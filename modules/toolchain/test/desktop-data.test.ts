@@ -29,7 +29,14 @@ test('database connections test before activation, keep secrets private and only
   const before = fs.readFileSync(file);
   const dsn = 'sqlite:///' + file.replaceAll('\\', '/');
   const save = { action: 'save', name: 'one', schema: 'main', dsn, timeout: 5000 };
+  const probe = { action: 'test', dsn, timeout: 5000 };
+  assert.deepEqual((await call(probe)).result, { tables: [{ schema: 'main', table: '中文 表' }] });
+  assert.deepEqual((await call({ action: 'settings' })).result, { profiles: [] });
   const result = await call(save);
+  assert.deepEqual((await call({ ...probe, dsn: '' })).result, result.result);
+  const failed = await call({ ...probe, dsn: dsn + 'missing' });
+  assert.equal(failed.ok, false);
+  assert.ok(!JSON.stringify(failed).includes(file));
   assert.deepEqual(result.result, { tables: [{ schema: 'main', table: '中文 表' }] });
   assert.equal((await call({ ...save, dsn: dsn + 'missing' })).ok, false);
   const preview = { action: 'preview', schema: 'main', table: '中文 表', name: 'one' };

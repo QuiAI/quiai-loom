@@ -61,9 +61,21 @@ test('desktop startup always offers a way out of a stalled or failed launch', { 
       { id: 'two', name: '其他组', path: '/other', sources: [] },
     ])));
     await page.goto(url + '/?project=%2Fbase');
-    await page.getByRole('button', { name: /切换项目/ }).click();
+    const group = page.getByRole('button', { name: '切换项目 · 当前组', exact: true });
+    const repo = page.getByRole('combobox', { name: '切换仓库' });
+    await repo.click();
+    await page.getByRole('option', { name: 'im', exact: true }).click();
+    await repo.getByText('im', { exact: true }).waitFor();
+    // Vean restores focus after closing the select. Let it finish before opening the sidebar popover.
+    await repo.and(page.locator(':focus')).waitFor();
+    await group.click();
+    assert.deepEqual(await page.locator('.project-menu button').allTextContents().then(items => items.slice(0, 3)), ['全局', '当前组', '其他组']);
+    await page.locator('.project-menu').getByText('当前组', { exact: true }).click();
+    await repo.getByText('base', { exact: true }).waitFor();
+    await group.click();
     await page.getByRole('button', { name: '工作区管理', exact: true }).click();
     await page.getByText('本地服务已连接').first().waitFor();
+    assert.equal(await page.getByText(/^(设为)?主要$/).count(), 0);
     await page.evaluate(() => {
       window.starts = [];
       window.attempts = 0;

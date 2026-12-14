@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import CredentialLink from './CredentialLink.vue';
+import DatabaseProbe from './DatabaseProbe.vue';
+import { dsnPlaceholder } from '../../services/pluginData';
 import SentryIssues, { type SentryIssue } from './SentryIssues.vue';
 import { runtimeChecks } from '../../services/pluginResources';
 import PluginResourceControls from './PluginResourceControls.vue';
@@ -15,6 +18,7 @@ const props = defineProps<{
   pinned: boolean;
   pinFull: boolean;
   scopeName: string;
+  scopeRoot: string;
   current: boolean;
   initialView: PluginDetailView;
   runtime: boolean;
@@ -27,7 +31,7 @@ const props = defineProps<{
   error: string;
 }>();
 const emit = defineEmits<{
-  workspace: []; pin: []; logs: []; restart: [];
+  workspace: [page: string]; pin: []; logs: []; restart: [];
   close: [];
   recover: [id: string];
   toggle: [enabled: boolean];
@@ -41,6 +45,17 @@ const emit = defineEmits<{
 }>();
 const prefix = useId();
 const pageHeading = useTemplateRef<HTMLElement>('pageHeading');
+const panel = useTemplateRef<HTMLElement>('panel');
+const inlineTool = computed(() => ['frontend-diagnostics', 'port-radar', 'git-safety'].includes(props.plugin.id));
+const toolPage = computed(() => metaFor(props.plugin.id)?.page
+  ?? (props.plugin.navSlot ? 'plugin/' + props.plugin.navSlot.route : undefined));
+function openTool() {
+  if (inlineTool.value) {
+    if (!props.current) return emit('workspace', 'detail:' + props.plugin.id);
+    panel.value?.focus({ preventScroll: true });
+    panel.value?.scrollIntoView({ block: 'start' });
+  } else if (toolPage.value) emit('workspace', toolPage.value);
+}
 const configForm = useTemplateRef<HTMLFormElement>('configForm');
 const storageError = computed(() => lanhuStorageError(props.plugin));
 const issue = computed(() => pluginIssue(props.plugin));
@@ -76,7 +91,7 @@ const usage: Record<string, string> = {
   'flutter-dart': 'AI 工具按需查询设备和调试会话。无需预先连接设备。',
   'lanhu-design': '公开原型可直接读取。私有原型请在资料库登录，已有会话可复用。',
   context7: '可直接查询依赖文档。需要提高配额时再添加 API Key。',
-  dbhub: '查看表结构和只读样例。连接串包含数据库类型，无需重复填写。',
+  dbhub: '桌面端可查看表结构和只读样例，AI 工具可通过 MCP 自动只读查询表结构。',
   'frontend-diagnostics': '按项目检测可用的检查引擎，AI 工具可直接请求诊断。',
   'ai-harness': '在 AI 接入页查看客户端的同步状态。',
 };
@@ -195,6 +210,11 @@ function save() {
           <small>{{ categories[plugin.category] }} · v{{ plugin.version }}</small>
         </div>
         <div class="marketplace-row">
+          <SButton v-if="inlineTool || toolPage" size="sm" color="primary"
+            :disabled="busy || !plugin.enabled || !!storageError || (isolated && !localOnly) || !!plugin.conflictNotice"
+            :title="!plugin.enabled ? '请先启用插件' : undefined" @click="openTool">
+            {{ localOnly ? '查看本地原型' : ['dbhub', 'sentry-observability'].includes(plugin.id) ? '进入数据页' : '打开工具' }}
+          </SButton>
           <small v-if="plugin.toggleScope === 'inherited'">跟随全局开关</small>
           <SButton v-if="plugin.toggleScope === 'override'" size="sm" variant="ghost" color="secondary"
             :disabled="busy" title="取消单独设置，保留本地配置、密钥和缓存" @click="emit('inherit')">跟随全局开关</SButton>
@@ -204,14 +224,13 @@ function save() {
         </div>
       </header>
 
-      <slot v-if="current && plugin.enabled && !isolated" />
+      <div v-if="inlineTool && current && plugin.enabled && !isolated" ref="panel" tabindex="-1">
+        <slot />
+      </div>
       <small v-if="plugin.toggleScope === 'global' && ['dbhub', 'sentry-observability'].includes(plugin.id)">工作区只跟随全局的启用开关。连接、密钥和缓存分别保存。</small>
       <small v-else-if="plugin.toggleScope === 'override'">开关已单独设置。改为跟随全局后，此处的启用状态会与全局一致。</small>
-      <div v-if="current && metaFor(plugin.id)?.surface === 'tab'" class="inline-group">
-        <SButton size="sm" :disabled="!plugin.enabled || !!storageError || (isolated && !localOnly)" @click="emit('workspace')">
-          {{ localOnly ? '查看本地原型' : metaFor(plugin.id)?.primaryAction ?? '打开工作区' }}
-        </SButton>
-        <label v-if="!['feishu-cli', 'sources-lanhu'].includes(metaFor(plugin.id)?.page ?? '')" class="marketplace-row">钉选到侧栏 <SSwitch :disabled="!pinned && (pinFull || !plugin.enabled)" size="sm" :model-value="pinned" aria-label="钉选到侧栏" @update:model-value="emit('pin')" /></label>
+      <div v-if="current && metaFor(plugin.id)?.surface === 'tab' && !['feishu-cli', 'sources-lanhu'].includes(toolPage ?? '')" class="inline-group">
+        <label class="marketplace-row">钉选到侧栏 <SSwitch :disabled="!pinned && (pinFull || !plugin.enabled)" size="sm" :model-value="pinned" aria-label="钉选到侧栏" @update:model-value="emit('pin')" /></label>
       </div>
       <section v-if="storageError" class="marketplace-detail-section">
         <SAlert color="warning" title="蓝湖快照需要核对" description="无法安全读取本地快照，请先核对备份。" role="alert" />
@@ -253,6 +272,11 @@ function save() {
         </div>
         <p v-if="plugin.doctorStatus === 'warn' && !plugin.doctor.length && !isolated">上次体检有提醒，重新体检可查看具体项目。</p>
         <p v-else-if="isolated && !plugin.doctor.length">一键恢复后可重新体检。</p>
+        <p v-else-if="!plugin.doctor.length" role="status">
+          {{ plugin.doctorStatus === 'pass' ? '上次体检通过，重新体检可查看各项结果。'
+            : plugin.doctorStatus === 'fail' ? '上次体检未通过，请重新体检查看原因。'
+            : '尚未体检，点击「重新体检」检查运行环境和必填配置。' }}
+        </p>
         <ul v-if="plugin.doctor.length" class="marketplace-doctor">
           <li v-for="check in plugin.doctor" :key="check.id">
             <div class="marketplace-section-heading">
@@ -325,7 +349,10 @@ function save() {
           </div>
           <p v-if="usage[plugin.id]">{{ usage[plugin.id] }}</p>
           <div v-for="field in shownFields" :key="field.key" class="marketplace-field">
-            <label :for="`${prefix}-${field.key}`">{{ field.label }}</label>
+            <div class="marketplace-row">
+              <label :for="`${prefix}-${field.key}`">{{ field.label }}</label>
+              <CredentialLink :plugin="plugin.id" :field="field.key" />
+            </div>
             <SSwitch v-if="field.type === 'boolean'" :id="`${prefix}-${field.key}`" :aria-label="field.label" :disabled="busy"
               :model-value="Boolean(draft[field.key])" @update:model-value="value => updateValue(field, value)" />
             <SSegment v-else-if="field.type === 'select'" :items="field.options" size="sm" :disabled="busy"
@@ -334,7 +361,8 @@ function save() {
             <div v-else class="marketplace-row">
               <SInput class="marketplace-field-input" size="sm" :disabled="busy" :type="inputType(field, revealed[field.key])"
                 :model-value="String(draft[field.key] ?? '')"
-                :placeholder="plugin.id === 'sentry-observability' && field.key === 'environment' ? '选填，留空查询所有环境' : undefined"
+                :placeholder="plugin.id === 'dbhub' && field.key === 'dsn' ? dsnPlaceholder
+                  : plugin.id === 'sentry-observability' && field.key === 'environment' ? '选填，留空查询所有环境' : undefined"
                 :control-props="{ id: `${prefix}-${field.key}`, required: field.required, autocomplete: field.type === 'string' && field.secret ? 'new-password' : 'off' }"
                 @update:model-value="value => updateValue(field, value)" />
               <SButton v-if="field.type === 'string' && field.secret && plugin.id !== 'sentry-observability'" type="button" size="sm" variant="outline"
@@ -343,6 +371,9 @@ function save() {
                 <SIcon :icon="pluginIcon(revealed[field.key] ? 'lucide:eye-off' : 'lucide:eye')" aria-hidden="true" />
               </SButton>
             </div>
+            <DatabaseProbe v-if="plugin.id === 'dbhub' && field.key === 'dsn'" :root="scopeRoot"
+              :dsn="String(draft.dsn ?? '')" :timeout="Number(draft.queryTimeoutMs ?? 10000)"
+              :enabled="plugin.enabled && !isolated" :busy="busy" :dirty="!!dirty" />
             <small v-if="field.description">{{ field.description }}</small>
             <small v-else-if="plugin.id === 'sentry-observability' && field.key === 'authToken'">请使用有 project:read 和 event:read 权限的只读 Token。</small>
           </div>

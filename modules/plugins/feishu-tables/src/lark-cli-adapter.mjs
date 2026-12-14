@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +8,35 @@ import { openSystemBrowser, TASK_MEMBER_NAME_SCOPE, TASK_V2_SCOPES } from './aut
 import { ensureLarkCli, findLarkCli } from './install-lark-cli.mjs';
 
 const managedConfig = path.join(os.homedir(), '.config', 'quiteer-loom', 'lark-cli');
+
+// Desktop launches do not inherit a shell's proxy variables. Ask Windows for
+// the effective proxy (including bypass rules) without passing any user input.
+const exec = promisify(execFile);
+async function windowsProxy() {
+  const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = [
+    '$proxy = [Net.WebRequest]::GetSystemWebProxy()',
+    'foreach ($url in "https://open.feishu.cn","https://accounts.feishu.cn") { $proxy.GetProxy([uri]$url).AbsoluteUri }',
+  ].join('; ');
+  const { stdout } = await exec(powershell, ['-NoProfile', '-NonInteractive', '-Command', script],
+    { timeout: 3000, windowsHide: true });
+  return stdout.trim().split(/\r?\n/);
+}
+
+export async function applyLocalProxy(env, resolveProxy = windowsProxy) {
+  if (Object.keys(env).some(key => /^(?:https?|all)_proxy$/i.test(key))) return;
+  try {
+    const [api, auth] = await resolveProxy();
+    if (api !== auth) return;
+    const url = new URL(api);
+    if (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+        && !url.username && !url.password && url.port && url.href === url.origin + '/') {
+      env.HTTPS_PROXY = url.origin;
+    }
+  } catch {
+    // A missing or unavailable system resolver must not prevent direct connections.
+  }
+}
 
 function cliEnvironment() {
   const env = { ...process.env };
@@ -18,7 +48,7 @@ function cliEnvironment() {
   return env;
 }
 
-function cliError(err, stdout, stderr, isApiCall = false) {
+export function cliError(err, stdout, stderr, isApiCall = false) {
   if (err.code === 'ENOENT') return Object.assign(new Error('请点击「绑定飞书」安装飞书 CLI。'), { code: 'cli_missing' });
   if (err.killed) return new Error('等待飞书 CLI 响应超时。');
   // Never echo the command line, device code or raw CLI diagnostics.
@@ -27,6 +57,9 @@ function cliError(err, stdout, stderr, isApiCall = false) {
       const start = output.search(/^\s*\{/m);
       if (start < 0) continue;
       const detail = JSON.parse(output.slice(start, output.lastIndexOf('}') + 1));
+      if (/no such host|lookup .*failed|dial tcp|i\/o timeout|proxyconnect|ENOTFOUND|EAI_AGAIN/i.test(output)) {
+        return Object.assign(new Error('无法连接飞书，请检查网络、DNS 和系统代理后重试。'), { code: 'network_error' });
+      }
       const code = detail.error?.subtype || detail.error?.type || detail.code;
       const apiCode = Number(detail.error?.code ?? detail.code);
       if (isApiCall && Number.isInteger(apiCode) && apiCode !== 0) {
@@ -48,8 +81,11 @@ function cliError(err, stdout, stderr, isApiCall = false) {
 export async function runLarkCli(args, { timeout = 60_000, signal, cwd, input, onStderr } = {}) {
   const binary = await findLarkCli();
   if (!binary) throw cliError({ code: 'ENOENT' });
+  const env = cliEnvironment();
+  if (process.platform === 'win32' && ['api', 'auth', 'config'].includes(args[0]) && args[1] !== 'qrcode') {
+    await applyLocalProxy(env);
+  }
   return new Promise((resolve, reject) => {
-    const env = cliEnvironment();
     if (cwd) Object.assign(env, { TMP: cwd, TEMP: cwd, TMPDIR: cwd });
     const child = execFile(binary, args, {
       cwd, env, timeout, signal, windowsHide: true, maxBuffer: 32 * 1024 * 1024,

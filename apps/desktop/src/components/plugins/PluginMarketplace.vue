@@ -24,12 +24,13 @@ const props = defineProps<{
   runtime: boolean;
   detailId?: string;
   scope: string;
+  scopeRoot: string;
   scopeItems: { value: string; label: string }[];
   current: boolean;
   localOverrides: string[];
 }>();
 const emit = defineEmits<{
-  inspect: [id: string]; closed: []; workspace: [page: string];
+  inspect: [id: string]; closed: []; workspace: [page: string, currentScope?: boolean];
   scope: [value: string]; defaultsChanged: [];
   copy: [value: string, label: string];
   confirm: [request: ConfirmationRequest];
@@ -361,9 +362,9 @@ watch(() => result.value?.source, (source, previous) => {
       </KeepAlive>
     </template>
 
-    <PluginDetailPage v-if="detailsPlugin && detailsTarget" :key="detailsPlugin.id" :sentry="detailMarket.sentry" :plugin="detailsPlugin" :details="details"
+    <PluginDetailPage v-if="detailsPlugin && detailsTarget" :key="detailsPlugin.id" :scope-root="scopeRoot" :sentry="detailMarket.sentry" :plugin="detailsPlugin" :details="details"
       :initial-view="detailsTarget.view" :scope-name="scopeFor(detailsPlugin.id)" :current="current || detailMarket === projectMarket" :runtime="runtime" :pin-full="detailMarket.pins.value.length >= pinLimit" :pinned="detailMarket.pins.value.includes(metaFor(detailsPlugin.id)?.page ?? '')"
-      @pin="detailMarket.arrange(metaFor(detailsPlugin!.id)!.page!, 'pin')" @workspace="emit('workspace', metaFor(detailsPlugin!.id)!.page!)"
+      @pin="detailMarket.arrange(metaFor(detailsPlugin!.id)!.page!, 'pin')" @workspace="page => emit('workspace', page, current || detailMarket === projectMarket)"
       @recover="recover" @logs="openLogs(detailsPlugin!.id)" @restart="runAndNotify({action:'restart', pluginId:detailsPlugin!.id}, '插件已重启')"
       :busy="busy" :error="detailMarket.error.value" @close="closeDetails"
       @toggle="enabled => setEnabled(detailsPlugin!.id, enabled)"

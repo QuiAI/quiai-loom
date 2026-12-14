@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CredentialLink from './CredentialLink.vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { SAlert, SButton, SInput, SSelect, STag } from '@vean/ui';
 import ModalLayer from '../ModalLayer.vue';
@@ -117,11 +118,14 @@ onMounted(refresh);
     <component :is="configured ? ModalLayer : 'div'" v-if="ready && (!configured || editing)" aria-label="Sentry 连接设置" @dismiss="close">
       <form class="connection-form" @submit.prevent="save">
         <h2>连接 Sentry</h2>
-        <label v-for="[key, label] in fields" :key="key">{{ label }}
-          <SInput v-model="draft[key]" :type="key === 'authToken' ? 'password' : 'text'" :disabled="busy"
-            :placeholder="key === 'authToken' && configured ? '留空保留原 Token' : key === 'baseUrl' ? 'https://sentry.io' : key === 'environment' ? '留空查看全部环境' : ''"
-            :control-props="{ 'aria-label': label, autocomplete: 'off' }" />
-        </label>
+        <template v-for="[key, label] in fields" :key="key">
+          <label>{{ label }}
+            <SInput v-model="draft[key]" :type="key === 'authToken' ? 'password' : 'text'" :disabled="busy"
+              :placeholder="key === 'authToken' && configured ? '留空保留原 Token' : key === 'baseUrl' ? 'https://sentry.io' : key === 'environment' ? '留空查看全部环境' : ''"
+              :control-props="{ 'aria-label': label, autocomplete: 'off' }" />
+          </label>
+          <CredentialLink v-if="key === 'authToken'" plugin="sentry-observability" :field="key" />
+        </template>
         <SAlert v-if="error" color="destructive" :description="error" role="alert" />
         <div class="data-line"><SButton type="submit" :disabled="busy">{{ busy ? '测试中…' : '测试并保存' }}</SButton>
           <SButton v-if="configured" type="button" variant="ghost" :disabled="busy" @click="close">取消</SButton></div>

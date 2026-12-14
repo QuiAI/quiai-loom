@@ -12,6 +12,8 @@ const sentry = z.discriminatedUnion('action', [
 const database = z.discriminatedUnion('action', [
   z.object({ action: z.literal('save'), name: text.min(1).max(80), dsn: z.string().trim().max(16384),
     timeout: z.number().int().min(1).max(120000), schema: text }),
+  z.object({ action: z.literal('test'), dsn: z.string().trim().max(16384),
+    timeout: z.number().int().min(1).max(120000) }),
   z.object({ action: z.literal('switch'), name: text.min(1) }),
   z.object({ action: z.literal('tables') }),
   z.object({ action: z.literal('preview'), table: text.min(1), schema: text.min(1), name: text.min(1) }),
@@ -42,8 +44,10 @@ export async function desktopData(runtime: PluginRuntimeManager, storage: LocalP
   }
   const db = id === 'dbhub' ? database.parse(raw) : undefined;
   const request = id === 'sentry-observability' ? sentry.parse(raw) : undefined;
-  const source = db?.action === 'save' ? db : db?.action === 'switch'
-    ? profiles.find(p => p.name === db.name) : profiles[0];
+  const source = db?.action === 'test'
+    ? { ...db, name: profiles[0]?.name ?? '', schema: '' }
+    : db?.action === 'save' ? db
+    : db?.action === 'switch' ? profiles.find(p => p.name === db.name) : profiles[0];
   const save = db?.action === 'save' || db?.action === 'switch' || request?.action === 'save';
   return runtime.execute(id, db ? 'desktop_preview' : 'desktop_issues', 'desktop', async ctx => {
     function commit(next: LocalSettings) {
@@ -55,7 +59,7 @@ export async function desktopData(runtime: PluginRuntimeManager, storage: LocalP
       const adapter = await loadSentry();
       if (!request) throw new Error();
       if (request.action !== 'save') {
-        const { action, ...input } = request;
+        const { action: _action, ...input } = request;
         return adapter.desktopIssues(ctx, input);
       }
       const { baseUrl, orgSlug, projectSlug, environment, authToken } = request;
@@ -74,5 +78,5 @@ export async function desktopData(runtime: PluginRuntimeManager, storage: LocalP
     const result = await bridge.previewDatabase({ ...ctx, config }, db.action === 'preview' ? db : {});
     if (save) commit({ ...stored, values: config, databaseProfiles: { active: name, schema, others: profiles.filter(p => p.name !== name) } });
     return result;
-  }, { testingConfig: save, timeoutMs: db ? source?.timeout : undefined, countFailure: () => false });
+  }, { testingConfig: save || db?.action === 'test', timeoutMs: db ? source?.timeout : undefined, countFailure: () => false });
 }
