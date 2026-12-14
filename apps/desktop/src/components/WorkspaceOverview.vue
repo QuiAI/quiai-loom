@@ -209,7 +209,8 @@ function snapshotDate(label: string) {
               <summary>{{ card.id === 'git-safety' ? '最近快照' : '最近调用' }}</summary>
               <ol class="rows">
                 <li v-for="item in widgets[card.id].timeline" :key="item.key" class="event">
-                  <span>{{ item.id === 'cli' ? '本地服务组件' : item.id === 'toolchain' ? '代码检查组件' : item.id === 'cache' ? '本机存储' : plainText(item.label) }}</span><span class="meta">{{ plainText(item.detail) }}</span>
+                  <span>{{ plainText(item.label) }}</span>
+                  <span v-if="item.detail" class="meta">{{ plainText(item.detail) }}</span>
                 </li>
               </ol>
             </details>

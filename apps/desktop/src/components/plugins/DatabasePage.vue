@@ -21,13 +21,13 @@ const editing = ref(false);
 const adding = ref(false);
 const busy = ref(false);
 const error = ref('');
-const blank = { name: '默认连接', schema: '', timeout: 10000, dsn: '' };
+const blank = { name: '默认连接', schema: '', timeout: '10000', dsn: '' };
 const draft = ref({ ...blank });
 function edit(add = false) {
   error.value = '';
   editing.value = true;
   adding.value = add;
-  draft.value = add ? { ...blank, name: '' } : { ...active.value, dsn: '' };
+  draft.value = add ? { ...blank, name: '' } : { ...active.value, timeout: String(active.value.timeout), dsn: '' };
 }
 function close() {
   if (busy.value) return;
