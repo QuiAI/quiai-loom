@@ -24,6 +24,18 @@ shadow-check setup deepseek --project . --json
 
 确认 `status` 的 `result.projectRoot` 和最后一条命令的 `projectRoot` 都是目标仓库。最后一条命令返回 `written` 和 `launchCommand`，在项目终端原样运行 `launchCommand` 的值，保留路径的引号。**生成配置不会启动或重载 DSH。** 如果 DSH 已在运行，使用新命令重启对应会话。
 
+## 可选接入 Chrome DevTools
+
+从 v0.4.1 起，使用发行包提供的 `shadow-check` 即可生成包含 Chrome DevTools 的项目配置。先确认 `shadow-check --version` 和 `npx --version` 可用，再在项目根目录执行：
+
+```sh
+shadow-check setup deepseek --project . --external-mcp=chrome-devtools --json
+```
+
+打开返回的 `written` 中的配置文件，确认同时包含 `loom` 和 `chrome-devtools`，再运行 `launchCommand`。DSH 启动该服务时会通过 npx 运行 Chrome DevTools MCP，请只连接你信任的浏览器会话。若提示找不到启动程序，请检查 Node.js 和 npm 的安装与 PATH。
+
+旧版 CLI 可能忽略该选项，即使命令成功也请核对配置。旧版用户可升级，或在桌面端勾选 Chrome DevTools 后重新生成配置。
+
 ## 启动后如何核对
 
 1. 在 DSH 中请求 `mcp__loom__get_daemon_status`，核对 `projectRoot` 与 CLI 一致。客户端若省略前缀，查找 `loom` 服务里的 `get_daemon_status`。

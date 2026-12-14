@@ -68,6 +68,16 @@ try {
   assert.match(failed.stderr, /shadow-daemon/);
   assert.deepEqual(fs.readdirSync(config).map(f => [f, fs.readFileSync(path.join(config, f))]), before);
   assert.equal(cli(...setupArgs).ok, true);
+  const deepseek = ['setup', 'deepseek', '--project', project, '--json'];
+  const receipt = cli(...deepseek, '--external-mcp=chrome-devtools');
+  assert.ok(receipt.launchCommand);
+  const patch = fs.readFileSync(receipt.written[0], 'utf8');
+  assert.match(patch, /chrome-devtools/);
+  assert.match(patch, /loom/);
+  const invalid = run(bin, [...deepseek, '--external-mcp=nonexistent-test-mcp']);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /nonexistent-test-mcp/);
+  assert.equal(fs.readFileSync(receipt.written[0], 'utf8'), patch);
   assert.deepEqual(fs.readdirSync(project), []);
   console.log('Verified standalone archive and missing-runtime preflight:', archive);
 } finally {

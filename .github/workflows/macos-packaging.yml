@@ -1,0 +1,38 @@
+name: macOS package regression
+on:
+  pull_request:
+    paths:
+      - .github/workflows/macos-packaging.yml
+      - .github/workflows/release.yml
+      - scripts/package-macos.sh
+      - scripts/prepare-sidecars.mjs
+      - apps/desktop/src-tauri/tauri.conf.json
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    env:
+      TAURI_TARGET_TRIPLE: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify ad-hoc signature in the packaged DMG without release secrets
+        run: |
+          npm ci
+          npm run build:ts
+          cargo build --release -p shadow-check --target "$TAURI_TARGET_TRIPLE"
+          node scripts/prepare-sidecars.mjs --strict
+          npm --workspace @shadow/desktop run tauri:build -- --target "$TAURI_TARGET_TRIPLE" --bundles app
+          bash scripts/package-macos.sh

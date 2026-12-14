@@ -91,6 +91,7 @@ Usage:
   shadow-check locks [unlock [file]] [--project <dir>]
   shadow-check overlaps [--project <dir>]
   shadow-check setup [all|claude-code|antigravity|codex|cursor|deepseek|workbuddy] [--disable=...] [--project <dir>]
+  shadow-check setup deepseek [--external-mcp=chrome-devtools] [--project <dir>] [--json]
   shadow-check rules [show|sync]
   shadow-check daemon [start|stop|status] [--project <dir>]
   shadow-check ui [--module <id>] [--project <dir>]
@@ -163,7 +164,7 @@ Subcommands (designed for AI Coding Agents — ultra-compact plain-text output):
     println!("{}", help);
 }
 
-fn parse_cli_args() -> CliOptions {
+fn parse_cli_args() -> Result<CliOptions, String> {
     let mut project_root = env::var("SHADOW_TOOLCHAIN_PROJECT").unwrap_or_else(|_| {
         env::current_dir()
             .map(|p| p.to_string_lossy().to_string())
@@ -332,8 +333,17 @@ fn parse_cli_args() -> CliOptions {
         }
     }
 
+    let mut external_mcp = None;
     while i < args.len() {
         match args[i].as_str() {
+            "--global" | "--loom-managed" => {} // handled after parsing
+            arg if subcommand == Subcommand::Skills && ((arg == "--project" && i + 1 == args.len()) || arg.starts_with("--global=")) => {}
+            arg if subcommand == Subcommand::Setup && arg.starts_with("--external-mcp=") => {
+                if external_mcp.is_some() || arg["--external-mcp=".len()..].split(',').any(|name| name.trim().is_empty()) {
+                    return Err("请只指定一次 --external-mcp，多个名称用逗号分隔。".into());
+                }
+                external_mcp = Some(arg.to_owned());
+            }
             arg if arg.starts_with("--project=") => {
                 project_root = arg["--project=".len()..].to_owned();
             }
@@ -378,9 +388,18 @@ fn parse_cli_args() -> CliOptions {
             other if !other.starts_with('-') || other.starts_with("--disable=") || other == "--no-rules" || matches!(other, "--module" | "--popout") => {
                 files.push(other.to_string());
             }
-            _ => {}
+            // These commands pass the original argv to the Node parser.
+            _ if matches!(subcommand, Subcommand::Harness | Subcommand::Workspaces | Subcommand::History | Subcommand::Feishu) => {}
+            arg => return Err(format!("未知选项或缺少参数值 (unknown option or missing value): {}。请查看 shadow-check --help", arg.split('=').next().unwrap())),
         }
         i += 1;
+    }
+
+    if let Some(option) = external_mcp {
+        if !matches!(files.first().map(String::as_str), Some("deepseek" | "deepseek-harness" | "dsh")) {
+            return Err("--external-mcp 仅支持 setup deepseek。".into());
+        }
+        files.push(option);
     }
 
     if let Subcommand::Unknown(name) = &subcommand {
@@ -390,7 +409,7 @@ fn parse_cli_args() -> CliOptions {
         }
     }
 
-    CliOptions {
+    Ok(CliOptions {
         subcommand,
         project_root,
         cache_dir,
@@ -403,7 +422,7 @@ fn parse_cli_args() -> CliOptions {
         focus,
         budget,
         max_depth,
-    }
+    })
 }
 
 /// 从 Codex `apply_patch` 或标准 unified diff 文本中提取被修改的文件路径
@@ -962,7 +981,17 @@ fn main() -> ExitCode {
         eprintln!("shadow-check {} has been removed.", command);
         return ExitCode::from(1);
     }
-    let mut opts = parse_cli_args();
+    let mut opts = match parse_cli_args() {
+        Ok(opts) => opts,
+        Err(message) => {
+            if env::args().any(|arg| arg == "--json") {
+                println!("{}", serde_json::json!({"ok":false,"code":"INVALID_ARGUMENT","incomplete":true,"message":message}));
+            } else {
+                eprintln!("shadow-check: {message}");
+            }
+            return ExitCode::from(2);
+        }
+    };
     if opts.subcommand == Subcommand::Skills {
         // Global skills use the actual client directories, with no repository or daemon.
         let raw: Vec<_> = env::args().skip(2).collect();

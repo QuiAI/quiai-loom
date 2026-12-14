@@ -220,3 +220,36 @@ fn map_respects_both_project_forms_and_rejects_invalid_roots() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn invalid_native_options_fail_before_setup_or_hook_execution() {
+    let root = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_shadow-check"))
+            .args(args)
+            .current_dir(root.path())
+            .env("HOME", root.path())
+            .env("USERPROFILE", root.path())
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["setup", "deepseek", "--typo=private", "--json"][..],
+        &["setup", "dsh", "--external-mcp=", "--json"],
+        &["setup", "all", "--external-mcp=chrome-devtools", "--json"],
+        &["--json", "--unknwon"],
+        &["status", "--json", "-z"],
+    ] {
+        let result = run(args);
+        assert_eq!(result.status.code(), Some(2));
+        let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(error["ok"], false);
+        assert_eq!(error["incomplete"], true);
+        assert_eq!(error["code"], "INVALID_ARGUMENT");
+        assert!(!error["message"].as_str().unwrap().contains("private"));
+    }
+    let result = run(&["setup", "deepseek", "--typo"]);
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8(result.stderr).unwrap().contains("--typo"));
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
