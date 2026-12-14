@@ -38,10 +38,18 @@ try {
   assert.equal(await nav.getByRole('button', { name: /飞书/ }).count(), 0);
   const children = page.getByRole('group', { name: '页面导航' });
   const library = nav.getByRole('button', { name: '资料', exact: true });
-  assert.equal(await page.getByRole('combobox', { name: '选择仓库' }).count(), 0);
+  assert.equal(await page.getByRole('combobox', { name: '切换仓库' }).count(), 0);
   await page.getByRole('heading', { name: '待办队列' }).waitFor();
-  await choose('Apple / Apple-web');
-  await choose('Apple / Apple');
+  await choose('Apple');
+  const repository = page.getByRole('combobox', { name: '切换仓库' });
+  await repository.getByText('Apple', { exact: true }).waitFor();
+  for (const name of ['Apple-web', 'Apple']) {
+    await repository.click();
+    await page.getByRole('option', { name, exact: true }).click();
+    await repository.getByText(name, { exact: true }).waitFor();
+    await repository.and(page.locator(':focus')).waitFor();
+    assert.equal((await current.innerText()).trim(), 'Apple');
+  }
   await library.click();
   assert.deepEqual(await children.getByRole('button').allTextContents(),
     ['全部资料', '飞书资料', '蓝湖原型', '接口文档', '其他']);
@@ -86,7 +94,7 @@ try {
       await page.getByRole('combobox', { name: '筛选资料工作区' }).click();
       await page.getByRole('option', { name: 'Pear', exact: true }).click();
       assert.deepEqual((await page.locator('table strong').allTextContents()).sort(), kinds.map(kind => 'Pear ' + kind).sort());
-      await current.getByText('Apple / Apple', { exact: true }).waitFor();
+      await current.getByText('Apple', { exact: true }).waitFor();
       await library.click();
       await page.getByText('Apple feishu-table', { exact: true }).waitFor();
       assert.equal(await page.locator('table strong').count(), 12);
