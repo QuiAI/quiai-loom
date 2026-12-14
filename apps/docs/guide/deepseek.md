@@ -11,7 +11,7 @@
 
 先确认 `dsh` 已安装，项目终端能找到该可执行文件。Loom 使用 DSH 提供的 stdio MCP 客户端，模型账号、API Key 与权限由 DSH 管理。
 
-在桌面工作台选择目标仓库，确认「插件 → AI 接入」已启用，并在插件配置中检查「允许生成 DeepSeek 项目启动配置」。进入顶栏「AI 接入 → MCP 端点 → DeepSeek Harness」，核对项目目录，点击「生成 DSH 启动配置」和「复制启动命令」。首次验证只需 Loom 核心能力，可关闭尚未配置的外部 MCP 选项。
+在桌面工作台选择目标仓库，确认「插件市场 → AI 接入」已启用，并在插件配置中检查「允许生成 DeepSeek 项目启动配置」。进入「AI 接入 → MCP 端点 → DeepSeek Harness」，核对项目目录，点击「生成 DSH 启动配置」和「复制启动命令」。首次验证只需 Loom 核心能力，可关闭尚未配置的外部 MCP 选项。
 
 也可以在项目根目录执行以下命令。`plugin config get` 返回的 `result.values.deepseekProjectOverlay` 控制能否生成项目配置，默认开启。
 

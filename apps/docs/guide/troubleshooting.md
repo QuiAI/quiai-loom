@@ -23,7 +23,7 @@ shadow-check status --project . --json
 
 ## 找不到插件或提示未启用
 
-执行 `shadow-check plugin list --project . --json`。若缺少目录中的 ID，比较 `shadow-check --version`、桌面版本和 `status` 返回的 `result.runtimePath`，确认连接的 daemon 来自同一套安装资源。若 `enabled` 为 `false` 或看到 `PLUGIN_DISABLED`，在「插件」启用目标后重读清单。
+执行 `shadow-check plugin list --project . --json`。若缺少目录中的 ID，比较 `shadow-check --version`、桌面版本和 `status` 返回的 `result.runtimePath`，确认连接的 daemon 来自同一套安装资源。若 `enabled` 为 `false` 或看到 `PLUGIN_DISABLED`，在「插件市场」启用目标后重读清单。
 
 ## 已启用但依赖缺失
 

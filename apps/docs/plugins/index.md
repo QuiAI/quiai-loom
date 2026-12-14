@@ -10,6 +10,13 @@ description: 对照 Quiteer Loom 12 个内置工作区插件的用途、依赖�
 
 在「管理范围」中选择工作区和目录，再调整开关或应用岗位预设。底栏的当前工作区不会跟着切换。已单独设置的开关不受全局更改影响，在「插件详情」中点击「跟随全局开关」可恢复。开关的跟随关系不会复制连接、密钥或缓存。
 
+## 启用后去哪里操作
+
+- **工作台**　先选当前仓库，从「已启用工具」进入插件。要修改其他仓库的开关，请回到「插件市场」核对管理范围。
+- **独立页面**　飞书、蓝湖原型和 AI 接入可从详情点「打开工具」。Sentry 和 DBHub 点「进入数据页」，分别查询异常事件和数据库结构。首次查询前先配置凭据并完成体检。
+- **插件详情**　Context7、Graphify、前端项目诊断、Flutter / Dart、Web / Electron 验证、端口雷达和 Git 安全在详情中查看配置与可用操作。需要 Agent 调用时，按下方各插件说明核对 CLI 或 MCP 入口。
+- **监控**　打开「监控 → 服务与插件运行态」查看运行情况。工具无法使用时，先区分服务离线、插件停用和缺少凭据，再看[恢复步骤](/guide/plugin-recovery)。
+
 ## 分清三个状态
 
 | 启用状态 | 运行健康 | 配置同步 |
@@ -41,7 +48,7 @@ description: 对照 Quiteer Loom 12 个内置工作区插件的用途、依赖�
 
 ### [飞书 CLI](/guide/harness-workflow) · `quiteer-plugin-feishu-tables`
 
-- **入口与依赖**　在「插件市场 → 飞书 CLI」启用后，从「工具 → 飞书 CLI」管理安装、账号和飞书任务。首次绑定时可按需安装官方 `lark-cli`。表格和文档链接在「资料库 → 飞书资料」。
+- **入口与依赖**　在「插件市场 → 飞书 CLI」启用后，从「插件市场 → 飞书 CLI → 打开工具」管理安装、账号和飞书任务。首次绑定时可按需安装官方 `lark-cli`。表格和文档链接在「资料库 → 飞书资料」。
 - **权限与联网**　授权、拉取或回填时访问飞书。读表、写记录和任务评论取决于账号权限，完成任务还受本机开关控制。
 - **最短验收**　`shadow-check feishu status` 查看绑定账号。表格访问权限需再对目标链接试读。
 
@@ -55,7 +62,7 @@ description: 对照 Quiteer Loom 12 个内置工作区插件的用途、依赖�
 
 ### [AI 接入](/guide/harness-startup) · `ai-harness`
 
-- **入口与依赖**　顶栏「AI 接入」。需要已初始化的受支持客户端。
+- **入口与依赖**　「插件市场 → AI 接入 → 打开工具」。需要已初始化的受支持客户端。
 - **权限与联网**　检查本机配置，同步时写入用户级受管条目。配置检查在本地完成，安装外部工具时可能联网。
 - **最短验收**　`shadow-check plugin doctor ai-harness --json` 核对受管配置与本机客户端是否一致。
 
@@ -75,13 +82,13 @@ description: 对照 Quiteer Loom 12 个内置工作区插件的用途、依赖�
 
 ### [前端项目诊断](/guide/state-machines) · `frontend-diagnostics`
 
-- **入口与依赖**　顶栏「代码诊断」。需要 Oxlint 和可用的 TypeScript 或 Vue 类型检查器。
+- **入口与依赖**　「插件市场 → 前端项目诊断」。需要 Oxlint 和可用的 TypeScript 或 Vue 类型检查器。
 - **权限与联网**　本地读取源码和项目配置，诊断缓存放在工作树外。正常检查无需联网。
 - **最短验收**　`shadow-check --fresh --strict --json` 核对项目诊断是否完整，再看错误数。
 
 ### [Flutter / Dart 调试](/plugins/flutter-dart) · `flutter-dart`
 
-- **入口与依赖**　「插件 → Flutter / Dart 调试 → 配置」。需要 Flutter SDK、Dart MCP 和可用设备。
+- **入口与依赖**　「插件市场 → Flutter / Dart 调试 → 配置」。需要 Flutter SDK、Dart MCP 和可用设备。
 - **权限与联网**　读取本机设备和已选 VM Service 会话。连接本机调试端口，安装或更新 SDK 时可能联网。
 - **最短验收**　`shadow-check plugin flutter-dart devices --json` 查找目标设备 ID。
 
@@ -101,18 +108,18 @@ description: 对照 Quiteer Loom 12 个内置工作区插件的用途、依赖�
 
 ### [Sentry Observability](/plugins/sentry) · `sentry-observability`
 
-- **入口与依赖**　「插件 → Sentry Observability → 配置」。需要自建 Sentry 地址、组织和项目标识、只读 Token。
+- **入口与依赖**　「插件市场 → Sentry Observability → 配置」。需要自建 Sentry 地址、组织和项目标识、只读 Token。
 - **权限与联网**　体检和查询都会访问 Sentry。读取异常与最新事件，未解决异常的摘要可缓存在本机。
 - **最短验收**　`shadow-check plugin sentry-observability list_issues --json` 核对未解决异常列表。
 
 ### [端口雷达](/plugins/port-radar) · `port-radar`
 
-- **入口与依赖**　顶栏「端口雷达」。Windows 使用 `netstat`，macOS 和 Linux 使用 `lsof`。
+- **入口与依赖**　插件详情「端口雷达」。Windows 使用 `netstat`，macOS 和 Linux 使用 `lsof`。
 - **权限与联网**　扫描本机 TCP 监听信息，无需联网。「结束进程」另需系统权限，会影响运行中的应用。
 - **最短验收**　`shadow-check ports list` 核对已知服务的端口与 PID。
 
 ### [Git 安全](/guide/modules) · `git-safety`
 
-- **入口与依赖**　「概览」中的安全快照入口和「设置 → Git 安全」。需要 Git 和本地仓库。
+- **入口与依赖**　「插件市场 → Git 安全」。需要 Git 和本地仓库。
 - **权限与联网**　本地读取工作树。文件锁写入影子目录，快照写入独立的 `refs/quiteer-snapshots/*` 引用，无需访问远端。
 - **最短验收**　`shadow-check overlaps --strict` 检查工作树数量、重叠文件及扫描警告。

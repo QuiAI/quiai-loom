@@ -8,7 +8,7 @@ description: 配置自建 Sentry 的只读访问，按环境筛查未解决异�
 
 ## 连接自建 Sentry
 
-在目标工作区打开「插件 → 研发运维与安全 → Sentry Observability → 配置」。
+在目标工作区打开「插件市场 → 研发运维与安全 → Sentry Observability → 配置」。
 
 | 配置项 | 怎么填 |
 | --- | --- |

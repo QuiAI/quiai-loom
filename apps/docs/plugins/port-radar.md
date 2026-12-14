@@ -10,7 +10,7 @@ description: 在 Windows、macOS 和 Linux 查询本机 TCP 监听端口，确�
 
 ## 依赖
 
-在「插件 → 研发运维与安全 → 端口雷达」启用插件。Windows 需要 `netstat`，macOS 和 Linux 需要 `lsof`。系统权限决定可见的进程范围。
+在「插件市场 → 研发运维与安全 → 端口雷达」启用插件。Windows 需要 `netstat`，macOS 和 Linux 需要 `lsof`。系统权限决定可见的进程范围。
 
 ## 一步验证
 
@@ -20,7 +20,7 @@ description: 在 Windows、macOS 和 Linux 查询本机 TCP 监听端口，确�
 shadow-check ports list
 ```
 
-选择一个已知服务，对照顶栏「端口雷达 → 全部 → 刷新扫描」中的地址、端口和 PID。CLI 加 `--json` 后，`raw` 字段保留系统命令的原始文本。Windows 下还要核对连接状态为 `LISTENING`。
+选择一个已知服务，对照插件详情「端口雷达 → 全部 → 刷新扫描」中的地址、端口和 PID。CLI 加 `--json` 后，`raw` 字段保留系统命令的原始文本。Windows 下还要核对连接状态为 `LISTENING`。
 
 ::: warning 结束进程会中断服务
 验证时只需查看列表。确需停止时，先确认 PID、进程名和归属，优先使用服务自身的停止方式。桌面「结束进程」会要求二次确认。CLI 的 `shadow-check ports kill <pid>` 直接执行，Windows 会强制结束进程树，macOS 和 Linux 发送 `SIGTERM`。

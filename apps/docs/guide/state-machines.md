@@ -11,7 +11,7 @@ shadow-check plugin status --project . --json
 shadow-check --project . --fresh --strict --json
 ```
 
-- **连接和开关**　核对 `result.projectRoot`，再从插件清单读 `enabled`。若已停用，在「插件」启用后重新查看「代码诊断」。空闲状态 `idle` 只能说明插件当前没有在执行调用。
+- **连接和开关**　核对 `result.projectRoot`，再从插件清单读 `enabled`。若已停用，在「插件市场」启用后重新查看「代码诊断」。空闲状态 `idle` 只能说明插件当前没有在执行调用。
 - **引擎**　从 `status` 的 `result.engines` 分别看 `lint` 和 `typecheck`。启动中或错误状态应先看 `detail`。类型检查使用 `fallback` 时仍需要当前轮经过验证的结果。
 - **全项目验收**　最后一条命令不传文件路径。改动本地 Oxlint 配置或其多层 `extends` 引用后，等待全量重扫完成。遥测中的 `acceptanceReady` 要求类型检查完整且已验证，引擎为 `ready` 或 `fallback`，Lint 已禁用或就绪且没有失败，并且错误数为零。需要 Lint 的项目还要单独确认它实际启用。
 
