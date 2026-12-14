@@ -1,6 +1,6 @@
 ---
 layout: home
-title: v0.4.0 使用手册
+title: v0.4.1 使用手册
 hero:
   name: Quiteer Loom
   text: 按项目启用插件
@@ -30,4 +30,4 @@ guides:
     linkText: 阅读迁移指南
 ---
 
-本手册面向 **v0.4.0**。下载按钮指向最新正式版，请先对照 [版本记录](./reference/preview) 核对安装版本。
+本手册面向 **v0.4.1**。下载按钮指向最新正式版，请先对照 [版本记录](./reference/preview) 核对安装版本。

@@ -12,7 +12,7 @@ import { liveSourceRule } from '../tools/source-awareness.js';
 
 const { activeHarnessProject, harnessStateFile, readHarnessState } = await loadAiHarness();
 
-const server = new Server({ name: 'quiteer-loom', version: '0.4.1-rc.1' }, {
+const server = new Server({ name: 'quiteer-loom', version: '0.4.1' }, {
   capabilities: { tools: { listChanged: true }, prompts: { listChanged: true } }, instructions: liveSourceRule,
 });
 // Some clients start stdio servers in their own installation directory. When they
