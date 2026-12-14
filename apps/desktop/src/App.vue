@@ -1158,7 +1158,7 @@ function activateWorkspace(ws: RegisteredWorkspace): void {
 async function handleDeleteWorkspace(target: RegisteredWorkspace): Promise<void> {
   requestConfirm({
     title: `移除工作区「${target.name}」？`,
-    message: `移除「${target.name}」的工作区登记及关联链接。所有本地目录和待办将保留。`,
+    message: `移除以下目录的工作区登记及关联链接，本地文件和待办将保留。\n${workspaceFolders(target).join('、')}`,
     confirmLabel: '确认移除',
     danger: true,
     onConfirm: async () => {
