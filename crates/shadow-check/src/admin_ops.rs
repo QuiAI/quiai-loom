@@ -369,6 +369,7 @@ pub fn run_setup(project_root: &str, args: &[String], json_output: bool, cache_d
                 command.args(["deepseek", "--project", project_root, "--json"]);
                 if let Some(dir) = cache_dir { command.args(["--cache-dir", dir]); }
                 if !disable_arg.is_empty() { command.arg(&disable_arg); }
+                command.args(args.iter().filter(|arg| arg.starts_with("--external-mcp=")));
                 let output = command.output().map_err(|e| e.to_string())?;
                 if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).into_owned()); }
                 let receipt = parse_json(&String::from_utf8_lossy(&output.stdout)).map_err(|e| e.to_string())?;

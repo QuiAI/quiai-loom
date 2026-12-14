@@ -34,6 +34,7 @@ jobs:
             tauri_args: '--target x86_64-unknown-linux-gnu'
     runs-on: ${{ matrix.os }}
     env:
+      MACOS_NOTE: ${{ secrets.APPLE_CERTIFICATE == '' && 'macOS 本版仅做本地签名，未经 Apple 公证。请核对官方来源和 SHA-256，拖入「应用程序」后尝试打开。如被拦截，请到「系统设置 → 隐私与安全性」点「仍要打开」并确认。若提示已损坏，请停止安装并反馈。' || 'macOS 安装包内的应用已通过 Developer ID 签名与 Apple 公证。' }}
       LOOM_CLI_RUNTIME_ID: ${{ github.sha }}
       TAURI_TARGET_TRIPLE: ${{ matrix.target }}
     steps:
@@ -80,7 +81,35 @@ jobs:
         run: |
           test -n "$LOOM_UPDATER_PUBLIC_KEY" || { echo "Configure LOOM_UPDATER_PUBLIC_KEY before releasing"; exit 1; }
           test "v$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")" = "$GITHUB_REF_NAME"
+      - name: Build complete macOS application before signing
+        if: runner.os == 'macOS'
+        env:
+          LOOM_UPDATER_PUBLIC_KEY: ${{ vars.LOOM_UPDATER_PUBLIC_KEY }}
+          QUITEER_FEISHU_APP_ID: ${{ secrets.QUITEER_FEISHU_APP_ID }}
+          QUITEER_FEISHU_APP_SECRET: ${{ secrets.QUITEER_FEISHU_APP_SECRET }}
+        run: npm --workspace @shadow/desktop run tauri:build -- ${{ matrix.tauri_args }} --bundles app
+      - name: Sign, notarize if configured, and verify app before and inside DMG
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          bash scripts/package-macos.sh
+          # Verify the updater archive independently after compression.
+          tar -xzf dist-macos/*.app.tar.gz -C "$RUNNER_TEMP"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/Quiteer Loom.app"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: installer-${{ matrix.target }}
+          path: dist-macos/*
+          if-no-files-found: error
       - name: Build Tauri Installer & Upload to GitHub Release
+        if: runner.os != 'macOS'
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -97,6 +126,7 @@ jobs:
           releaseBody: |
             ## Quiteer Loom v__VERSION__
             - **桌面端安装包**：直接下载下方对应平台的 `.dmg`（macOS ARM64/Intel）、`.msi`/`.exe`（Windows）或 `.AppImage`/`.deb`（Linux），已随包内置 `shadow-check`、守护进程、`oxlint` 与飞书扫码模块。
+            - ${{ env.MACOS_NOTE }}
             - **一键安装 CLI**：
               - macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/TaiAiAc/quiteer-loom/main/scripts/install-cli.sh | bash`
               - Windows PowerShell: `irm https://raw.githubusercontent.com/TaiAiAc/quiteer-loom/main/scripts/install-cli.ps1 | iex`
@@ -104,23 +134,24 @@ jobs:
           releaseDraft: true
           prerelease: false
 
-  attach-cli-to-release:
+  attach-packages-to-release:
     needs: build-desktop
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
-      - name: Upload CLI archives to GitHub Release
+      - name: Upload verified macOS packages and CLI archives
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "${GITHUB_REF_NAME}" artifacts/* --clobber --repo "${GITHUB_REPOSITORY}"
+          tag="v$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")"
+          gh release upload "$tag" artifacts/* --clobber --repo "${GITHUB_REPOSITORY}"
 
   publish-updater-feed:
-    needs: build-desktop
+    needs: attach-packages-to-release
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
