@@ -32,7 +32,8 @@ const draft = z.object({
 const stored = draft.extend({ id: z.string().uuid(), revision });
 const inspection = z.object({
   action: z.literal('inspect'), id: z.string().uuid(), revision,
-  op: z.enum(['status', 'start', 'finish', 'forget', 'read', 'get', 'sync', 'enqueue', 'enqueue-refresh', 'retry-failed', 'confirm-blank', 'cancel', 'page']),
+  schedule: z.object({ enabled: z.boolean(), minutes: z.number() }).strict().optional(),
+  op: z.enum(['schedule', 'status', 'start', 'finish', 'forget', 'read', 'get', 'sync', 'enqueue', 'enqueue-refresh', 'retry-failed', 'confirm-blank', 'cancel', 'page']),
   selectedUrls: z.array(z.string().min(1)).optional(), pageUrl: z.string().min(1).optional(),
   confirmed: z.boolean().optional(),
 }).strict();

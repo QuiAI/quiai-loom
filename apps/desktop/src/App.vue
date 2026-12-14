@@ -29,6 +29,7 @@ import {
   runProjectPreflight,
   scanListeningPorts,
   startManagedDaemon,
+  manageLanhuCatalog,
   stopManagedDaemon,
   syncProjectRules,
   triggerIncrementalLint,
@@ -987,6 +988,27 @@ const workspaceSelectItems = computed(() => {
 const activeWorkspace = computed(() =>
   workspaces.value.find((w) => workspaceFolders(w).includes(projectRoot.value)),
 );
+// Only notify live services. Keep sibling repositories active together.
+const scheduledRoots = computed(() => {
+  if (!projectRoot.value || !isTauriRuntime()) return [];
+  const roots = activeWorkspace.value ? workspaceFolders(activeWorkspace.value) : [projectRoot.value];
+  return roots.filter(root => root === projectRoot.value ? health.value?.projectRoot === root : !!folderHealthMap.value[root]);
+});
+const scopeChanges = new Map<string, Promise<void>>();
+function setScheduleScope(root: string, active: boolean) {
+  const previous = scopeChanges.get(root) ?? Promise.resolve();
+  const change = previous.then(async () => {
+    try { await manageLanhuCatalog(root, '', active ? 'resume-schedules' : 'pause-schedules'); }
+    catch { /* Offline services have no active timer. */ }
+  }).finally(() => { if (scopeChanges.get(root) === change) scopeChanges.delete(root); });
+  scopeChanges.set(root, change);
+}
+watch(scheduledRoots, (roots, previous) => {
+  for (const root of previous) if (!roots.includes(root)) setScheduleScope(root, false);
+  for (const root of roots) if (!previous.includes(root)) setScheduleScope(root, true);
+});
+onUnmounted(() => { for (const root of scheduledRoots.value) setScheduleScope(root, false); });
+
 const sidebarWorkspaces = computed(() => {
   const items = workspaces.value.map(ws => ({ value: workspaceFolders(ws)[0], label: ws.name }));
   if (projectRoot.value && !activeWorkspace.value) items.push({ value: projectRoot.value, label: folderBasename(projectRoot.value) });

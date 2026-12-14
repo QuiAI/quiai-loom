@@ -1515,9 +1515,19 @@ fn main() -> ExitCode {
         }
         if first == Some("catalog") {
             let [_, alias, action, rest @ ..] = opts.files.as_slice() else {
-                eprintln!("Usage: shadow-check sources catalog <alias> <get|sync|select|pull|refresh|enqueue|enqueue-refresh|retry-failed|confirm-blank|cancel|page> [urls...]");
+                eprintln!("Usage: shadow-check sources catalog <alias> <get|sync|select|pull|refresh|enqueue|enqueue-refresh|retry-failed|confirm-blank|cancel|page|schedule> [urls... | minutes | off]");
                 return ExitCode::from(1);
             };
+            let schedule = if action == "schedule" {
+                match rest {
+                    [value] if value == "off" => serde_json::json!({"enabled": false, "minutes": 10}),
+                    [value] => match value.parse::<u64>() {
+                        Ok(minutes) if minutes >= 10 => serde_json::json!({"enabled": true, "minutes": minutes}),
+                        _ => return argument_error("定时拉取间隔最低 10 分钟，请输入整数分钟。".into()),
+                    },
+                    _ => return argument_error("请指定定时拉取间隔或 off。".into()),
+                }
+            } else { serde_json::Value::Null };
             let urls_json = format!(
                 "[{}]",
                 rest.iter().map(|u| escape_json_string(u)).collect::<Vec<_>>().join(",")
@@ -1525,11 +1535,11 @@ fn main() -> ExitCode {
             let page_url = rest.first().map(|url| escape_json_string(url)).unwrap_or_else(|| "null".into());
             let timeout = if matches!(action.as_str(), "pull" | "refresh") { 1_800_000 } else { 305_000 };
             let req = format!(
-                r#"{{"id":{},"method":"lanhu_catalog","params":{{"alias":{},"action":{},"selectedUrls":{},"pageUrl":{}}}}}"#,
+                r#"{{"id":{},"method":"lanhu_catalog","params":{{"alias":{},"action":{},"selectedUrls":{},"pageUrl":{},"schedule":{}}}}}"#,
                 escape_json_string(&make_request_id("lanhu-catalog")),
                 escape_json_string(alias),
                 escape_json_string(action),
-                urls_json, page_url
+                urls_json, page_url, schedule
             );
             return run_compact_response(send_ndjson_request_with_timeout(&endpoint.socket_path, &req, timeout), opts.json_output, true);
         }

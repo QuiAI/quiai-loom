@@ -35,11 +35,16 @@ test('opening a saved Lanhu source only reads local state and does not replay a 
     const catalog = { pages, selectedUrls: [pages[0].url], failedPages };
     window.catalogCalls = [];
     window.__TAURI_INTERNALS__ = {
-      async invoke(command, { action, pageUrl } = {}) {
+      async invoke(command, { action, pageUrl, schedule } = {}) {
         if (!['workspace_document_login', 'manage_lanhu_catalog', 'pull_workspace_source'].includes(command)) return [];
         window.catalogCalls.push([command, action]);
         if (action === 'status') return JSON.stringify({ result: { compactText: '未保存登录' } });
+        if (action === 'schedule') {
+          window.plan = { ...schedule, nextRunAt: Date.now() + schedule.minutes * 60000 };
+          return JSON.stringify({ result: { schedule: window.plan, compactText: '已保存' } });
+        }
         if (action === 'get') return JSON.stringify({ result: {
+          schedule: window.plan,
           syncBlocked: window.paused ? 'circuit_open' : undefined,
           catalog,
           queue: { running: false, lastError: '上一次失败', failedPages: [failedPages[0]] },
@@ -74,6 +79,25 @@ test('opening a saved Lanhu source only reads local state and does not replay a 
   await panel.getByRole('alert').filter({ hasText: '本次同步失败' }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.catalogCalls.slice(3)), [['manage_lanhu_catalog', 'sync']]);
   assert.ok(await panel.getByText('本地缓存正文', { exact: true }).isVisible());
+  const schedule = page.getByRole('form', { name: '定时拉取设置' });
+  await panel.getByRole('button', { name: '定时拉取：关' }).click();
+  await schedule.getByRole('switch').click();
+  const save = schedule.getByRole('button', { name: '保存计划' });
+  const minutes = schedule.getByLabel('自定义分钟');
+  await minutes.fill('9');
+  await schedule.getByText(/最低 10 分钟/).waitFor();
+  assert.ok(await save.isDisabled());
+  await schedule.getByText('30 分钟', { exact: true }).click();
+  assert.equal(await minutes.inputValue(), '30');
+  await minutes.fill('17');
+  await save.click();
+  await panel.getByText(/下次计划/).waitFor();
+  assert.equal(await page.evaluate(() => window.plan.minutes), 17);
+  await panel.getByRole('button', { name: '定时拉取：每 17 分钟' }).click();
+  await schedule.getByRole('switch').click();
+  await save.click();
+  await panel.getByRole('button', { name: '定时拉取：关' }).waitFor();
+  assert.equal(await page.evaluate(() => window.plan.enabled), false);
   await panel.getByRole('button', { name: '收起来源' }).click();
   await page.evaluate(() => { window.paused = true; });
   await open.click();
@@ -82,7 +106,7 @@ test('opening a saved Lanhu source only reads local state and does not replay a 
   assert.equal(await copyPath.count(), 0);
   assert.equal(await panel.getByRole('alert').count(), 0);
   assert.equal(await panel.getByRole('button', { name: /同步目录|重试未完成页|拉取所选|刷新所选/ }).count(), 0);
-  assert.deepEqual(await page.evaluate(() => window.catalogCalls.slice(4).map(([, action]) => action)), ['status', 'get', 'page']);
+  assert.deepEqual(await page.evaluate(() => window.catalogCalls.slice(6).map(([, action]) => action)), ['status', 'get', 'page']);
   const tree = panel.getByRole('region', { name: '原型目录树' });
   const collapse = tree.getByRole('button', { name: '收起目录' });
   const hitBox = await collapse.boundingBox();

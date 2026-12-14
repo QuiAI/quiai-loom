@@ -31,7 +31,7 @@ import { parsePorcelainV1Z } from '../tools/git-porcelain.js';
 import { generateReleaseNotes } from '../tools/release-notes.js';
 import { closeDocumentLogins, type LoginAction } from '../tools/document-session.js';
 import { promptSource, sourceCatalog } from '../tools/source-awareness.js';
-import { handleGlobalSources, deleteConfiguredSource, formatSourcesCompact, manageDocumentLogin, manageLanhuCatalog, listConfiguredSources, listLocalSources, pullConfiguredSource, reportBackConfiguredSource, reportBackParams, saveConfiguredSource, type ConfiguredDataSource } from '../tools/sources-registry.js';
+import { createLanhuScheduler, handleGlobalSources, deleteConfiguredSource, formatSourcesCompact, manageDocumentLogin, manageLanhuCatalog, listConfiguredSources, listLocalSources, pullConfiguredSource, reportBackConfiguredSource, reportBackParams, saveConfiguredSource, type ConfiguredDataSource } from '../tools/sources-registry.js';
 import { listAllTodos } from '../tools/all-todos.js';
 import { isGlobalServiceRoot, ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { projectContext, traceOperation } from '../../runtime/operation-history.mjs';
@@ -120,6 +120,7 @@ export class ShadowToolchainDaemon {
   private startedAt = 0;
   private running = false;
   private readonly globalService: boolean;
+  private readonly lanhuScheduler: ReturnType<typeof createLanhuScheduler>;
 
   private get market(): PluginMarket {
     return this.pluginMarket ??= new PluginMarket(this.workspace, undefined, {
@@ -136,6 +137,7 @@ export class ShadowToolchainDaemon {
     this.options = options;
     this.workspace = new ShadowWorkspace(options.projectRoot, options.cacheBaseDir);
     this.globalService = isGlobalServiceRoot(this.workspace.paths.projectRoot);
+    this.lanhuScheduler = createLanhuScheduler(this.workspace, this.globalService, () => this.market);
     this.store = new DiagnosticsStore(this.workspace.paths.projectRoot);
     this.telemetry = new TelemetryTracker();
     const actions: Record<string, string> = { create_snapshot: '创建 Git 快照',
@@ -179,6 +181,7 @@ export class ShadowToolchainDaemon {
       throw error;
     }
     this.running = true;
+    this.lanhuScheduler.setActive(this.globalService || process.env.QUITEER_DESKTOP_MANAGED !== '1');
     this.workspace.writePid(process.pid);
 
     await this.syncFrontendWatcher();
@@ -189,6 +192,7 @@ export class ShadowToolchainDaemon {
   public async stop(): Promise<void> {
     if (!this.running) return;
     this.running = false;
+    this.lanhuScheduler.setActive(false);
 
     if (this.configReloadTimer) {
       clearTimeout(this.configReloadTimer);
@@ -297,7 +301,7 @@ export class ShadowToolchainDaemon {
       runtimePath: fileURLToPath(import.meta.url),
       scope: this.globalService ? 'global' : 'project',
       ipcMethods: this.ipcServer.registeredMethods(),
-      lanhuCatalogActions: this.globalService ? [] : ['get', 'sync', 'select', 'pull', 'refresh', 'enqueue', 'enqueue-refresh', 'retry-failed', 'confirm-blank', 'cancel', 'page'],
+      lanhuCatalogActions: this.globalService ? ['schedule'] : ['schedule', 'get', 'sync', 'select', 'pull', 'refresh', 'enqueue', 'enqueue-refresh', 'retry-failed', 'confirm-blank', 'cancel', 'page'],
       projectRoot: this.workspace.paths.projectRoot,
       projectHash: this.workspace.paths.projectHash,
       shadowDir: this.workspace.paths.rootDir,
@@ -324,7 +328,7 @@ export class ShadowToolchainDaemon {
   private registerIpcHandlers(): void {
     this.ipcServer.register('health', () => this.getHealth());
     if (this.globalService) {
-      this.ipcServer.register('global_sources', params => handleGlobalSources(this.workspace, params, this.market));
+      this.ipcServer.register('global_sources', params => handleGlobalSources(this.workspace, params, this.market, this.lanhuScheduler));
       this.ipcServer.register('list_all_todos', () => listAllTodos(this.workspace));
     }
     this.ipcServer.register('plugin_command', async (raw) => {
@@ -681,8 +685,12 @@ export class ShadowToolchainDaemon {
       return manageDocumentLogin(this.workspace, alias, action);
     });
     this.ipcServer.register('lanhu_catalog', async raw => {
-      const params = raw as Parameters<typeof manageLanhuCatalog>[1];
-      return manageLanhuCatalog(this.workspace, params, this.market);
+      const params = raw as Parameters<typeof manageLanhuCatalog>[1] | { action: 'resume-schedules' } | { action: 'pause-schedules' };
+      if (params.action === 'resume-schedules' || params.action === 'pause-schedules') {
+        this.lanhuScheduler.setActive(this.running && params.action === 'resume-schedules');
+        return { compactText: '已更新工作区调度状态。' };
+      }
+      return manageLanhuCatalog(this.workspace, params, this.market, this.lanhuScheduler);
     });
 
     const readLive = async (params: { query: string; question?: string; caller?: AgentCaller; feishuOnly?: boolean; taskLookup?: boolean; refresh?: boolean }) => {

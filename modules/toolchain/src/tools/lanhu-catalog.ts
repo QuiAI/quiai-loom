@@ -16,7 +16,8 @@ import type { LanhuPage } from './lanhu-reader.js';
 
 export interface LanhuCatalogParams {
   alias: string;
-  action: 'get' | 'sync' | 'select' | 'pull' | 'refresh' | 'enqueue' | 'enqueue-refresh' | 'retry-failed' | 'confirm-blank' | 'cancel' | 'page';
+  schedule?: unknown;
+  action: 'schedule' | 'get' | 'sync' | 'select' | 'pull' | 'refresh' | 'enqueue' | 'enqueue-refresh' | 'retry-failed' | 'confirm-blank' | 'cancel' | 'page';
   selectedUrls?: string[];
   pageUrl?: string;
 }
@@ -49,7 +50,40 @@ function queueOperation<T>(
   });
 }
 
+// The existing machine-wide policy lock covers actual network I/O, including
+// queued jobs. This guard also covers the gap between catalog and page reads.
+const syncing = new Set<string>();
+
 export async function manageCatalog(projectDir: string, address: string, params: LanhuCatalogParams, host: CatalogHost) {
+  if (!['sync', 'pull', 'refresh', 'enqueue', 'enqueue-refresh', 'retry-failed'].includes(params.action)) {
+    return operation(projectDir, address, params, host);
+  }
+  if (syncing.has(projectDir)) throw new LanhuDeferredError('本地已有蓝湖同步正在进行。');
+  syncing.add(projectDir);
+  try { return await operation(projectDir, address, params, host); }
+  finally { syncing.delete(projectDir); }
+}
+
+export async function scheduledCatalog(projectDir: string, address: string, host: CatalogHost, current: () => boolean) {
+  if (syncing.has(projectDir) || getLanhuCatalogState(projectDir, address).queue?.running) {
+    throw new LanhuDeferredError('已有蓝湖同步正在进行。');
+  }
+  syncing.add(projectDir);
+  try {
+    const { catalog } = await host.run('catalog:sync', ctx => syncLanhuCatalog(projectDir, address, () => host.sync(ctx)));
+    const selected = new Set(catalog.selectedUrls);
+    const urls = catalog.pages.filter(page => !page.blankConfirmedBy &&
+      (selected.size ? selected.has(page.url) : page.syncedAt !== undefined)).map(page => page.url);
+    if (!current() || !urls.length) return '目录已同步，暂无需要刷新的页面。';
+    const result = await operation(projectDir, address, { alias: '', action: 'refresh', selectedUrls: urls }, host, current);
+    if (!('pulledCount' in result) || result.pulledCount + result.skippedCount < urls.length) {
+      throw new LanhuDeferredError(result.compactText);
+    }
+    return '已同步目录，刷新 ' + result.pulledCount + ' 页。';
+  } finally { syncing.delete(projectDir); }
+}
+
+async function operation(projectDir: string, address: string, params: LanhuCatalogParams, host: CatalogHost, stillScheduled?: () => boolean) {
   if (params.action === 'get') {
     const state = getLanhuCatalogState(projectDir, address);
     const failedCount = state.catalog?.failedPages?.length ?? 0;
@@ -98,7 +132,7 @@ export async function manageCatalog(projectDir: string, address: string, params:
         checkBatchSignal(ctx.signal);
         onPage({ ...item, at: Date.now() });
         if (pending.delete(item.url)) ctx.reportProgress?.();
-      }, () => ctx.signal.aborted || shouldAbort());
+      }, () => ctx.signal.aborted || (stillScheduled && !stillScheduled()) || shouldAbort());
       checkBatchSignal(ctx.signal);
       return fetched.map(item => ({ ...item, at: Date.now() }));
     } catch (error) {
@@ -129,7 +163,7 @@ export async function manageCatalog(projectDir: string, address: string, params:
   }
   if (action === 'pull' || action === 'refresh') {
     const result = await host.run('catalog:' + action, ctx => pullLanhuSelectedPages(
-      projectDir, address, params.selectedUrls ?? [], runBatch(ctx), { skipCached: action === 'pull' },
+      projectDir, address, params.selectedUrls ?? [], runBatch(ctx), { skipCached: action === 'pull', preserveSelection: !!stillScheduled },
     ), new Set(params.selectedUrls).size);
     return { ...result, compactText: result.message || `已拉取并保存 ${result.pulledCount} 个页面。` };
   }

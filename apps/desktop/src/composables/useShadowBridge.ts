@@ -1,6 +1,7 @@
 import { watch } from 'vue';
 import type {
   ActivityEvent,
+  LanhuSchedule, LanhuScheduleInput,
   FeishuTaskComment,
   FeishuTaskDetail,
   FeishuTaskResult,
@@ -866,9 +867,10 @@ export interface LanhuQueueState {
 export async function manageLanhuCatalog(
   projectRoot: string,
   alias: string,
-  action: 'get' | 'sync' | 'select' | 'pull' | 'refresh' | 'enqueue' | 'enqueue-refresh' | 'retry-failed' | 'confirm-blank' | 'cancel' | 'page',
-  opts?: { selectedUrls?: string[]; pageUrl?: string },
+  action: 'schedule' | 'pause-schedules' | 'resume-schedules' | 'get' | 'sync' | 'select' | 'pull' | 'refresh' | 'enqueue' | 'enqueue-refresh' | 'retry-failed' | 'confirm-blank' | 'cancel' | 'page',
+  opts?: { selectedUrls?: string[]; pageUrl?: string; schedule?: LanhuScheduleInput },
 ): Promise<{
+  schedule?: LanhuSchedule;
   catalog?: LanhuCatalogState | null;
   queue?: LanhuQueueState | null;
   syncBlocked?: 'disabled' | 'circuit_open' | 'unavailable';
@@ -884,6 +886,7 @@ export async function manageLanhuCatalog(
     action,
     selectedUrls: opts?.selectedUrls ?? null,
     pageUrl: opts?.pageUrl ?? null,
+    schedule: opts?.schedule ?? null,
   });
   const response = JSON.parse(raw);
   if (response.error || !response.result) {

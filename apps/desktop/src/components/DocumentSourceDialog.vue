@@ -25,7 +25,8 @@ import {
 } from '../composables/useShadowBridge';
 import DesktopPaneEmpty from './DesktopPaneEmpty.vue';
 import { pluginIcon } from './plugins/pluginIcons';
-import type { LibrarySource } from '@shadow/protocol';
+import LanhuScheduleControl from './LanhuScheduleControl.vue';
+import type { LanhuSchedule, LanhuScheduleInput, LibrarySource } from '@shadow/protocol';
 import { inspectLibrarySource } from '../services/globalSources';
 
 const props = defineProps<{ projectRoot: string; source: WorkspaceSourceItem; inline?: boolean; libraryEntry?: LibrarySource }>();
@@ -40,11 +41,58 @@ const error = ref('');
 const loginStatus = ref('');
 const busy = ref(false);
 const lanhu = computed(() => props.source.kind === 'lanhu');
-function catalogAction(action: 'get' | 'sync' | 'enqueue' | 'enqueue-refresh' | 'retry-failed' | 'cancel' | 'page',
-  options?: { selectedUrls?: string[]; pageUrl?: string }) {
+function catalogAction(action: 'schedule' | 'get' | 'sync' | 'enqueue' | 'enqueue-refresh' | 'retry-failed' | 'cancel' | 'page',
+  options?: { selectedUrls?: string[]; pageUrl?: string; schedule?: LanhuScheduleInput }) {
   return props.libraryEntry
     ? inspectLibrarySource(props.libraryEntry, action, options)
     : manageLanhuCatalog(props.projectRoot, props.source.alias, action, options);
+}
+const schedule = ref<LanhuSchedule>();
+const scheduleError = ref('');
+let scheduleRevision = 0;
+let scheduleTimer: ReturnType<typeof setTimeout>;
+function updateSchedule(state?: LanhuSchedule) {
+  clearTimeout(scheduleTimer);
+  if (disposed) return;
+  schedule.value = state;
+  scheduleError.value = '';
+  if (!state?.enabled) return;
+  const revision = ++scheduleRevision;
+  // Only poll status. The daemon owns all network pulls, even with the page closed.
+  const poll = async () => {
+    if (disposed || revision !== scheduleRevision) return;
+    if (busy.value || queue.value?.running || document.hidden) {
+      scheduleTimer = setTimeout(poll, 15000);
+      return;
+    }
+    try {
+      const result = await catalogAction('get');
+      if (disposed || revision !== scheduleRevision) return;
+      if (!busy.value && result.catalog && result.catalog.updatedAt !== catalog.value?.updatedAt) {
+        catalog.value = result.catalog;
+        selectedUrls.value = selectedUrls.value.filter(url => result.catalog?.pages.some(page => page.url === url));
+        updateDeadline(result.nextPullAt, result.serviceNextPullAt);
+      }
+      updateSchedule(result.schedule);
+    } catch {
+      if (disposed || revision !== scheduleRevision) return;
+      scheduleError.value = '暂时无法读取计划，请检查本地服务。';
+      scheduleTimer = setTimeout(poll, 60000);
+    }
+  };
+  const wait = state.running ? 5000 : Math.max(15000, Math.min(60000, (state.nextRunAt ?? 0) - Date.now() + 1000));
+  scheduleTimer = setTimeout(poll, wait);
+}
+async function saveSchedule(value: LanhuScheduleInput) {
+  const result = await catalogAction('schedule', { schedule: value }).catch(cause => {
+    if (String(cause).includes('未知的蓝湖目录操作')) {
+      throw new Error('当前服务版本不支持定时拉取，请退出并重启新版桌面端。');
+    }
+    throw cause;
+  });
+  if (!result.schedule) throw new Error('本地服务尚未支持定时拉取，请更新并重启服务。');
+  scheduleRevision++;
+  updateSchedule(result.schedule);
 }
 const catalog = ref<LanhuCatalogState | null>(null);
 const queue = ref<LanhuQueueState | null>(null);
@@ -85,7 +133,7 @@ function updateDeadline(value = 0, serviceValue = 0) {
     timer = setTimeout(() => updateDeadline(value, serviceValue), Math.min(60000, nearest - now.value));
   }
 }
-onUnmounted(() => { disposed = true; clearTimeout(timer); clearTimeout(queuePollTimer); });
+onUnmounted(() => { disposed = true; clearTimeout(scheduleTimer); clearTimeout(timer); clearTimeout(queuePollTimer); });
 
 function isDeprecatedTitle(title: string): boolean {
   return /(?:^|\/\s*)废弃(?:\s*\/|$)/.test(title);
@@ -340,6 +388,7 @@ async function loadCatalog(syncNow = false) {
   if (syncNow) status.value = '正在拉取蓝湖目录树…';
   try {
     const res = await catalogAction(syncNow ? 'sync' : 'get');
+    if (!syncNow) updateSchedule(res.schedule);
     syncBlocked.value = res.syncBlocked;
     catalog.value = res.catalog ?? null;
     queue.value = res.queue ?? null;
@@ -514,11 +563,22 @@ onMounted(async () => {
           </SButton>
           <SButton v-if="lanhu" class="loom-primary-action" size="sm" :disabled="busy || queue?.running || serviceRemaining > 0" @click="loadCatalog(true)">同步目录</SButton>
           <SButton v-else class="loom-primary-action" size="sm" :disabled="busy" @click="run('read')">试读文档</SButton>
+          <LanhuScheduleControl v-if="lanhu" :schedule="schedule" :save="saveSchedule" :blocked="false" />
           <SButton variant="outline" size="sm" :disabled="busy" @click="run('start')">登录此站点</SButton>
           <SButton v-if="loginStatus === '等待完成登录'" variant="outline" size="sm" :disabled="busy" @click="run('finish')">完成登录</SButton>
           <SButton v-if="loginStatus.includes('已保存')" variant="ghost" size="sm" :disabled="busy" @click="forget">清除登录</SButton>
         </div>
+        <LanhuScheduleControl v-else-if="schedule?.enabled" :schedule="schedule" :save="saveSchedule" blocked />
       </div>
+      <div v-if="schedule?.enabled" class="inline-group muted" role="status">
+        <small>上次定时同步 {{ formatFullSyncTime(schedule.lastSyncAt) || '尚未执行' }}</small>
+        <small v-if="schedule.paused">切回此工作区后继续</small>
+        <small v-else-if="schedule.running">正在定时拉取…</small>
+        <small v-else>下次计划 {{ formatFullSyncTime(schedule.nextRunAt) }}</small>
+        <small v-if="schedule.message">{{ schedule.message }}</small>
+      </div>
+      <SAlert v-if="scheduleError || (!schedule?.enabled && schedule?.message)" color="warning"
+        :description="scheduleError || schedule?.message" role="alert" />
 
       <p v-if="loginStatus === '等待完成登录'" class="muted" role="status">请在独立浏览器中登录并保持窗口打开，再点击「完成登录」。</p>
       <SAlert v-if="error" color="destructive" :description="error" role="alert" />

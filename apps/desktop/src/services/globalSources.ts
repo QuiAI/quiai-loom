@@ -18,7 +18,7 @@ export async function globalSources(request: GlobalSourcesRequest): Promise<Glob
 }
 
 export async function inspectLibrarySource(
-  entry: LibrarySource, op: LibraryInspection['op'], options?: Pick<LibraryInspection, 'selectedUrls' | 'pageUrl' | 'confirmed'>,
+  entry: LibrarySource, op: LibraryInspection['op'], options?: Pick<LibraryInspection, 'selectedUrls' | 'pageUrl' | 'confirmed' | 'schedule'>,
 ): ReturnType<typeof manageLanhuCatalog> {
   const result = await requestLibrary({ action: 'inspect', id: entry.id, revision: entry.revision, op, ...options });
   if (typeof result.compactText !== 'string') throw new Error('未收到文档读取结果。');
