@@ -2152,14 +2152,14 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "loom-plugin-git-safety"
-version = "0.4.0"
+version = "0.4.1-rc.1"
 dependencies = [
  "shadow-core",
 ]
 
 [[package]]
 name = "loom-plugin-port-radar"
-version = "0.4.0"
+version = "0.4.1-rc.1"
 dependencies = [
  "shadow-core",
 ]
@@ -2868,7 +2868,7 @@ dependencies = [
 
 [[package]]
 name = "quiteer-desktop"
-version = "0.4.0"
+version = "0.4.1-rc.1"
 dependencies = [
  "loom-plugin-git-safety",
  "loom-plugin-port-radar",
@@ -3460,7 +3460,7 @@ dependencies = [
 
 [[package]]
 name = "shadow-check"
-version = "0.4.0"
+version = "0.4.1-rc.1"
 dependencies = [
  "loom-plugin-git-safety",
  "loom-plugin-port-radar",
@@ -3472,7 +3472,7 @@ dependencies = [
 
 [[package]]
 name = "shadow-core"
-version = "0.4.0"
+version = "0.4.1-rc.1"
 
 [[package]]
 name = "shlex"

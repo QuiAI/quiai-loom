@@ -14,7 +14,7 @@ export async function captureMcp(tool, { endpoint, cwd, url, command, screenshot
   try {
     const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
     const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
-    client = new Client({ name: 'web-electron-verify', version: '0.4.0' });
+    client = new Client({ name: 'web-electron-verify', version: '0.4.1-rc.1' });
     const transport = new StdioClientTransport({
       command: tool.file, args: [...tool.prefix, '--browser-url=' + endpoint, '--no-usage-statistics'],
       cwd, stderr: 'ignore',

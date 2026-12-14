@@ -17,6 +17,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install & Verify TS + Rust CLI + Docs
         run: |
+          node scripts/check-release-version.mjs
           npm install
           npm run build:ts
           cargo test -p shadow-core -p shadow-check
