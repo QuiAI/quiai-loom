@@ -2,12 +2,11 @@
 import CredentialLink from './CredentialLink.vue';
 import DatabaseProbe from './DatabaseProbe.vue';
 import { dsnPlaceholder } from '../../services/pluginData';
-import SentryIssues, { type SentryIssue } from './SentryIssues.vue';
 import { runtimeChecks } from '../../services/pluginResources';
 import PluginResourceControls from './PluginResourceControls.vue';
 import { pluginIcon } from './pluginIcons';
 import { marketProblem, pluginMessage, type PluginDetailView } from './pluginHealth';
-import { computed, onMounted, onUnmounted, reactive, shallowRef, useId, useTemplateRef, watch } from 'vue';
+import { computed, onMounted, reactive, shallowRef, useId, useTemplateRef, watch } from 'vue';
 import { SAlert, SButton, SEmpty, SIcon, SInput, SSegment, SSwitch, STag } from '@vean/ui';
 import type { ConfigField, DoctorCheck, PluginConfig, PluginDetails, PluginEntry } from '../../services/pluginMarketplaceApi';
 import { PLUGIN_SECRET_MASK } from '@shadow/protocol';
@@ -24,9 +23,6 @@ const props = defineProps<{
   runtime: boolean;
   plugin: PluginEntry;
   details?: PluginDetails;
-  sentry: (action: string, input?: Record<string,string>) => Promise<{
-    issues?: SentryIssue[]; markdown?: string;
-  }>;
   busy: boolean;
   error: string;
 }>();
@@ -123,46 +119,6 @@ watch(() => props.details?.config, config => {
   Object.assign(draft, config);
 }, { immediate: true });
 
-const issues = shallowRef<SentryIssue[]>([]);
-const loadingIssues = shallowRef(false);
-const copying = shallowRef('');
-const pendingAction = shallowRef('');
-const issueError = shallowRef('');
-const release = shallowRef('');
-const regressions = shallowRef<typeof issues.value>();
-let revision = 0;
-async function queryIssues(action: string, issueId?: string) {
-  const current = ++revision;
-  issueError.value = '';
-  loadingIssues.value = true;
-  copying.value = issueId ?? '';
-  pendingAction.value = action;
-  try {
-    const input: Record<string, string> = {};
-    if (issueId) input.issueId = issueId;
-    if (action === 'sentry_release_regressions') input.release = release.value.trim();
-    const result = await props.sentry(action, input);
-    if (current !== revision) return;
-    if (action === 'sentry_release_regressions') regressions.value = result.issues;
-    else if (result.issues) issues.value = result.issues;
-    if (result.markdown) emit('copy', result.markdown, 'AI 排障现场包');
-  } catch (error) {
-    if (current === revision) issueError.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    if (current === revision) {
-      loadingIssues.value = false;
-      copying.value = '';
-      pendingAction.value = '';
-    }
-  }
-}
-onUnmounted(() => { revision++; });
-watch(() => [props.plugin.enabled, props.plugin.status, props.plugin.cacheBytes], () => {
-  if (props.plugin.id !== 'sentry-observability') return;
-  if (props.plugin.enabled && props.plugin.status !== 'circuit_open' && props.plugin.cacheBytes && !loadingIssues.value) void queryIssues('recent');
-  if (!props.plugin.enabled || !props.plugin.cacheBytes) issues.value = [];
-}, { immediate: true });
-
 const dirty = computed(() => props.details?.configSchema.some(field =>
   (draft[field.key] ?? '') !== (props.details?.config[field.key] ?? ''),
 ));
@@ -227,7 +183,8 @@ function save() {
       <div v-if="inlineTool && current && plugin.enabled && !isolated" ref="panel" tabindex="-1">
         <slot />
       </div>
-      <small v-if="plugin.toggleScope === 'global' && ['dbhub', 'sentry-observability'].includes(plugin.id)">工作区只跟随全局的启用开关。连接、密钥和缓存分别保存。</small>
+      <small v-if="plugin.id === 'sentry-observability'">全局共用此连接。多个项目用英文逗号分隔，在工作区的源文件夹中绑定项目。</small>
+      <small v-if="plugin.toggleScope === 'global' && plugin.id === 'dbhub'">工作区只跟随全局的启用开关。连接、密钥和缓存分别保存。</small>
       <small v-else-if="plugin.toggleScope === 'override'">开关已单独设置。改为跟随全局后，此处的启用状态会与全局一致。</small>
       <div v-if="current && metaFor(plugin.id)?.surface === 'tab' && !['feishu-cli', 'sources-lanhu'].includes(toolPage ?? '')" class="inline-group">
         <label class="marketplace-row">钉选到侧栏 <SSwitch :disabled="!pinned && (pinFull || !plugin.enabled)" size="sm" :model-value="pinned" aria-label="钉选到侧栏" @update:model-value="emit('pin')" /></label>
@@ -303,35 +260,6 @@ function save() {
         <SButton v-else size="sm" variant="outline" color="secondary" @click="emit('retry')">重新读取配置</SButton>
       </div>
       <template v-else>
-        <section v-if="plugin.id === 'sentry-observability' && plugin.enabled && plugin.status !== 'circuit_open'" class="marketplace-detail-section">
-          <div class="marketplace-section-heading">
-            <div class="marketplace-row">
-              <h3>未解决异常</h3>
-              <STag v-if="issues.length" size="sm" variant="soft">{{ issues.length }}</STag>
-            </div>
-            <SButton size="sm" variant="outline" :disabled="busy || loadingIssues" @click="queryIssues('sentry_list_issues')">
-              <SIcon :icon="pluginIcon('lucide:refresh-cw')" aria-hidden="true" />
-              {{ pendingAction === 'sentry_list_issues' ? '拉取中…' : '拉取异常' }}
-            </SButton>
-          </div>
-          <SAlert v-if="issueError" color="destructive" :title="pluginMessage(issueError)" />
-          <SEmpty v-if="!issues.length && !issueError" size="sm" description="暂无异常摘要。" />
-          <SentryIssues v-if="issues.length" :issues="issues" :busy="busy || loadingIssues" :copying="copying"
-            @copy="queryIssues('sentry_get_crash_packet', $event)" />
-        </section>
-        <form v-if="plugin.id === 'sentry-observability' && plugin.enabled && plugin.status !== 'circuit_open'" class="marketplace-detail-section"
-          @submit.prevent="queryIssues('sentry_release_regressions')">
-          <label :for="prefix + '-release'">发版回归检查</label>
-          <div class="marketplace-row marketplace-release-row">
-            <SInput v-model="release" class="marketplace-field-input" size="sm" :disabled="loadingIssues" :control-props="{ id: prefix + '-release' }" placeholder="Release 版本" @update:model-value="regressions = undefined" />
-            <SButton type="submit" size="sm" :disabled="busy || loadingIssues || !release.trim()">检查回归</SButton>
-          </div>
-          <template v-if="regressions">
-            <SEmpty v-if="!regressions.length" size="sm" description="此版本未引入未解决异常。" />
-            <SentryIssues v-else :issues="regressions" :busy="busy || loadingIssues" :copying="copying"
-              @copy="queryIssues('sentry_get_crash_packet', $event)" />
-          </template>
-        </form>
         <section v-if="isVerification" class="marketplace-detail-section">
           <h2>按需验证</h2>
           <p>AI 工具在验证时自动查找浏览器或 Electron 实例。平时无需打开浏览器或配置调试地址。</p>

@@ -24,7 +24,7 @@ test('dedicated pages read issues and local SQLite, with project-scoped todo cre
   page.setDefaultTimeout(9000);
   const errors = [], todos = [], requests = [];
   const opened = [];
-  let configured = false;
+  let boundProject = 'web';
   let offline = false;
   const issue = { id: '34', title: '加载失败', project: 'web', level: 'error', count: 16,
     lastSeen: '2026-12-10T18:00:00Z', url: 'https://example.org/issues/34' };
@@ -32,17 +32,26 @@ test('dedicated pages read issues and local SQLite, with project-scoped todo cre
   await page.exposeFunction('desktopInvoke', async (command, args) => {
     if (['plugin_list','plugin_status'].includes(command)) return market.command({ command });
     if (command === 'open_source_url') { opened.push(args.url); return; }
+    if (command === 'plugin_config_set' && args.id === 'sentry-observability') {
+      assert.equal(args.projectRoot, root);
+      assert.equal(args.key, 'boundProject');
+      boundProject = args.value;
+      return { ok: true, result: { id: args.id, values: { boundProject } } };
+    }
+    if (command === 'plugin_config_get' && args.id === 'sentry-observability') {
+      return { ok: true, result: { id: args.id, values: args.projectRoot ? { boundProject } : { projectSlug: 'web,pc' } } };
+    }
     if (command === 'plugin_config_get') return market.command({ command, id: args.id });
     if (command === 'plugin_data') {
-      assert.equal(args.projectRoot, root);
+      assert.equal(args.projectRoot, args.id === 'dbhub' ? root : '');
       if (offline) return { ok: false };
       if (args.id === 'dbhub') return market.desktopData(args.id, args.input);
       const input = args.input;
       requests.push(input);
-      if (input.action === 'settings') return { ok: true, result: { configured } };
+      if (input.action === 'settings') return { ok: true, result: { configured: true, projectSlug: 'web,pc' } };
       if (input.action === 'issue') return { ok: true, result: { stack: 'parse · main.ts · 23', environment: 'prod' } };
-      if (input.action === 'save') configured = true;
-      return { ok: true, result: { issues: [issue] } };
+      assert.equal(input.action, 'list');
+      return { ok: true, result: { issues: [issue, { ...issue, id: '35', project: 'pc', title: '桌面异常' }] } };
     }
     if (command === 'create_todo') {
       todos.push(args);
@@ -68,18 +77,23 @@ test('dedicated pages read issues and local SQLite, with project-scoped todo cre
   await button('工具').click();
   await page.locator('.tool-entry').getByText('Sentry', { exact: true }).waitFor();
   await enter('Sentry');
-  for (const [key, value] of Object.entries({ 根地址: 'https://example.org', 组织标识: 'org', 项目标识: 'web', '只读 Token': 'test', 默认环境: 'prod' })) {
-    await field(key).fill(value);
-  }
-  await button('去获取').click();
-  assert.deepEqual(opened, ['https://sentry.io/settings/account/api/auth-tokens/']);
-  await button('测试并保存').click();
+  await button('当前仓库 · web').waitFor();
+  await button('全局配置').waitFor();
   await button(issue.title).waitFor();
   assert.equal(await field('只读 Token').count(), 0);
-  assert.match(await page.locator('article').innerText(), /错误[\s\S]*16 次/);
-  await field('搜索异常').fill('不匹配');
-  await page.getByText(/没有符合条件/).waitFor();
-  await field('搜索异常').fill('');
+  assert.match(await page.getByLabel('异常列表').innerText(), /错误[\s\S]*16/);
+  await button('桌面异常').waitFor();
+  await field('筛选工作区').click();
+  await page.getByRole('option', { name: 'Test', exact: true }).click();
+  await button('桌面异常').waitFor({ state: 'hidden' });
+  await button(issue.title).waitFor();
+  await field('异常状态').click();
+  await page.getByRole('option', { name: '已解决', exact: true }).click();
+  await button(issue.title).waitFor();
+  assert.equal(requests.at(-1).status, 'resolved');
+  await field('搜索异常标题或编号').fill('不匹配');
+  await page.getByText(/没有匹配的异常/).waitFor();
+  await field('搜索异常标题或编号').fill('');
   await field('时间范围').click();
   await page.getByRole('option', { name: '近 24 小时' }).click();
   await field('环境').fill('stage');
@@ -96,10 +110,10 @@ test('dedicated pages read issues and local SQLite, with project-scoped todo cre
   assert.equal(todos[0].projectRoot, root);
   assert.equal(todos[0].title, issue.title);
   for (const text of ['prod', issue.url, 'main.ts']) assert.ok(todos[0].note.includes(text));
-  await button('连接设置').click();
-  assert.equal(await field('只读 Token').inputValue(), '');
-  await button('取消').click();
-
+  await button('全局配置').click();
+  await page.getByText('管理范围 · 全局', { exact: true }).waitFor();
+  await button('进入数据页').click();
+  await button('当前仓库 · web').waitFor();
   await button('工具').click();
   await page.getByRole('button', { name: /^全部插件/ }).click();
   await page.getByRole('combobox', { name: '插件管理范围' }).click();
@@ -159,6 +173,18 @@ test('dedicated pages read issues and local SQLite, with project-scoped todo cre
   offline = false;
   await button('重试').click();
   await button('main.orders').waitFor();
+  await button('展开侧栏').click();
+  await page.getByRole('button', { name: /切换项目/ }).click();
+  await button('工作区管理').click();
+  const binding = field('绑定 Sentry 项目 · ' + root);
+  await binding.click();
+  await page.getByRole('option', { name: 'pc', exact: true }).click();
+  await binding.getByText('pc', { exact: true }).waitFor();
+  assert.equal(boundProject, 'pc');
+  await enter('Sentry');
+  await button('当前仓库 · pc').click();
+  await button(issue.title).waitFor({ state: 'hidden' });
+  await button('桌面异常').waitFor();
   assert.deepEqual(errors, []);
   assert.deepEqual(fs.readdirSync(root), []);
 });

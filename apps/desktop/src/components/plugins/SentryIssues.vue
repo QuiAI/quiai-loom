@@ -1,24 +1,31 @@
-<script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { SButton, SEmpty, SInput, SSelect } from '@vean/ui';
-
-export interface SentryIssue {
+<script lang="ts">
+interface SentryIssue {
   id: string;
   project: string;
   title: string;
+  level?: string;
   count?: number;
   lastSeen?: string;
 }
+</script>
 
-const props = defineProps<{ issues: SentryIssue[]; busy: boolean; copying: string }>();
-defineEmits<{ copy: [id: string] }>();
-const project = ref('*');
+<script setup lang="ts" generic="T extends SentryIssue">
+import { computed, ref, watch } from 'vue';
+import { SButton, SEmpty, SInput, SSelect } from '@vean/ui';
+
+const props = defineProps<{ issues: T[]; projects: string[]; bound: string; busy: boolean; copying: string }>();
+const emit = defineEmits<{ copy: [id: string]; manual: [] }>();
+const project = defineModel<string>('project', { default: '*' });
+function select(value: string) {
+  emit('manual');
+  project.value = value;
+}
 const query = ref('');
 const page = ref(1);
 const pageSize = 8;
 const projects = computed(() => [
   { label: '全部项目', value: '*' },
-  ...Array.from(new Set(props.issues.map(row => row.project)), value => ({ label: value, value })),
+  ...props.projects.map(value => ({ label: value === props.bound ? value + ' · 当前仓库' : value, value })),
 ]);
 const filtered = computed(() => {
   const term = query.value.trim().toLowerCase();
@@ -28,9 +35,9 @@ const filtered = computed(() => {
 const pages = computed(() => Math.ceil(filtered.value.length / pageSize));
 const start = computed(() => (page.value - 1) * pageSize);
 const visible = computed(() => filtered.value.slice(start.value, start.value + pageSize));
-watch([project, query, () => props.issues], () => {
+watch([project, query, () => props.issues, () => props.projects], () => {
   page.value = 1;
-  if (!projects.value.some(p => p.value === project.value)) project.value = '*';
+  if (!projects.value.some(p => p.value === project.value)) select('*');
 });
 const date = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -43,9 +50,10 @@ function lastSeen(value?: string) {
 <template>
   <div class="sentry-issues">
     <div class="filters">
-      <SSelect v-model="project" size="sm" :items="projects" :trigger-props="{ 'aria-label': '筛选异常项目' }" />
+      <SSelect :model-value="project" @update:model-value="value => select(String(value))" size="sm" :items="projects" :trigger-props="{ 'aria-label': '筛选异常项目' }" />
+      <div class="search"><SButton v-if="bound" size="sm" variant="outline" @click="select(bound)">当前仓库 · {{ bound }}</SButton>
       <SInput v-model="query" size="sm" clearable placeholder="搜索异常标题或编号"
-        :control-props="{ 'aria-label': '搜索异常标题或编号' }" />
+        :control-props="{ 'aria-label': '搜索异常标题或编号' }" /></div>
     </div>
     <template v-if="visible.length">
       <div class="columns header" aria-hidden="true">
@@ -55,7 +63,7 @@ function lastSeen(value?: string) {
         <li v-for="row in visible" :key="row.project + ':' + row.id" class="columns">
           <span class="project" :title="row.project">{{ row.project }}</span>
           <div class="summary">
-            <strong :title="row.title">{{ row.title }}</strong>
+            <slot name="title" :row="row" />
             <small>#{{ row.id }}</small>
           </div>
           <span class="count">{{ row.count ?? '—' }}<span class="compact"> 次</span></span>
@@ -65,6 +73,7 @@ function lastSeen(value?: string) {
             :disabled="busy" @click="$emit('copy', row.id)">
             {{ copying === row.id ? '准备中…' : '复制现场包' }}
           </SButton>
+          <slot name="detail" :row="row" />
         </li>
       </ul>
       <div v-if="pages > 1 || filtered.length !== issues.length" class="pager">
@@ -77,13 +86,14 @@ function lastSeen(value?: string) {
     </template>
     <div v-else class="empty">
       <SEmpty size="sm" description="没有匹配的异常" />
-      <SButton size="sm" type="button" variant="ghost" @click="project = '*'; query = ''">清除筛选</SButton>
+      <SButton size="sm" type="button" variant="ghost" @click="select('*'); query = ''">清除筛选</SButton>
     </div>
   </div>
 </template>
 
 <style scoped>
 .sentry-issues { container-type: inline-size; min-width: 0; font-size: 13px; }
+.search { display: flex; gap: 8px; }
 .filters { display: grid; grid-template-columns: minmax(0, 180px) minmax(0, 1fr); gap: 10px; margin-bottom: 12px; }
 .filters > * { width: 100%; min-width: 0; }
 ul { list-style: none; margin: 0; padding: 0; }
@@ -98,7 +108,7 @@ ul { list-style: none; margin: 0; padding: 0; }
 li + li, .pager { border-top: 1px solid var(--loom-border); }
 li:is(:hover, :focus-within) { background: var(--loom-raised); }
 .project { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--loom-detail); }
-.summary strong { display: block; font-weight: 500; overflow-wrap: anywhere; }
+
 .copy { white-space: nowrap; }
 .pager { display: flex; align-items: center; gap: 8px; padding-top: 10px; }
 .pager span { margin-right: auto; }
@@ -108,7 +118,7 @@ li:is(:hover, :focus-within) { background: var(--loom-raised); }
   .header { display: none; }
   li.columns { grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 10px; padding: 10px 0; }
   .summary { grid-row: 2; grid-column: 1 / -1; }
-  .summary strong { display: inline; margin-right: 6px; }
+
   .project { grid-column: 1 / 3; font-size: 12px; }
   .copy { grid-row: 1; grid-column: 3; justify-self: end; }
   .count { text-align: left; }

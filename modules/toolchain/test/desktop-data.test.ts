@@ -81,13 +81,18 @@ test('desktop Sentry filters unresolved issues and returns stack summaries witho
   const draft = { action: 'save', baseUrl: 'http://127.0.0.1:' + address.port, projectSlug: 'ui', orgSlug: 'org',
     authToken: 'fixture-token', environment: 'prod' };
   assert.ok((await call(draft)).ok);
-  assert.equal((await call({ ...draft, authToken: 'wrong' })).ok, false);
+  const denied = await call({ ...draft, authToken: 'wrong' });
+  assert.equal(denied.ok, false);
+  assert.equal(denied.code, 'PLUGIN_AUTH_REQUIRED');
+  assert.equal(denied.incomplete, true);
   assert.ok(!JSON.stringify(await call({ action: 'settings' })).includes('fixture-token'));
   const data = await call({ action: 'list', environment: 'stage', period: '24h' });
   assert.match(JSON.stringify(data.result), /"level":"error"/);
   assert.equal(urls.at(-1)?.searchParams.get('environment'), 'stage');
   assert.equal(urls.at(-1)?.searchParams.get('statsPeriod'), '24h');
   assert.equal(urls.at(-1)?.searchParams.get('query'), 'is:unresolved');
+  assert.ok((await call({ action: 'list', environment: '', period: '7d', status: 'resolved' })).ok);
+  assert.equal(urls.at(-1)?.searchParams.get('query'), 'is:resolved');
   assert.deepEqual((await call({ action: 'issue', issueId: '21', environment: 'prod' })).result,
     { environment: 'prod', stack: 'Error · Parse\nmain.ts · 2' });
   const reply = await market.command({ command: 'plugin_sentry', id, action: 'sentry_list_issues' });
@@ -126,4 +131,23 @@ test('DBHub refuses live SQLite WAL without reading stale rows or replacing the 
   const blocked = await call(preview);
   assert.equal(blocked.ok, false);
   assert.doesNotMatch(blocked.message!, /WAL|private.sqlite/);
+});
+
+test('Sentry bindings accept only global projects and never copy the global token', async t => {
+  const id = 'sentry-observability';
+  const { root, market } = fixture(t, id);
+  const global = path.join(root, '..', 'config', 'plugin-settings', 'global');
+  fs.mkdirSync(global, { recursive: true });
+  const file = path.join(global, id + '.json');
+  const settings = JSON.stringify({ enabled: true, values: { projectSlug: 'web, pc', authToken: 'global-secret' } });
+  fs.writeFileSync(file, settings);
+  const bind = (value: string) => market.command({ command: 'plugin_config_set', id, key: 'boundProject', value });
+  assert.ok((await bind('pc')).ok);
+  assert.equal((await bind('other')).ok, false);
+  const result = await market.command({ command: 'plugin_config_get', id });
+  assert.ok(result.ok);
+  assert.deepEqual(result.result, { id, values: { boundProject: 'pc' } });
+  assert.ok((await bind('')).ok);
+  assert.equal(fs.readFileSync(file, 'utf8'), settings);
+  assert.deepEqual(fs.readdirSync(root), []);
 });

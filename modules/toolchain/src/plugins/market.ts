@@ -479,10 +479,32 @@ export class PluginMarket {
   }
 
   async desktopData(id: unknown, input: unknown) {
+    // Preserve only the HTTP status across the runtime's error sanitization.
+    let httpStatus: number | undefined;
+    const sentry = async () => {
+      const adapter = await loadSentry();
+      return {
+        async desktopIssues(ctx: PluginRuntimeContext, params: Record<string, string>) {
+          try {
+            return await adapter.desktopIssues(ctx, params);
+          } catch (error) {
+            if (error instanceof adapter.SentryHttpError) httpStatus = error.status;
+            throw error;
+          }
+        },
+      };
+    };
     try {
-      return { ok: true, result: await desktopData(this.runtime, this.storage, id, input, loadSentry,
+      return { ok: true, result: await desktopData(this.runtime, this.storage, id, input, sentry,
         () => loadPluginModule<typeof import('../../../plugins/dbhub/src/bridge.mjs')>(DBHUB_BRIDGE)) };
     } catch (error) {
+      if (id === SENTRY_ID) {
+        if (httpStatus) {
+          const code = httpStatus === 401 ? 'PLUGIN_AUTH_REQUIRED' : httpStatus === 403 ? 'PLUGIN_ACCESS_DENIED' : 'PLUGIN_CALL_FAILED';
+          return { ok: false, incomplete: true, code, httpStatus, message: 'Sentry HTTP ' + httpStatus };
+        }
+        return pluginFailure(error);
+      }
       if (id === 'dbhub' && error instanceof PluginError && error.code === 'PLUGIN_SQLITE_ACTIVE_WAL') {
         return { ok: false, ...error.failure() };
       }
@@ -627,9 +649,23 @@ export class PluginMarket {
           return this.setEnabled(id, true, (raw as Record<string, unknown>).switchConflicts === true);
         case 'plugin_disable': return this.setEnabled(id, false);
         case 'plugin_inherit': return this.setEnabled(id, 'inherit');
-        case 'plugin_config_get': return { ok: true, result: this.runtime.configGet(id) };
+        case 'plugin_config_get': {
+          const result = this.runtime.configGet(id);
+          if (id !== SENTRY_ID || this.storage.global) return { ok: true, result };
+          const boundProject = String(this.storage.read(id, false).values.boundProject ?? '');
+          return { ok: true, result: { id, values: { ...result.values, boundProject } } };
+        }
         case 'plugin_config_set': {
           if (typeof key !== 'string') badRequest();
+          if (id === SENTRY_ID && key === 'boundProject') {
+            if (this.storage.global || typeof value !== 'string' ||
+                (value !== '' && !this.storage.globalSentryProjects().includes(value))) {
+              throw new PluginError('PLUGIN_CONFIG_INVALID', '请选择全局 Sentry 配置中的项目。');
+            }
+            const current = this.storage.read(id, false);
+            this.storage.write(id, { ...current, values: { ...current.values, boundProject: value } });
+            return { ok: true, result: { id, values: { boundProject: value } } };
+          }
           if (id === DBHUB_ID) {
             const { parseDsn, validDbType, validTimeout } =
               await loadPluginModule<typeof import('../../../plugins/dbhub/src/config.mjs')>(DBHUB_CONFIG);

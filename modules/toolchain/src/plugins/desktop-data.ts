@@ -6,7 +6,7 @@ const text = z.string().trim().max(512);
 const sentry = z.discriminatedUnion('action', [
   z.object({ action: z.literal('save'), baseUrl: text.url(), orgSlug: text.min(1), projectSlug: text.min(1),
     authToken: z.string().trim().max(8192), environment: text }),
-  z.object({ action: z.literal('list'), period: z.enum(['24h', '7d', '14d', '30d']), environment: text }),
+  z.object({ action: z.literal('list'), status: z.enum(['unresolved', 'resolved', 'ignored']).optional(), period: z.enum(['24h', '7d', '14d', '30d']), environment: text }),
   z.object({ action: z.literal('issue'), issueId: z.string().regex(/^\d+$/), environment: text }),
 ]);
 const database = z.discriminatedUnion('action', [
