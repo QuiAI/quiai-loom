@@ -30,7 +30,7 @@ const props = defineProps<{
   localOverrides: string[];
 }>();
 const emit = defineEmits<{
-  inspect: [id: string]; closed: []; workspace: [page: string, currentScope?: boolean];
+  globalConfig: [id: string]; inspect: [id: string]; closed: []; workspace: [page: string, currentScope?: boolean];
   scope: [value: string]; defaultsChanged: [];
   copy: [value: string, label: string];
   confirm: [request: ConfirmationRequest];
@@ -184,6 +184,10 @@ async function loadDetails(target = detailsTarget.value) {
 }
 
 async function openDetails(id: string, initialView: PluginDetailView) {
+  if (id === 'sentry-observability' && props.scopeRoot) {
+    emit('globalConfig', id);
+    return;
+  }
   if (marketFor(id).needsProject.value && globalPluginMode(id) !== 'tool') {
     emit('notify', '请先选择工作区，再查看插件详情。');
     emit('closed');
@@ -362,7 +366,7 @@ watch(() => result.value?.source, (source, previous) => {
       </KeepAlive>
     </template>
 
-    <PluginDetailPage v-if="detailsPlugin && detailsTarget" :key="detailsPlugin.id" :scope-root="scopeRoot" :sentry="detailMarket.sentry" :plugin="detailsPlugin" :details="details"
+    <PluginDetailPage v-if="detailsPlugin && detailsTarget" :key="detailsPlugin.id" :scope-root="scopeRoot" :plugin="detailsPlugin" :details="details"
       :initial-view="detailsTarget.view" :scope-name="scopeFor(detailsPlugin.id)" :current="current || detailMarket === projectMarket" :runtime="runtime" :pin-full="detailMarket.pins.value.length >= pinLimit" :pinned="detailMarket.pins.value.includes(metaFor(detailsPlugin.id)?.page ?? '')"
       @pin="detailMarket.arrange(metaFor(detailsPlugin!.id)!.page!, 'pin')" @workspace="page => emit('workspace', page, current || detailMarket === projectMarket)"
       @recover="recover" @logs="openLogs(detailsPlugin!.id)" @restart="runAndNotify({action:'restart', pluginId:detailsPlugin!.id}, '插件已重启')"

@@ -77,6 +77,7 @@ import {
 } from './composables/useShadowBridge';
 import { buildAgentAdapterGuides, computeDisabledCapabilities, DEFAULT_AGENT_BUNDLE_OPTIONS, selectExternalMcp, type AgentAdapterId } from './modules/agent-adapters';
 import { DESKTOP_MODULES } from './modules/registry';
+import SentryBinding from './components/plugins/SentryBinding.vue';
 import SentryPage from './components/plugins/SentryPage.vue';
 import DatabasePage from './components/plugins/DatabasePage.vue';
 import SkillsLibrary from './components/SkillsLibrary.vue';
@@ -115,7 +116,7 @@ const TodoComposerModal = defineAsyncComponent(() => import('./components/TodoCo
 const startup = defineProps<{ hadPreferences: boolean }>();
 const themeOpen = ref(false);
 const activeTab = ref('overview');
-const desktopVersion = import.meta.env.DEV ? 'v0.4.1 开发版' : 'v0.4.1';
+const desktopVersion = import.meta.env.DEV ? 'v0.4.2 开发版' : 'v0.4.2';
 const activeAgent = ref<AgentAdapterId>('claude-code');
 // Only an explicit launch target selects a workspace. Never fall back to cwd or the first registry entry.
 const projectRoot = ref(urlParams.get('project') || '');
@@ -1393,7 +1394,7 @@ function openCurrentPlugins() {
 }
 
 function openMarketTool(page: string, currentScope = false) {
-  if (!currentScope && separateMarket.value && page !== 'workspaces') selectWorkspaceFolder(marketRoot.value);
+  if (!currentScope && separateMarket.value && page !== 'workspaces' && page !== 'sentry-observability') selectWorkspaceFolder(marketRoot.value);
   switchTab(page);
 }
 
@@ -1403,7 +1404,10 @@ function inspectTool(id: string) {
 }
 
 function showPlugin(id: string) {
-  openCurrentPlugins();
+  if (id === 'sentry-observability') {
+    marketRoot.value = '';
+    switchTab('plugins-hub', true);
+  } else openCurrentPlugins();
   detailId.value = id;
 }
 
@@ -1428,7 +1432,16 @@ async function executePaletteCommand(id: string) {
   }
 }
 
+const pinDestination = ref('');
+const pinnedView = computed(() => pinDestination.value === activeTab.value &&
+  pinnedTools.value.some(tool => tool.id === activeTab.value));
+function openPin(id: string) {
+  switchTab(id);
+  if (activeTab.value === id) pinDestination.value = id;
+}
+
 function switchTab(id: string, keepPluginScope = false): void {
+  pinDestination.value = '';
   if (id.startsWith('detail:')) return showPlugin(id.slice(7));
   if (['toolchain', 'port-radar', 'git-safety'].includes(id)) return showPlugin(id === 'toolchain' ? 'frontend-diagnostics' : id);
   if (id === 'feishu-cli') id = 'sources-feishu';
@@ -1728,7 +1741,7 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
     @reconnect="connectAndStart" @select="selectWorkspaceFolder" @add="switchTab('workspaces'); handlePickWorkspaceDir()"
     :pins="marketplace.pins.value" @arrange="(id, action) => marketplace.arrange(id, action, pinnedTools.map(item => item.id))" :active="activeTab"
     :destinations="destinations" :version="desktopVersion"
-    :shortcuts-enabled="shortcutsEnabled" :commands="paletteCommands" @navigate="switchTab" @execute="executePaletteCommand">
+    :shortcuts-enabled="shortcutsEnabled" :commands="paletteCommands" @navigate="switchTab" :pinned-view="pinnedView" @open-pin="openPin" @execute="executePaletteCommand">
     <template #actions>
       <DesktopThemeControls v-model:open="themeOpen" />
       <SPopover placement="bottom-end">
@@ -1758,13 +1771,13 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
       <SButton size="sm" variant="outline" @click="connectAndStart">重新连接</SButton>
       <details v-if="errorMsg"><summary>查看连接详情</summary>{{ plainText(errorMsg) }}</details>
     </SAlert>
-    <div v-if="repositoryItems.length > 1 && !sourcePage && !['workspaces', 'todos', 'plugins-hub', 'settings', 'library'].includes(activeTab)" class="repository-picker">
+    <div v-if="!pinnedView && activeTab !== 'sentry-observability' && repositoryItems.length > 1 && !sourcePage && !['workspaces', 'todos', 'plugins-hub', 'settings', 'library'].includes(activeTab)" class="repository-picker">
       <span class="muted">当前仓库</span>
       <SSelect size="sm" :model-value="projectRoot" :items="repositoryItems"
         :trigger-props="{ 'aria-label': '切换仓库', title: projectRoot }"
         @update:model-value="value => selectWorkspaceFolder(String(value))" />
     </div>
-    <div v-if="subTabs.length" class="section-tabs" role="group" aria-label="页面导航">
+    <div v-if="!pinnedView && subTabs.length" class="section-tabs" role="group" aria-label="页面导航">
       <SButton v-for="tab in subTabs" :key="tab.id" size="sm" variant="ghost"
         :aria-pressed="selectedSubTab === tab.id" @click="switchTab(tab.id)">{{ tab.label }}</SButton>
     </div>
@@ -1854,7 +1867,7 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
         @refresh-activity="pollLiveCockpit" @refresh-locks="refreshShieldState" @unlock="handleForceUnlock"
       />
 
-      <SentryPage v-else-if="activeTab === 'sentry-observability'" :key="projectRoot" :root="projectRoot" @created="refreshTodos" />
+      <SentryPage :workspaces="workspaceSelectItems.slice(1)" @configure="showPlugin('sentry-observability')" @copy="value => copyText('sentry', value, 'AI 排障现场包')" v-else-if="activeTab === 'sentry-observability'" :key="projectRoot" :root="projectRoot" @created="refreshTodos" />
       <DatabasePage v-else-if="activeTab === 'dbhub'" :key="projectRoot" :root="projectRoot" />
 
       <DesktopSettings @theme="themeOpen = true" @presets="openCurrentPlugins" @onboard="onboardingOpen = true" v-else-if="activeTab === 'settings'" :project-root="projectRoot" :version="desktopVersion"
@@ -1953,6 +1966,7 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
                           </STag>
                         </div>
                         <div class="muted mono">{{ folder }}</div>
+                        <SentryBinding v-if="enabled('sentry-observability')" :root="folder" @configure="showPlugin('sentry-observability')" />
                         <div v-if="folderFailures[folder]" class="muted">
                           {{ folderFailures[folder].includes('已手动停止') ? '本地服务已手动停止' : '本地服务没有响应，请重新连接。' }}
                           <details><summary>查看技术详情</summary>{{ folderFailures[folder] }}</details>
@@ -2064,7 +2078,7 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
         :scope-root="activeTab === 'runtime' ? projectRoot : marketRoot"
         :current="!separateMarket" :local-overrides="localOverrides" @scope="changeMarketScope" @defaults-changed="projectRoot && marketplace.refresh()"
         :detail-id="detailId" @closed="detailId = ''" :runtime="activeTab === 'runtime'"
-        @workspace="openMarketTool" @confirm="requestConfirm" @notify="showToast"
+        @global-config="showPlugin" @workspace="openMarketTool" @confirm="requestConfirm" @notify="showToast"
         @copy="(value, label) => copyText('marketplace', value, label)" @inspect="inspectTool">
         <template #default="{ id }">
           <DesktopDiagnostics v-if="id === 'frontend-diagnostics' && frontendDiagnosticsEnabled" :result="diagResult" :health="health"

@@ -8,7 +8,7 @@ description: 配置自建 Sentry 的只读访问，按环境筛查未解决异�
 
 ## 连接自建 Sentry
 
-在目标工作区打开「插件市场 → 研发运维与安全 → Sentry Observability → 配置」。
+在「工具 → 全部插件 → Sentry」保存全局连接。各仓库无需重复填写 Token。原有仓库连接保留，桌面数据页只使用全局连接。
 
 | 配置项 | 怎么填 |
 | --- | --- |
@@ -20,14 +20,18 @@ description: 配置自建 Sentry 的只读访问，按环境筛查未解决异�
 
 保存后运行「环境体检」，检查「Sentry 鉴权与项目读取」是否通过，再启用插件。体检会联网验证身份并逐个检查项目。体检还会试读各项目的异常列表。
 
-如需从 CLI 保存 Token，将凭据管理器的输出通过标准输入传给 `shadow-check plugin config set sentry-observability --key authToken --stdin --json`。避免把 Token 放入 URL、命令参数或工单。
+在「工作区管理 → 项目设置 → 源文件夹」为每个仓库选择一个 Sentry 项目。选择「未绑定」可以解除关联。钉选 Sentry 后直接打开全局异常表格，默认列出全部项目。选择工作区只筛选表格，不会切换当前仓库。展开异常标题后可以查看堆栈，或将异常转成当前仓库的待办。
+
+CLI 使用 `--global` 操作同一份全局连接。在仓库目录下运行 `shadow-check plugin config set sentry-observability --key boundProject --value frontend --json` 绑定项目，用 `shadow-check plugin config get sentry-observability --json` 查看绑定。
+
+如需从 CLI 保存 Token，将凭据管理器的输出通过标准输入传给 `shadow-check plugin config set sentry-observability --key authToken --stdin --global --json`。避免把 Token 放入 URL、命令参数或工单。
 
 ## 拉取未解决异常
 
 在详情页点「拉取异常」。首次打开时展示的列表可能来自本机最近一次未解决异常查询，核对线上情况时请主动拉取。也可在目标项目根目录执行只读查询，按实际环境替换 `production`。
 
 ```sh
-shadow-check plugin sentry-observability list_issues --status unresolved --environment production --sort freq --json
+shadow-check plugin sentry-observability list_issues --status unresolved --environment production --sort freq --global --json
 ```
 
 核对 `result.issues` 中的 `project`、`id`、`count`、`userCount` 与 `lastSeen`。`--sort` 可选 `freq`（次数）、`user`（影响用户数）、`date`（最近出现时间，默认）。空列表仅说明当前范围内没有匹配项。
@@ -37,7 +41,7 @@ shadow-check plugin sentry-observability list_issues --status unresolved --envir
 在指定异常旁点「复制 AI 排障现场包」。CLI 使用上一步返回的数字 `id`，例如 `123`。
 
 ```sh
-shadow-check plugin sentry-observability get_crash_packet --issue-id 123 --json
+shadow-check plugin sentry-observability get_crash_packet --issue-id 123 --global --json
 ```
 
 插件先核对 Issue 所属项目，再读取**该 Issue 的最新事件**，返回结构化的 `packet` 和可复制的 `markdown`。先核对事件 ID、版本、操作系统和运行时，再看异常栈、可用的源码上下文与最近至多 20 条面包屑。列表中的环境筛选不会限定这次最新事件查询。
@@ -51,7 +55,7 @@ shadow-check plugin sentry-observability get_crash_packet --issue-id 123 --json
 在「发版回归检查」中填写 Sentry 实际记录的 Release，点「检查回归」。以下命令用 `v1.2.3` 举例。
 
 ```sh
-shadow-check plugin sentry-observability release_regressions --release v1.2.3 --environment production --json
+shadow-check plugin sentry-observability release_regressions --release v1.2.3 --environment production --global --json
 ```
 
 - `release_regressions` 筛选 `firstRelease` 等于该版本且仍未解决的异常。

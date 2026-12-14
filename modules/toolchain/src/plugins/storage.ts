@@ -80,6 +80,15 @@ export class LocalPluginStorage implements PluginStorage {
     return file;
   }
 
+  globalSentryProjects(): string[] {
+    return storageOperation(() => {
+      const file = this.settingsFile('sentry-observability', false, true);
+      if (!stat(file)) return [];
+      const { values } = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return String(values.projectSlug ?? '').split(',').map(slug => slug.trim()).filter(slug => /^[\w-]+$/.test(slug));
+    });
+  }
+
   inheritedEnabled(id: string, enabledByDefault: boolean): boolean {
     if (this.global || !this.defaultsRoot || globalPluginMode(id) === 'project') {
       throw new PluginError('INVALID_PLUGIN_REQUEST', '当前插件不支持继承全局开关。');

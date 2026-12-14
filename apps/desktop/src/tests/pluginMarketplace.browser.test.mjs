@@ -150,16 +150,8 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     assert.equal(await projects.inputValue(), 'web,desktop');
     assert.equal(await environment.inputValue(), '');
     assert.equal(await token.inputValue(), '********');
-    const regression = details.getByText('检查回归', { exact: true });
-    for (const width of [900, 1440]) {
-      await page.setViewportSize({ width, height: 1000 });
-      assert.equal(await regression.evaluate(label => {
-        const range = document.createRange();
-        range.selectNodeContents(label);
-        const button = label.closest('button');
-        return range.getClientRects().length === 1 && button.scrollWidth <= button.clientWidth;
-      }), true, '检查回归 must fit on one line at ' + width);
-    }
+    assert.equal(await details.getByText('检查回归', { exact: true }).count(), 0);
+    await details.getByRole('button', { name: '进入数据页' }).waitFor();
     await details.getByRole('button', { name: /返回插件列表/ }).click();
     await sentrySwitch.click();
     const port = card('端口雷达');
@@ -204,6 +196,10 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await sentrySwitch.click();
     await tools.click();
     await pin('Sentry');
+    await navigation.getByRole('button', { name: 'Sentry', exact: true }).click();
+    await page.getByRole('region', { name: 'Sentry' }).waitFor();
+    assert.equal(await tabs.count(), 0);
+    assert.equal(await page.locator('.repository-picker').count(), 0);
     await openMarket();
     // Reordering follows the vertical rail, with a keyboard path and an explicit menu.
     const first = mountedTabs.first();
@@ -282,7 +278,8 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await sentrySearch.press('Enter');
     await details.getByRole('heading', { name: 'Sentry' }).waitFor();
     await page.getByRole('button', { name: /返回插件列表/ }).click();
-    await expectScope(project);
+    await expectScope('全局');
+    await selectScope(project);
     await all.click();
     await sentryCard.getByRole('switch').click();
     for (const term of ['Sentry', 'sentry-observability']) {
@@ -416,7 +413,8 @@ test('plugin center interactions in the built desktop frontend', { timeout: 60_0
     await searchCommands.press('Enter');
     await page.getByRole('heading', { name:'Sentry', exact:true }).waitFor();
     await page.getByRole('button', { name:/返回插件列表/ }).click();
-    await expectScope(project);
+    await expectScope('全局');
+    await selectScope(project);
     await diagnosticsCard.getByRole('switch').click();
     await navigation.getByRole('button', { name:'工作台', exact:true }).click();
     await page.getByRole('heading', { name:'前端项目诊断', exact:true }).waitFor();

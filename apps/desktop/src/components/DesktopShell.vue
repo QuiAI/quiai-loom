@@ -29,11 +29,12 @@ const props = defineProps<{
   system: NavigationItem[];
   destinations: NavigationItem[];
   active: string;
+  pinnedView: boolean;
   version: string;
   shortcutsEnabled: boolean;
   commands: PaletteCommand[];
 }>();
-const emit = defineEmits<{ reconnect: []; select: [value: string]; add: []; navigate: [id: string]; execute: [id: string]; arrange: [id: string, action: TabArrangement] }>();
+const emit = defineEmits<{ reconnect: []; select: [value: string]; add: []; navigate: [id: string]; openPin: [id: string]; execute: [id: string]; arrange: [id: string, action: TabArrangement] }>();
 
 const { effectiveMode, setMode } = useTheme('DesktopShell');
 const canvas = ref<HTMLElement>();
@@ -135,12 +136,12 @@ onUnmounted(() => {
       </SPopover>
       <div class="loom-sidebar-scroll">
         <div class="loom-nav-group" role="group" aria-label="常用功能">
-          <SidebarItem v-for="item in tabs" :key="item.id" :item="item" :active="sectionFor(active)" @navigate="navigate" />
+          <SidebarItem v-for="item in tabs" :key="item.id" :item="item" :active="pinnedView ? '' : sectionFor(active)" @navigate="navigate" />
         </div>
         <div v-if="dynamicTabs.length" class="loom-nav-group" role="group" aria-label="已钉选">
           <div class="loom-nav-heading">已钉选</div>
-          <DynamicNavTabs :tabs="dynamicTabs" :active="active" :pins="pins"
-            @navigate="navigate" @arrange="(id, action) => emit('arrange', id, action)" />
+          <DynamicNavTabs :tabs="dynamicTabs" :active="pinnedView ? active : ''" :pins="pins"
+            @navigate="id => { closeMenu(); emit('openPin', id); }" @arrange="(id, action) => emit('arrange', id, action)" />
         </div>
       </div>
       <div class="loom-nav-group loom-nav-bottom">

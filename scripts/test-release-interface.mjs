@@ -83,9 +83,9 @@ test('documentation CLI copy, themes, diagrams and command tables fit desktop an
     await page.setViewportSize({width,height:800});
     await page.goto(url);
     await page.getByRole('link',{name:'独立 CLI', exact:true}).click();
-    const code = page.locator('.language-sh').first();
+    const code = page.locator('.language-sh').filter({ hasText: 'scripts/install-cli.sh' });
     await code.locator('button.copy').click({force:true});
-    await page.waitForFunction(() => navigator.clipboard.readText().then(s => s.includes('scripts/install-cli.sh')));
+    await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes('sh /tmp/quiteer-install-cli.sh'));
     const text = await page.evaluate(() => navigator.clipboard.readText());
     assert.match(text,/sh \/tmp\/quiteer-install-cli.sh/);
     for (const route of ['guide/architecture','guide/state-machines','guide/ai-agents','reference/capabilities']) {
