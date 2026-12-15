@@ -32,7 +32,9 @@ test('opening a saved Lanhu source only reads local state and does not replay a 
 
     ];
     Object.assign(pages[2], { syncedAt: 2345, blank: true, blankConfirmedBy: 'user', charCount: 0 });
-    const catalog = { pages, selectedUrls: [pages[0].url], failedPages };
+    pages[0].origin = 'harness';
+    const catalog = { pages, selectedUrls: [pages[0].url], failedPages,
+      history: [{title: '旧版 / 已移动', url: 'https://example.invalid/moved', syncedAt: 77, stale: true}] };
     window.catalogCalls = [];
     window.__TAURI_INTERNALS__ = {
       async invoke(command, { action, pageUrl, schedule } = {}) {
@@ -53,7 +55,9 @@ test('opening a saved Lanhu source only reads local state and does not replay a 
           return JSON.stringify({ result: { page: { ...pages[2], body: '' } } });
         }
         if (action === 'page') return JSON.stringify({ result: { page: {
-          ...pages[0], body: '本地缓存正文', screenshotPath: window.paused ? undefined : screenshotPath,
+          ...pages[0], body: '本地缓存正文',
+          screenshot: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+          screenshotPath: window.paused ? undefined : screenshotPath,
         } } });
         return JSON.stringify({ error: { message: '本次同步失败' } });
       },
@@ -63,6 +67,9 @@ test('opening a saved Lanhu source only reads local state and does not replay a 
   const panel = page.getByRole('region', { name: '蓝湖原型工作区' });
   await panel.getByText('本地缓存正文', { exact: true }).waitFor();
   const previewPane = panel.getByRole('region', { name: '原型缓存预览' });
+  await previewPane.getByText(/Harness 拉取/).waitFor();
+  await previewPane.getByRole('img', { name: '蓝湖原型截图' }).waitFor();
+  await previewPane.getByRole('button', { name: '刷新当前页' }).waitFor();
   const copyPath = previewPane.getByRole('button', { name: '复制本地截图路径' });
   assert.equal((await copyPath.innerText()).trim(), '复制路径');
   assert.equal((await previewPane.innerText()).includes(screenshotPath), false);
@@ -128,5 +135,9 @@ test('opening a saved Lanhu source only reads local state and does not replay a 
   assert.equal(await mark.count(), 0);
   assert.equal(await panel.getByText(/人工确认|确认标记/).count(), 0);
   assert.equal(await page.evaluate(() => window.catalogCalls.some(([, action]) => action === 'confirm-blank')), false);
+  await tree.getByLabel('筛选蓝湖目录').fill('不存在的目录');
+  await previewPane.getByText('选择目录中的页面查看本地缓存').waitFor();
+  await tree.getByLabel('筛选蓝湖目录').fill('首页');
+  await previewPane.getByText('本地缓存正文', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
 });

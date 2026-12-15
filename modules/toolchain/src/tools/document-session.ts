@@ -1,6 +1,6 @@
 import type { PluginRuntimeContext } from '@shadow/protocol';
 import { loadLanhuAdapter } from '../plugins/adapters.js';
-import type { LanhuCatalogPage } from './lanhu-policy.js';
+import type { LanhuCatalogPage, LanhuCapture } from './lanhu-policy.js';
 import type { LanhuPage } from './lanhu-reader.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -79,10 +79,10 @@ async function createReadContext(browser: Browser, url: URL, state?: State, plug
   return context;
 }
 
-async function readInBrowser(url: URL, query: string, state?: State, prototype = false, started?: () => void, plugin?: PluginRuntimeContext): Promise<string> {
+async function readInBrowser(url: URL, query: string, state?: State, prototype = false, started?: () => void, plugin?: PluginRuntimeContext, capture?: (data: LanhuCapture) => void): Promise<string> {
   return withDocumentBrowser(async browser => {
     const context = await createReadContext(browser, url, state, plugin);
-    if (prototype) return await readLanhu(context, url, query, started, plugin?.reportProgress);
+    if (prototype) return await readLanhu(context, url, query, started, plugin?.reportProgress, capture);
     // Direct downloads (including private YAML) may never produce a browser page.
     if (state?.cookies.length) {
       try {
@@ -124,11 +124,11 @@ async function readInBrowser(url: URL, query: string, state?: State, prototype =
   }, plugin?.signal);
 }
 
-export async function readSourceDocument(workspace: ShadowWorkspace, address: string, query: string, prototype = false, started?: () => void, plugin?: PluginRuntimeContext): Promise<string> {
+export async function readSourceDocument(workspace: ShadowWorkspace, address: string, query: string, prototype = false, started?: () => void, plugin?: PluginRuntimeContext, capture?: (data: LanhuCapture) => void): Promise<string> {
   const url = documentUrl(address);
   const file = sessionFile(workspace, url, prototype);
-  if (fs.existsSync(file)) return readInBrowser(url, query, JSON.parse(fs.readFileSync(file, 'utf8')), prototype, started, plugin);
-  if (prototype) return readInBrowser(url, query, undefined, true, started, plugin);
+  if (fs.existsSync(file)) return readInBrowser(url, query, JSON.parse(fs.readFileSync(file, 'utf8')), prototype, started, plugin, capture);
+  if (prototype) return readInBrowser(url, query, undefined, true, started, plugin, capture);
   try { return await fetchStaticDocument(url, query); }
   catch (error) {
     if (!(error instanceof BrowserDocumentRequired)) throw error;

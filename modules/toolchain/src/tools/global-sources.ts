@@ -69,7 +69,7 @@ function hasProject(projects: readonly string[], project: string) {
   return projects.some(entry => projectKey(entry) === projectKey(project));
 }
 
-function registeredGroups() {
+export function registeredGroups() {
   const groups = new Map<string, string[]>();
   const registry = groupSchema.safeParse(readFile(sourceGroupsFile()));
   if (!registry.success) throw new Error('工作区配置无效，无法确认授权范围。');

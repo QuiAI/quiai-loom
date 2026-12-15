@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "ai-harness",
   "name": "AI 接入",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "体检并同步本机 AI 工具的 Loom MCP 与 Hooks 配置。",
   "category": "ai-knowledge",
   "tags": ["harness", "mcp", "hooks"],

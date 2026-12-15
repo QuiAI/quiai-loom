@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
   SAlert,
   SButton,
@@ -8,7 +8,7 @@ import {
   SDialog,
   SIcon,
   SInput,
-  SSegment,
+  SSelect,
   STag,
   STree,
   STreeItem,
@@ -56,7 +56,7 @@ function updateSchedule(state?: LanhuSchedule) {
   if (disposed) return;
   schedule.value = state;
   scheduleError.value = '';
-  if (!state?.enabled) return;
+  if (!lanhu.value) return;
   const revision = ++scheduleRevision;
   // Only poll status. The daemon owns all network pulls, even with the page closed.
   const poll = async () => {
@@ -68,9 +68,11 @@ function updateSchedule(state?: LanhuSchedule) {
     try {
       const result = await catalogAction('get');
       if (disposed || revision !== scheduleRevision) return;
-      if (!busy.value && result.catalog && result.catalog.updatedAt !== catalog.value?.updatedAt) {
+      if (!busy.value && result.catalog) {
+        const picked = new Set(selectedUrls.value);
+        const ids = new Set(catalog.value?.pages.filter(p => picked.has(p.url)).map(p => p.playerUrl).filter(Boolean));
         catalog.value = result.catalog;
-        selectedUrls.value = selectedUrls.value.filter(url => result.catalog?.pages.some(page => page.url === url));
+        selectedUrls.value = result.catalog.pages.filter(p => picked.has(p.url) || (p.playerUrl && ids.has(p.playerUrl))).map(p => p.url);
         updateDeadline(result.nextPullAt, result.serviceNextPullAt);
       }
       updateSchedule(result.schedule);
@@ -80,7 +82,7 @@ function updateSchedule(state?: LanhuSchedule) {
       scheduleTimer = setTimeout(poll, 60000);
     }
   };
-  const wait = state.running ? 5000 : Math.max(15000, Math.min(60000, (state.nextRunAt ?? 0) - Date.now() + 1000));
+  const wait = state?.running ? 5000 : 15000;
   scheduleTimer = setTimeout(poll, wait);
 }
 async function saveSchedule(value: LanhuScheduleInput) {
@@ -106,7 +108,9 @@ const localMode = computed(() => {
 const selectedUrls = ref<string[]>([]);
 const expandedKeys = ref<string[]>([]);
 const treeFilter = ref('');
-const treeScope = ref<'all' | 'selected' | 'synced'>('all');
+const treeScope = ref<'all' | 'selected' | 'synced' | 'stale' | 'missing' | 'blank' | 'history'>('all');
+const screenshot = ref('');
+const originNames = { manual: '手动拉取', scheduled: '定时同步', harness: 'Harness 拉取' };
 const activePreviewUrl = ref('');
 const screenshotPath = ref('');
 const previewPending = ref(false);
@@ -219,14 +223,22 @@ function collectFolderKeys(nodes: LanhuTreeNode[]): string[] {
   return allFolders;
 }
 
-function isSynced(page: LanhuCatalogPage) {
-  return Boolean(page.syncedAt) && page.blankConfirmedBy !== 'user';
-}
-
-const treeItems = computed<LanhuTreeNode[]>(() => buildLanhuTree(
-  (catalog.value?.pages ?? []).filter(page => treeScope.value === 'all'
-    || (treeScope.value === 'selected' ? selectedUrlSet.value.has(page.url) : isSynced(page))), treeFilter.value,
-));
+const isSynced = (p: LanhuCatalogPage) => !!p.syncedAt && !p.blank;
+const scopes = computed(() => {
+  const all = catalog.value?.pages ?? [];
+  return {
+    all, selected: selectedPages.value, synced: all.filter(isSynced),
+    stale: all.filter(p => p.stale), missing: all.filter(p => !p.syncedAt),
+    blank: all.filter(p => p.blank), history: catalog.value?.history ?? [],
+  };
+});
+const labels = { all: '全部页面', synced: '已拉取', stale: '待更新', missing: '未拉取',
+  blank: '空白页', selected: '已勾选', history: '未匹配的历史页' };
+const scopeItems = computed(() => (Object.keys(labels) as Array<keyof typeof labels>)
+  .map(value => ({ value, label: labels[value] + ' · ' + scopes.value[value].length })));
+const visiblePages = computed(() => scopes.value[treeScope.value].filter(page =>
+  page.title.toLowerCase().includes(treeFilter.value.trim().toLowerCase())));
+const treeItems = computed(() => buildLanhuTree(visiblePages.value, ''));
 
 const effectiveExpandedKeys = computed<string[]>({
   get: () => (treeFilter.value.trim() ? collectFolderKeys(treeItems.value) : expandedKeys.value),
@@ -238,6 +250,7 @@ const effectiveExpandedKeys = computed<string[]>({
 const pageByUrl = computed(() => {
   const map = new Map<string, LanhuCatalogPage>();
   for (const page of catalog.value?.pages ?? []) map.set(page.url, page);
+  for (const page of catalog.value?.history ?? []) map.set(page.url, page);
   return map;
 });
 
@@ -248,7 +261,7 @@ const selectedPages = computed<LanhuCatalogPage[]>(() =>
     .filter((p): p is LanhuCatalogPage => Boolean(p)),
 );
 
-const selectionCooldown = computed(() => selectedPages.value.some(page => page.syncedAt === undefined) ? remaining.value : 0);
+const selectionCooldown = computed(() => selectedPages.value.some(page => !page.syncedAt || page.stale) ? remaining.value : 0);
 const selectedUrlSet = computed(() => new Set(selectedUrls.value));
 
 function isNodeChecked(node: LanhuTreeNode): boolean {
@@ -279,6 +292,22 @@ function toggleNodeExpanded(folderKey: string) {
 const syncedTotal = computed(() => (catalog.value?.pages ?? []).filter(isSynced).length);
 
 const activePreviewPage = computed(() => pageByUrl.value.get(activePreviewUrl.value));
+
+watch(visiblePages, (pages, before) => {
+  const previous = before?.find(p => p.url === activePreviewUrl.value);
+  const current = pages.find(p => p.url === activePreviewUrl.value);
+  const next = current ?? pages.find(p => isSynced(p) && !p.stale) ?? pages.find(isSynced) ?? pages[0];
+  if (!next) {
+    previewRevision++;
+    activePreviewUrl.value = preview.value = screenshot.value = screenshotPath.value = '';
+    previewPending.value = previewBlank.value = false;
+  } else if (!current || !previous || previous.syncedAt !== next.syncedAt || previous.stale !== next.stale) {
+    const folders = next.title.split(' / ').slice(0, -1);
+    const keys = folders.map((_, i) => FOLDER_PREFIX + folders.slice(0, i + 1).join(' / '));
+    expandedKeys.value = [...new Set([...expandedKeys.value, ...keys])];
+    void previewCachedPage(next);
+  }
+});
 
 const parsedPreviewBlocks = computed(() => {
   const normalized = preview.value.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -399,9 +428,6 @@ async function loadCatalog(syncNow = false) {
     updateDeadline(res.nextPullAt, res.serviceNextPullAt);
     status.value = res.compactText;
     if (res.queue?.running) scheduleQueuePoll();
-    const cached = res.catalog?.pages.find(page => page.syncedAt && page.url === activePreviewUrl.value)
-      ?? res.catalog?.pages.find(page => page.syncedAt);
-    if (cached) void previewCachedPage(cached);
   } catch (e) {
     error.value = String(e);
   } finally {
@@ -409,16 +435,16 @@ async function loadCatalog(syncNow = false) {
   }
 }
 
-async function pullSelected(refresh = false) {
-  if (busy.value || queue.value?.running || selectedPages.value.length === 0) return;
+async function pullSelected(refresh = false, single?: string) {
+  if (busy.value || queue.value?.running || (!single && !selectedPages.value.length)) return;
   busy.value = true;
   error.value = '';
-  const urls = selectedPages.value.map(p => p.url);
+  const urls = single ? [single] : selectedPages.value.map(p => p.url);
   try {
-    const res = await catalogAction(refresh ? 'enqueue-refresh' : 'enqueue', { selectedUrls: urls });
+    const res = await catalogAction(refresh ? 'enqueue-refresh' : 'enqueue', single ? { pageUrl: single } : { selectedUrls: urls });
     if (res.catalog) {
       catalog.value = res.catalog;
-      selectedUrls.value = [...res.catalog.selectedUrls];
+      if (!single) selectedUrls.value = [...res.catalog.selectedUrls];
     }
     queue.value = res.queue ?? null;
     updateDeadline(res.nextPullAt, res.serviceNextPullAt);
@@ -472,6 +498,7 @@ async function previewCachedPage(page: LanhuCatalogPage) {
   previewBlank.value = false;
   previewSearch.value = '';
   screenshotPath.value = '';
+  screenshot.value = '';
   previewPending.value = Boolean(page.syncedAt);
   if (!page.syncedAt) return;
   try {
@@ -481,6 +508,7 @@ async function previewCachedPage(page: LanhuCatalogPage) {
     preview.value = res.page?.body ?? '';
     if (res.page?.blank === true && res.page.body === '') previewBlank.value = true;
     screenshotPath.value = res.page?.screenshotPath ?? '';
+    screenshot.value = res.page?.screenshot?.startsWith('data:image/png;base64,') ? res.page.screenshot : '';
   } catch (e) {
     if (!disposed && revision === previewRevision) error.value = String(e);
   } finally {
@@ -590,8 +618,8 @@ onMounted(async () => {
         <section class="loom-lanhu-panel" aria-label="原型目录树">
           <header class="lanhu-pane-head">
             <SInput v-model="treeFilter" size="sm" placeholder="搜索页面…" :control-props="{ 'aria-label': '筛选蓝湖目录' }" clearable />
-            <SSegment v-model="treeScope" size="sm" :list-props="{ 'aria-label': '蓝湖目录范围' }"
-              :items="[{ value: 'all', label: '全部' }, { value: 'selected', label: '已勾选' }, { value: 'synced', label: '已同步' }]" />
+            <SSelect v-model="treeScope" size="sm" :items="scopeItems" :trigger-props="{ 'aria-label': '蓝湖目录范围' }" />
+            <span class="muted">已拉取 {{ syncedTotal }} / {{ scopes.all.length }} 页 · 待更新 {{ scopes.stale.length }} 页</span>
           </header>
           <div class="lanhu-pane-body">
             <DesktopPaneEmpty v-if="!treeItems.length" :description="catalog?.pages.length ? '没有匹配的目录或页面' : localMode ? '暂无本地目录' : '同步目录后可在这里选择原型页面'" />
@@ -606,7 +634,7 @@ onMounted(async () => {
                       @keydown.enter.stop @keydown.space.stop>
                       <SIcon :icon="pluginIcon('lucide:chevron-right')" aria-hidden="true" />
                     </SButton>
-                    <SCheckbox :model-value="isNodeChecked(item.data)" :indeterminate="isNodeIndeterminate(item.data)"
+                    <SCheckbox v-if="treeScope !== 'history'" :model-value="isNodeChecked(item.data)" :indeterminate="isNodeIndeterminate(item.data)"
                       shape="square" size="sm" :disabled="busy" :aria-label="'勾选 ' + item.data.label"
                       @click.stop @update:model-value="toggleNodeSelection(item.data)" />
                     <SButton v-if="item.data.page" class="loom-lanhu-label" size="sm" variant="ghost" :title="item.data.page.title"
@@ -615,6 +643,8 @@ onMounted(async () => {
                     </SButton>
                     <span v-else class="lanhu-tree-label" :title="item.data.label">{{ item.data.label }}</span>
                     <span v-if="item.data.isFolder" class="lanhu-tree-count">{{ item.data.leafCount }}</span>
+                    <STag v-else-if="item.data.page?.stale" color="warning" variant="soft" size="sm">历史</STag>
+                    <STag v-else-if="item.data.page?.blank" variant="soft" size="sm">空白</STag>
                     <STag v-else-if="failuresByUrl.has(item.value)" variant="soft" size="sm" :title="failuresByUrl.get(item.value)">{{ item.data.page?.syncedAt ? '有缓存 · 待更新' : '待重试' }}</STag>
                     <STag v-else-if="item.data.page?.syncedAt && !item.data.page.blank" color="success" variant="soft" size="sm"
                       :title="formatFullSyncTime(item.data.page.syncedAt)">已同步</STag>
@@ -623,8 +653,8 @@ onMounted(async () => {
               </template>
             </STree>
           </div>
-          <footer v-if="catalog?.pages.length" class="loom-lanhu-footer">
-            <span class="muted">勾选 {{ selectedPages.length }} 页 · 已同步 {{ syncedTotal }} 页</span>
+          <footer v-if="catalog?.pages.length && treeScope !== 'history'" class="loom-lanhu-footer">
+            <span class="muted">勾选 {{ selectedPages.length }} 页</span>
             <div class="inline-group">
               <SButton size="xs" variant="ghost" :disabled="busy" @click="selectActivePages">全选有效</SButton>
               <SButton size="xs" variant="ghost" :disabled="busy" @click="selectAllPages">全选</SButton>
@@ -638,6 +668,10 @@ onMounted(async () => {
               <strong>{{ activePreviewPage?.title || '原型缓存预览' }}</strong>
               <span v-if="activePreviewPage?.charCount != null && !activePreviewPage.blank" class="muted">{{ activePreviewPage.charCount }} 字</span>
             </div>
+            <span v-if="activePreviewPage?.syncedAt" class="muted">
+              {{ activePreviewPage.origin ? originNames[activePreviewPage.origin] : '本地缓存' }} · {{ formatFullSyncTime(activePreviewPage.syncedAt) }}
+              {{ activePreviewPage.stale ? ' · 历史正文，当前版本未核对' : '' }}
+            </span>
             <SInput v-if="preview" v-model="previewSearch" size="sm" placeholder="搜索当前页解析内容…" :control-props="{ 'aria-label': '搜索当前页解析内容' }" clearable />
           </header>
           <div class="loom-lanhu-canvas">
@@ -646,11 +680,16 @@ onMounted(async () => {
             <DesktopPaneEmpty v-else-if="previewBlank" description="此页为空" />
             <DesktopPaneEmpty v-else-if="!parsedPreviewBlocks.length" :description="previewSearch ? '没有匹配的内容片段' : failuresByUrl.get(activePreviewUrl) || (activePreviewPage.syncedAt ? '页面缓存没有可显示的正文' : '该页面尚未拉取到本地')" />
             <article v-else class="loom-lanhu-preview-text" aria-label="缓存正文">
+              <img v-if="screenshot" :src="screenshot" alt="蓝湖原型截图" style="display:block;width:100%;margin-bottom:1rem" />
               <p v-for="(block, index) in parsedPreviewBlocks" :key="index">{{ block }}</p>
             </article>
           </div>
           <footer class="loom-lanhu-footer">
             <div class="inline-group">
+              <SButton v-if="activePreviewPage && !localMode && treeScope !== 'history'" size="sm" variant="outline"
+                :disabled="busy || queue?.running || remaining > 0" @click="pullSelected(true, activePreviewUrl)">
+                {{ activePreviewPage.syncedAt ? '刷新当前页' : '拉取当前页' }}
+              </SButton>
               <SButton v-if="activePreviewPage" size="sm" variant="outline" @click="openPreviewPageUrl(activePreviewPage)">打开原页</SButton>
               <SClipboard v-if="preview.trim()" size="sm" variant="outline" :value="preview" copy-text="复制缓存正文" copied-text="已复制正文" />
               <SClipboard v-if="screenshotPath" size="sm" variant="outline" :value="screenshotPath"

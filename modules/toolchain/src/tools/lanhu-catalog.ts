@@ -1,3 +1,4 @@
+import { previewImage } from './lanhu-pages.js';
 import type { PluginRuntimeContext } from '@shadow/protocol';
 import {
   cancelLanhuQueue,
@@ -72,6 +73,7 @@ export async function scheduledCatalog(projectDir: string, address: string, host
   try {
     const { catalog } = await host.run('catalog:sync', ctx => syncLanhuCatalog(projectDir, address, () => host.sync(ctx)));
     const selected = new Set(catalog.selectedUrls);
+    for (const page of catalog.pages) if (page.blankConfirmedBy) selected.delete(page.url);
     const urls = catalog.pages.filter(page => !page.blankConfirmedBy &&
       (selected.size ? selected.has(page.url) : page.syncedAt !== undefined)).map(page => page.url);
     if (!current() || !urls.length) return '目录已同步，暂无需要刷新的页面。';
@@ -98,7 +100,7 @@ async function operation(projectDir: string, address: string, params: LanhuCatal
   }
   if (params.action === 'sync') {
     const saved = await host.run('catalog:sync', ctx => syncLanhuCatalog(projectDir, address, () => host.sync(ctx)));
-    return { ...saved, queue: null, compactText: `已同步蓝湖目录，共 ${saved.catalog.pages.length} 个页面。` };
+    return { ...getLanhuCatalogState(projectDir, address), queue: null, compactText: `已同步蓝湖目录，共 ${saved.catalog.pages.length} 个页面。` };
   }
   if (params.action === 'select') {
     const saved = updateLanhuSelection(projectDir, address, params.selectedUrls ?? []);
@@ -118,7 +120,8 @@ async function operation(projectDir: string, address: string, params: LanhuCatal
     if (!params.pageUrl) throw new Error('请指定要查看的蓝湖页面地址。');
     const page = readLanhuCachedPage(projectDir, address, params.pageUrl);
     const blankText = page?.blankConfirmedBy === 'user' ? '人工确认空白页（0 字）' : '已确认空白页（0 字）';
-    return { page, compactText: page?.blank && page.body === '' ? blankText : page?.body ?? '该页面尚未拉取到本地。' };
+    const screenshot = previewImage(page?.screenshotPath);
+    return { page: page && screenshot ? { ...page, screenshot } : page, compactText: page?.blank && page.body === '' ? blankText : page?.body ?? '该页面尚未拉取到本地。' };
   }
   const runBatch = (ctx: PluginRuntimeContext): LanhuBatchFetcher => async (
     targets: Array<{ title: string; url: string }>,
@@ -126,15 +129,16 @@ async function operation(projectDir: string, address: string, params: LanhuCatal
     onPage: Parameters<LanhuBatchFetcher>[2],
     shouldAbort: () => boolean,
   ) => {
+    const origin = stillScheduled ? 'scheduled' as const : 'manual' as const;
     const pending = new Set(targets.map(item => item.url));
     try {
       const fetched = await host.fetch(ctx, targets, started, item => {
         checkBatchSignal(ctx.signal);
-        onPage({ ...item, at: Date.now() });
+        onPage({ ...item, ...(!item.blank && { origin }), at: Date.now() });
         if (pending.delete(item.url)) ctx.reportProgress?.();
       }, () => ctx.signal.aborted || (stillScheduled && !stillScheduled()) || shouldAbort());
       checkBatchSignal(ctx.signal);
-      return fetched.map(item => ({ ...item, at: Date.now() }));
+      return fetched.map(item => ({ ...item, ...(!item.blank && { origin }), at: Date.now() }));
     } catch (error) {
       // Closing the browser on timeout can surface a secondary page.goto error.
       checkBatchSignal(ctx.signal);
@@ -148,13 +152,15 @@ async function operation(projectDir: string, address: string, params: LanhuCatal
     if (current.catalog && current.queue?.running) {
       return { ...current, compactText: `拉取队列正在执行中（${current.queue.completed} / ${current.queue.total}）。` };
     }
+    const single = action === 'enqueue-refresh' && params.pageUrl;
+    const urls = single ? [single] : params.selectedUrls ?? [];
     const batchSize = action === 'retry-failed' && !params.selectedUrls?.length
-      ? current.catalog?.failedPages?.length ?? 0 : new Set(params.selectedUrls).size;
+      ? current.catalog?.failedPages?.length ?? 0 : new Set(urls).size;
     return queueOperation(host, action, batchSize, (ctx, track) => {
       const res = action === 'retry-failed'
         ? retryFailedLanhuPages(projectDir, address, runBatch(ctx), params.selectedUrls, track)
-        : enqueueLanhuSelectedPages(projectDir, address, params.selectedUrls ?? [], runBatch(ctx),
-          { skipCached: action === 'enqueue', track });
+        : enqueueLanhuSelectedPages(projectDir, address, urls, runBatch(ctx),
+          { skipCached: action === 'enqueue', preserveSelection: !!single, track });
       const description = action === 'retry-failed'
         ? `已将 ${res.queue.total} 个失败页面重新加入串行队列…`
         : `已加入串行队列（${res.queue.total} 页），将自动控频逐页拉取…`;
