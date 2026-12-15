@@ -191,7 +191,15 @@ export class PluginMarket {
       const manifest = parseLoomPluginManifest(readManifest(fileURLToPath(sentryManifest)));
       if (manifest.id !== SENTRY_ID || !manifest.configSchema?.some(field => field.key === 'authToken' && field.secret))
         throw new Error('Invalid Sentry manifest');
-      this.runtime.register(manifest, { doctor: async ctx => (await loadSentry()).doctor(ctx) });
+      this.runtime.register(manifest, { doctor: async ctx => {
+        const checks = await (await loadSentry()).doctor(ctx);
+        if (!this.storage.global && this.storage.globalSentryProjects().length) {
+          return checks.map(check => check.missingRequired === 'configuration'
+            ? { ...check, detail: '当前仓库未配置独立连接。桌面使用全局 Sentry，请用 --global 检查或查询全局连接。' }
+            : check);
+        }
+        return checks;
+      } });
     } catch (error) { this.reject(SENTRY_ID, error); }
 
     const flutterManifest = new URL('../../../plugins/flutter-dart/plugin.json', import.meta.url);
@@ -570,9 +578,11 @@ export class PluginMarket {
           if (fromStdin && (typeof session !== 'string' || !session.trim() || session.length > 16384)) badRequest();
           const result = await this.runtime.execute(id, args[0], 'cli', ctx => runPluginProcess(adapter.entry,
             [...args, '--project', this.workspace.paths.projectRoot], ctx, {
+              cliId: id,
               input: fromStdin && typeof session === 'string' ? session : undefined,
               env: { SHADOW_TOOLCHAIN_CACHE_DIR: path.dirname(this.workspace.paths.rootDir) },
-            }));
+            }), { countFailure: error => !(error instanceof PluginError &&
+              ['CDP_UNAVAILABLE', 'CDP_AMBIGUOUS', 'FRESH_INSTANCE_REQUIRED', 'BACKEND_MISSING', 'SDK_NOT_FOUND'].includes(error.code)) });
           return { ok: true, result: JSON.parse(result) };
         }
         case 'plugin_mcp': {
@@ -690,6 +700,14 @@ export class PluginMarket {
         default: badRequest();
       }
     } catch (error) {
+      const command = (raw as { command?: unknown } | null)?.command;
+      if (error instanceof PluginError && error.code === 'PLUGIN_CONFIG_INVALID' &&
+          (command === 'plugin_schema' || command === 'plugin_sentry')) {
+        const message = command === 'plugin_schema'
+          ? '当前范围缺少有效的只读数据库连接，请在 DBHub 配置 DSN。'
+          : '请检查当前范围的 Sentry 连接。使用桌面全局连接时，请指定 --global。';
+        return pluginFailure(new PluginError(error.code, message));
+      }
       return pluginFailure(error);
     }
   }
@@ -705,7 +723,7 @@ export class PluginMarket {
       const result = await this.runtime.execute(FEISHU_PLUGIN_ID, 'feishu_' + action, origin, ctx =>
         runFeishuCommand([action, ...args], ctx, {
           input: stdin, caller: origin, projectRoot: this.workspace.paths.projectRoot, cacheBaseDir: path.dirname(this.workspace.paths.rootDir),
-        }));
+        }), { progressBudgetMs: 300_000 });
       return { ok: true, result };
     } catch (error) {
       const failure = pluginFailure(error);

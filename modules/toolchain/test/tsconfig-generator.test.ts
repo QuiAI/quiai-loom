@@ -13,6 +13,25 @@ import {
 import { parseJsonc } from '../runtime/host-tsconfig.mjs';
 import { ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
 
+test('inferred Rust workspaces use base options and avoid duplicated build artifacts', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-rust-inferred-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const host = path.join(root, 'host');
+  for (const dir of ['src', 'target/debug/resources', 'apps/ui/src-tauri/resources', 'packages/tool/dist']) {
+    fs.mkdirSync(path.join(host, dir), { recursive: true });
+    fs.writeFileSync(path.join(host, dir, 'entry.ts'), 'export const item = 1;');
+  }
+  fs.writeFileSync(path.join(host, 'Cargo.toml'), '[workspace]');
+  fs.writeFileSync(path.join(host, 'tsconfig.base.json'), '{"compilerOptions":{"target":"ES2022"}}');
+  const ws = new ShadowWorkspace(host, path.join(root, 'cache'));
+  const { shadowConfigPath } = generateShadowTsconfig(ws);
+  assert.equal(JSON.parse(fs.readFileSync(shadowConfigPath, 'utf8')).compilerOptions.target, 'ES2022');
+  assert.deepEqual(projectInputs(shadowConfigPath).map(file => path.relative(host, file)), [path.join('src', 'entry.ts')]);
+  fs.writeFileSync(path.join(host, 'tsconfig.json'), '{"include":["target/**/*.ts"]}');
+  generateShadowTsconfig(ws);
+  assert.deepEqual(projectInputs(shadowConfigPath).map(file => path.relative(host, file)), [path.join('target', 'debug', 'resources', 'entry.ts')]);
+});
+
 test('Vue fallback keeps host glob coverage and explicit package types outside the cache', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-vue-fallback-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

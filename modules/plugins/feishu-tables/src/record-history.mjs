@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { beginOperation, traceOperation } from '../../../toolchain/runtime/operation-history.mjs';
-import { createTableRequest, readTable, resolveTable, tableOperation } from './feishu-client.mjs';
+import { createTableRequest, readReportRecords, readTable, resolveTable, tableOperation } from './feishu-client.mjs';
 
 const labels = { create: '新增飞书记录', update: '修改飞书记录', delete: '删除飞书记录' };
 function historyUrl(raw) {
@@ -32,10 +32,12 @@ export async function writeTrackedRecord(ctx, url, action, input, options = {}) 
   return traceOperation(ctx, options.label || labels[action], input.id || '', async checkpoint => {
     const request = options.request || await createTableRequest();
     const address = historyUrl(url);
-    const table = await tableOperation(request, address);
-    if (table.kind === 'docx' || table.kind === 'doc') {
+    const target = await resolveTable(request, address);
+    if (target.kind === 'docx' || target.kind === 'doc') {
       throw new Error('飞书知识库文档目前仅支持读取和归档，不支持修改或回填记录。');
     }
+    const targeted = target.kind === 'bitable' && options.reportBack;
+    const table = await readTable(request, target, targeted ? [input.id] : undefined);
     const pinnedAddress = new URL(address);
     pinnedAddress.searchParams.set(table.kind === 'sheets' ? 'sheet' : 'table', table.id);
     const row = table.rows.find(item => item.id === input.id);
@@ -57,8 +59,11 @@ export async function writeTrackedRecord(ctx, url, action, input, options = {}) 
       // If the API did not identify the new row, never guess which row a later undo should delete.
       if (remote.recordId) {
         let observed;
-        try { observed = (await tableOperation(request, pinnedAddress.href)).rows.find(item => item.id === remote.recordId); }
-        catch { /* The remote write succeeded. A failed read-back must not replay it. */ }
+        try {
+          const rows = targeted ? await readReportRecords(request, target, [remote.recordId])
+            : (await tableOperation(request, pinnedAddress.href)).rows;
+          observed = rows.find(item => item.id === remote.recordId);
+        } catch { /* The remote write succeeded. A failed read-back must not replay it. */ }
         observeWrite(remote, action, input.fields, observed);
       }
     }
@@ -75,15 +80,17 @@ export async function writeReportBatch(ctx, url, records, request) {
   const table = await resolveTable(request, address.href);
   if (table.kind !== 'bitable') throw new Error('批量回填需要飞书多维表格链接。');
   address.searchParams.set('table', table.id);
-  const before = await readTable(request, table);
+  const before = await readTable(request, table, records.map(record => record.record_id));
   const rows = new Map(before.rows.map(row => [row.id, row]));
+  for (const { record_id: id } of records) {
+    if (!rows.has(id)) throw new Error(`未找到飞书记录 ${id}。`);
+  }
   const pending = new Map();
   const missing = [];
   let submitted = false;
   try {
     for (const { record_id: id, fields } of records) {
       const row = rows.get(id);
-      if (!row) throw new Error(`未找到飞书记录 ${id}。`);
       const remote = recordSnapshot(before, address.href, id, Object.keys(fields), row);
       const operation = beginOperation(ctx, '回填飞书记录', id);
       pending.set(id, { operation, remote });

@@ -181,8 +181,29 @@ pub fn kill_process_by_pid(pid: u32, deadline: Instant) -> Result<(), String> {
     }
 }
 
+fn command_text(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_owned();
+    }
+    #[cfg(windows)]
+    if let Ok(len) = i32::try_from(bytes.len()) {
+        // netstat with a redirected pipe uses the system OEM code page.
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn MultiByteToWideChar(cp: u32, flags: u32, src: *const u8, len: i32, dst: *mut u16, cap: i32) -> i32;
+        }
+        let mut wide = vec![0u16; bytes.len()];
+        // SAFETY: src has len readable bytes, dst has len writable UTF-16 units.
+        let count = unsafe { MultiByteToWideChar(1, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), len) };
+        if count > 0 {
+            return String::from_utf16_lossy(&wide[..count as usize]);
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 pub fn raw_listening_ports(deadline: Instant) -> Result<String, String> {
-    listening_ports(deadline).map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+    listening_ports(deadline).map(|out| command_text(&out.stdout))
 }
 
 fn listening_ports(deadline: Instant) -> Result<Output, String> {
@@ -216,7 +237,7 @@ fn listening_ports(deadline: Instant) -> Result<Output, String> {
         return Err(format!(
             "{tool} 端口查询失败 ({}): {}",
             output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
+            command_text(&output.stderr).trim()
         ));
     }
     Ok(output)

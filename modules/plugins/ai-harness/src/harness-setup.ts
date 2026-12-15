@@ -8,7 +8,7 @@ import type { PluginDoctorCheck } from '@shadow/protocol';
 
 const lockfile: typeof import('proper-lockfile') = toolchainRequire('proper-lockfile');
 import { editHostConfig, type Fields, type Format } from './harness-config.js';
-import { type Contribution, type HarnessState, harnessDir, harnessStateFile, readHarnessState } from './harness-state.js';
+import { type Contribution, type HarnessState, harnessDir, harnessStateFile, harnessProjectForRepository, readHarnessState } from './harness-state.js';
 
 type Target = { agent: string; format: Format; desired: Fields };
 type Claim = Omit<Target, 'desired'> & { fields: Fields; manualProject?: string; backup?: { original: string | null; installed: string } };
@@ -298,6 +298,7 @@ export function doctor(project: string, pluginEnabled: boolean): PluginDoctorChe
   const state = fs.existsSync(harnessStateFile()) ? readHarnessState() : { enabled: true, project: '' };
   const journal: Journal = JSON.parse(read(path.join(harnessDir(), 'managed-files.json')) ?? '{"files":{}}');
   const configs = clientConfigs();
+  const routed = harnessProjectForRepository(project, state.project);
   return clients.map(({ id, name, commands }) => {
     const expected = configs.filter(target => target.agent === id);
     const executable = commandOnPath(commands);
@@ -305,7 +306,7 @@ export function doctor(project: string, pluginEnabled: boolean): PluginDoctorChe
       key: id, label: name, status: 'warn',
       detail: executable ? '已检测到启动程序，尚无已初始化的配置。' : '未检测到启动程序或已初始化的配置。',
     };
-    if (!pluginEnabled || !state.enabled || path.relative(project, state.project) !== '' || journal.pending) {
+    if (!pluginEnabled || !state.enabled || !routed || path.relative(project, routed) !== '' || journal.pending) {
       return { key: id, label: name, status: 'warn', detail: '已检测到客户端配置目录，当前工作区的自动接入未生效。' };
     }
     try {

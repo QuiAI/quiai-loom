@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import * as fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+const lockfile = createRequire(new URL('../../../toolchain/package.json', import.meta.url))('proper-lockfile');
 
 export class GraphifyError extends Error {
   constructor(code, message, details = {}) {
@@ -65,8 +68,12 @@ export function cacheBytes(dir) {
 export async function withCache(projectRoot, cache, run) {
   checkCache(projectRoot, cache, true);
   const lock = path.join(cache, '.lock');
-  try { fs.mkdirSync(lock); } catch (error) {
-    if (error.code === 'EEXIST') throw new GraphifyError('PLUGIN_BUSY', 'Graphify cache is locked by another invocation.');
+  let release;
+  // Keep a heartbeat so that a killed CLI cannot permanently block future builds.
+  try {
+    release = await lockfile.lock(cache, { lockfilePath: lock, retries: 0, stale: 600_000, update: 10_000 });
+  } catch (error) {
+    if (error.code === 'ELOCKED') throw new GraphifyError('PLUGIN_BUSY', 'Graphify cache is locked by another invocation.');
     throw error;
   }
   try {
@@ -82,6 +89,6 @@ export async function withCache(projectRoot, cache, run) {
     }
     return await run(current, previous);
   } finally {
-    fs.rmdirSync(lock);
+    await release();
   }
 }

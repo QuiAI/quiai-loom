@@ -515,8 +515,11 @@ export async function reportBackConfiguredSource(
           if (error instanceof Error) reported = feishuReportFailure('[feishu-tables] ' + error.message);
           throw error;
         }
-      });
+      }, matched.pluginId === FEISHU_PLUGIN_ID ? { progressBudgetMs: SOURCE_PLUGIN_TIMEOUT_MS } : {});
     } catch (error) {
+      if (error instanceof PluginError && error.code === 'PLUGIN_TIMEOUT' && matched.pluginId === FEISHU_PLUGIN_ID) {
+        throw new PluginError(error.code, '飞书回填超时，写入结果未确认，请先核对原表再重试。');
+      }
       if (error instanceof PluginError && ['PLUGIN_TIMEOUT', 'PLUGIN_PROCESS_EXIT', 'PLUGIN_CALL_FAILED'].includes(error.code)) {
         throw new PluginError(error.code, reported ?? '回填未确认，请先核对原表再重试。');
       }

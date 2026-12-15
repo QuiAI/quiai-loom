@@ -23,7 +23,7 @@ test('managed file edits preserve user settings and stop at collisions', () => {
     assert.equal(editConfig(format, first.text, first.claims, desired).text, first.text);
     const off = editConfig(format, first.text, first.claims, {});
     assert.match(off.text, /keep/);
-    const decode = format === 'dsh' ? parseYaml : format === 'json' ? parseJsonc : parseToml;
+    const decode = (text: string) => format === 'dsh' ? parseYaml(text) : format === 'json' ? parseJsonc(text) : parseToml(text);
     assert.deepEqual(decode(off.text), decode(original));
   }
   const existing = '{"mcpServers":{"shadow-toolchain":{"command":"mine"}}}';
@@ -118,6 +118,11 @@ test('startup installs six clients, off survives another startup, and an open MC
   assert.deepEqual((await client.listTools()).tools, []);
   await stale.connect(new StdioClientTransport({ ...command, env, cwd: path.join(home, 'project') }));
   assert.deepEqual((await stale.listTools()).tools, []);
+  const registry = path.join(home, '.config', 'quiteer-loom', 'workspaces.json');
+  fs.writeFileSync(registry, JSON.stringify([{ path: path.join(home, 'other'), folders: [root] }]));
+  assert.ok((await stale.listTools()).tools.some(tool => tool.name === 'get_project_context'));
+  fs.writeFileSync(registry, '[]');
+  assert.deepEqual((await stale.listTools()).tools, []);
   assert.deepEqual(fs.readdirSync(path.join(home,'project')), ['.git']);
   assert.deepEqual(fs.readdirSync(path.join(home,'other')), []);
 });
@@ -175,13 +180,17 @@ test('enabled contributions reconcile across six hosts and a live skill session'
   assert.ok((await client.listPrompts()).prompts.some(entry => entry.name === 'alpha_read'));
   await proxy.connect(new StdioClientTransport({ ...JSON.parse(read('.cursor/mcp.json')).mcpServers['loom-alpha'], env, cwd: project }));
   assert.deepEqual((await proxy.listTools()).tools.map(tool => tool.name), ['alpha_echo']);
-  assert.equal((await proxy.callTool({ name: 'alpha_echo', arguments: {} })).content[0].text, 'ok');
+  const echo = await proxy.callTool({ name: 'alpha_echo', arguments: {} });
+  assert.ok(Array.isArray(echo.content));
+  assert.equal(echo.content[0].text, 'ok');
   const disabled = JSON.parse((await run('plugin', 'disable', 'alpha')).stdout);
   assert.deepEqual(disabled.toggle, { workspaceUpdated: true, enabled: false, harnessSync: 'completed' });
   await assert.rejects(proxy.callTool({ name: 'alpha_echo', arguments: {} }), /PLUGIN_DISABLED/);
   assert.ok(files.map(read).every(text => !text.includes('loom-alpha') && text.includes('loom-beta')));
   assert.ok(!(await client.listPrompts()).prompts.some(entry => entry.name === 'alpha_read'));
-  assert.equal((await client.getPrompt({ name: 'beta_read' })).messages[0].content.text, 'beta instructions');
+  const prompt = (await client.getPrompt({ name: 'beta_read' })).messages[0].content;
+  assert.equal(prompt.type, 'text');
+  assert.equal(prompt.text, 'beta instructions');
   const cursor = JSON.parse(read('.cursor/mcp.json'));
   cursor.mcpServers['loom-beta'].command = 'my-custom-launcher';
   fs.writeFileSync(path.join(home, '.cursor/mcp.json'), JSON.stringify(cursor));

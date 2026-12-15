@@ -114,7 +114,8 @@ async function check(key, label, action, onFailure) {
   } catch (error) {
     if (!(error instanceof FlutterError)) throw error;
     const missingSdk = (key === 'flutter' || key === 'dart') && error.code === 'SDK_NOT_FOUND';
-    return { key, label, status: 'fail', detail: error.message, ...onFailure,
+    const detail = missingSdk ? `未找到 ${label}。请检查 PATH 或插件的 flutterBin 设置。` : error.message;
+    return { key, label, status: 'fail', detail, ...onFailure,
       ...(missingSdk && { missingRequired: 'component' }) };
   }
 }
@@ -132,7 +133,9 @@ export async function doctor(context, options = {}) {
   };
   const flutter = await check('flutter', 'Flutter SDK', version('flutter', /^Flutter\s+(\S+)/m), { installCmd });
   const dart = await check('dart', 'Dart SDK', version('dart', /^Dart SDK version:\s*(\S+)/m), { installCmd });
-  const handshake = check('dartMcp', 'Dart MCP handshake', async () => {
+  const handshake = dart.status === 'fail'
+    ? { key: 'dartMcp', label: 'Dart MCP handshake', status: 'fail', detail: 'Dart SDK 不可用，无法启动 MCP。', installCmd }
+    : check('dartMcp', 'Dart MCP handshake', async () => {
     const info = await probe(sdk.dart(), context.cachePath);
     return { status: 'pass', detail: 'Initialized MCP and found get_runtime_errors.',
       version: typeof info.version === 'string' && info.version.trim() ? info.version : undefined };

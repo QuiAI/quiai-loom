@@ -314,7 +314,9 @@ async function main(opts, { emit, readInput, requestId, cacheBaseDir, runtime })
     }
     const fields = reportFields(opts, opts);
     try {
-      await writeTrackedRecord(projectContext(opts.project, cacheBaseDir), opts.url, 'update', { id: opts.recordId, fields }, { label: '回填飞书记录', request: await tableRequest() });
+      await writeTrackedRecord(projectContext(opts.project, cacheBaseDir), opts.url, 'update', { id: opts.recordId, fields }, {
+        label: '回填飞书记录', reportBack: true, request: await tableRequest(),
+      });
     } catch (error) {
       if (error.beforeWrite) throw error;
       throw new Error(`${error.message}。请先核对原表再重试。`, { cause: error });
