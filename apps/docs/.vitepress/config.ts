@@ -7,7 +7,7 @@ export default defineConfig({
   lang: 'zh-CN',
   markdown: { codeCopyButtonTitle: '复制代码' },
   title: 'Quiteer Loom',
-  description: '按项目启用插件，让团队与 Agent 共享任务、诊断和排障证据。v0.4.2 桌面工作台、CLI 与 MCP 使用指南。',
+  description: '按项目启用插件，让团队与 Agent 共享任务、诊断和排障证据。v0.4.3 桌面工作台、CLI 与 MCP 使用指南。',
   base,
   head: [['link', { rel: 'icon', type: 'image/svg+xml', href: base + 'logo.svg' }]],
   ignoreDeadLinks: false,

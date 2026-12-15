@@ -143,7 +143,7 @@ export function createShadowMcpServer(
 
   const server = new McpServer({
     name: 'quiteer-loom-toolchain',
-    version: '0.4.2',
+    version: '0.4.3',
   }, { instructions: liveSourceRule });
 
   const settingsBase = path.join(os.homedir(), '.config', 'quiteer-loom', 'plugin-settings');
@@ -464,7 +464,11 @@ export function createShadowMcpServer(
     'Scan all git worktrees/branches and flag overlapping files modified in multiple branches simultaneously.',
     {},
     async () => {
-      const res = await client.call<{ compactText: string }>('scan_branch_overlaps', { caller }, 31_000);
+      const res = await client.call<{ compactText: string; incomplete?: boolean }>('scan_branch_overlaps', { caller }, 31_000);
+      if (res.incomplete) return {
+        isError: true, structuredContent: { code: 'GIT_SCAN_INCOMPLETE', incomplete: true },
+        content: [{ type: 'text', text: 'GIT_SCAN_INCOMPLETE\n' + res.compactText }],
+      };
       return { content: [{ type: 'text', text: res.compactText }] };
     },
   );

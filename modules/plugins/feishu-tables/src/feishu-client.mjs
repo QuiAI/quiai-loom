@@ -278,18 +278,41 @@ export async function readDocument(request, doc) {
   };
 }
 
-export async function readTable(request, table) {
+export async function readReportRecords(request, table, ids) {
+  const rows = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const { records } = await request('POST', `${table.api}/records/batch_get`, {
+      body: { record_ids: ids.slice(i, i + 100).map(identifier) },
+    });
+    if (!Array.isArray(records)) throw new Error('飞书批量查询未返回记录列表。');
+    for (const record of records) {
+      if (!record.fields) throw new Error('飞书批量查询未返回记录字段。');
+      // batch_get returns text runs where the single-record and list APIs return strings.
+      const values = { ...record.fields };
+      for (const [key, value] of Object.entries(values)) {
+        if (Array.isArray(value) && value.length && value.every(part => part?.type === 'text' && typeof part.text === 'string')) {
+          values[key] = value.map(part => part.text).join('');
+        }
+      }
+      rows.push({ id: record.record_id, values });
+    }
+  }
+  return rows;
+}
+
+export async function readTable(request, table, reportIds) {
   const { id, title, kind } = table;
   if (kind === 'docx' || kind === 'doc') return readDocument(request, table);
   if (kind === 'bitable') {
-    const [definitions, records] = await Promise.all([
+    const [definitions, rows] = await Promise.all([
       listItems(request, `${table.api}/fields`),
-      listItems(request, `${table.api}/records`, table.view ? { view_id: table.view } : {}),
+      reportIds ? readReportRecords(request, table, reportIds)
+        : listItems(request, `${table.api}/records`, table.view ? { view_id: table.view } : {})
+          .then(records => records.map(r => ({ id: r.record_id, values: r.fields ?? {} }))),
     ]);
     const fields = definitions.map(f => ({ key: f.field_name, label: f.field_name, type: f.is_computed ? 'readonly' : fieldKinds.get(f.type) || 'readonly',
       options: f.property?.options?.map(o => o.name) }));
-    return { kind, id, title, sourceKey: [kind, table.token, id, table.view || ''].join(':'), fields,
-      rows: records.map(r => ({ id: r.record_id, values: r.fields ?? {} })) };
+    return { kind, id, title, sourceKey: [kind, table.token, id, table.view || ''].join(':'), fields, rows };
   }
 
   const values = [];

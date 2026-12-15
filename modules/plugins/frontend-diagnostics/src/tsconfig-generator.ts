@@ -259,9 +259,9 @@ export function generateShadowTsconfig(
   const shadowDir = workspace.paths.configDir;
   const hostBaseDir = sourceConfigPath ? path.dirname(sourceConfigPath) : workspace.paths.projectRoot;
 
-  const merged: RawTsConfig = sourceConfigPath
-    ? loadFlattenedLocalTsconfig(sourceConfigPath, options.snapshots)
-    : {};
+  const baseConfig = path.join(hostBaseDir, 'tsconfig.base.json');
+  const preset = sourceConfigPath ?? (fs.existsSync(baseConfig) ? baseConfig : undefined);
+  const merged: RawTsConfig = preset ? loadFlattenedLocalTsconfig(preset, options.snapshots) : {};
 
   const rawCompilerOptions: Record<string, unknown> = { ...merged.compilerOptions };
   const strippedOptions: string[] = [];
@@ -320,6 +320,14 @@ export function generateShadowTsconfig(
       .filter((dir): dir is string => typeof dir === 'string');
     if (outputs.length) shadowConfig.exclude = outputs.map(dir => rewriteGlobOrPath(shadowDir, hostBaseDir, dir));
   }
+  // Without an explicit project, avoid typechecking copies of the workspace
+  // embedded in Rust and Tauri build outputs. Never override host globs.
+  if (!sourceConfigPath && !merged.include && !merged.files && !merged.exclude) {
+    const generated = ['**/node_modules', '**/dist', '**/src-tauri/resources', '**/src-tauri/binaries'];
+    if (fs.existsSync(path.join(hostBaseDir, 'Cargo.toml'))) generated.push('target');
+    shadowConfig.exclude = [...(shadowConfig.exclude ?? []),
+      ...generated.map(dir => rewriteGlobOrPath(shadowDir, hostBaseDir, dir))];
+  }
 
   const shouldInjectVue =
     options.injectVueContentMapper ?? projectUsesVue(workspace.paths.projectRoot);
@@ -362,7 +370,7 @@ export function generateShadowTsconfig(
 
 // A project can own sources AND reference other projects. Only omit pure solution nodes.
 export function projectConfigs(root: string, snapshots: Map<string, string | undefined>): string[] {
-  for (const name of ['tsconfig.app.json', 'tsconfig.web.json', 'tsconfig.json', 'tsconfig.node.json', 'package.json']) {
+  for (const name of ['tsconfig.app.json', 'tsconfig.web.json', 'tsconfig.json', 'tsconfig.node.json', 'tsconfig.base.json', 'package.json']) {
     const file = path.join(root, name);
     snapshots.set(file, fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined);
   }

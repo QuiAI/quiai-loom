@@ -1,5 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import { freemem } from 'node:os';
+import { getHeapStatistics } from 'node:v8';
 import path from 'node:path';
 import { PROJECT_DIAGNOSTIC_FILE } from '../../../toolchain/runtime/diagnostic-paths.mjs';
 import type { DiagnosticSink } from './host.js';
@@ -232,6 +235,7 @@ export class TypecheckEngine {
   private child: ChildProcess | null = null;
   private mode: DiagnosticSource = 'ts7';
   private stopped = false;
+  private restarted = false;
   private generatedInputs = new Map<string, number>();
   private lastBatch: ParsedWatchBatch | null = null;
   private checkingConfig: string | undefined;
@@ -346,6 +350,8 @@ export class TypecheckEngine {
 
   public start(): void {
     this.stopped = false;
+    this.restarted = false;
+    this.mode = 'ts7';
     const config = this.options.fallbackTsconfigPath;
     const resolved = config && resolveSolutionTypecheckConfig(this.workspace.paths.projectRoot, config);
     if (this.options.allowFallback !== false && resolved) {
@@ -444,7 +450,7 @@ export class TypecheckEngine {
     this.attachWatchProcess(bin, args, 'vue-tsc');
   }
 
-  private attachWatchProcess(bin: string, args: string[], source: DiagnosticSource): void {
+  private attachWatchProcess(bin: string, args: string[], source: DiagnosticSource, nodeArgs: string[] = []): void {
     this.cycleGate.reset();
     this.lastBatch = null;
     this.failure = null;
@@ -452,7 +458,7 @@ export class TypecheckEngine {
 
     // Spawn a supplied Node entry directly so stopping the watcher terminates the compiler itself.
     const isNodeEntry = /\.[cm]?js$/i.test(bin);
-    const proc = spawn(isNodeEntry ? process.execPath : bin, isNodeEntry ? [bin, ...args] : args, {
+    const proc = spawn(isNodeEntry ? process.execPath : bin, isNodeEntry ? [...nodeArgs, bin, ...args] : args, {
       cwd: this.workspace.paths.projectRoot,
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin),
@@ -460,6 +466,7 @@ export class TypecheckEngine {
       env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
     });
     this.child = proc;
+    let cause = '';
 
     const handleChunk = (buf: Buffer): void => {
       if (this.child !== proc) return;
@@ -502,6 +509,9 @@ export class TypecheckEngine {
     proc.stderr?.on('data', (buf: Buffer) => {
       if (this.child !== proc) return;
       const text = buf.toString('utf8');
+      if (/heap out of memory|allocation failed/i.test(text)) cause = '内存不足';
+      else if (/MODULE_NOT_FOUND|Cannot find module/i.test(text)) cause = '缺少编译器依赖';
+      else if (/EMFILE|ENOSPC/i.test(text)) cause = '文件监听资源不足';
       // TS < 7.1 不认识 --runExternalCode 时直接触发降级
       if (source === 'ts7' && /Unknown compiler option.*runExternalCode/i.test(text)) {
         this.fallbackToVueTsc('installed tsc does not support --runExternalCode');
@@ -528,9 +538,22 @@ export class TypecheckEngine {
 
     proc.on('exit', (code, signal) => {
       if (this.child !== proc || this.stopped) return;
-      const detail = `${source} watch exited ${signal ? `on ${signal}` : `with code ${code ?? 'unknown'}`}`;
+      const heapMiB = Math.ceil(getHeapStatistics().heap_size_limit / 2 ** 20);
+      const retryWithMoreHeap = cause === '内存不足' && heapMiB < 8192 && freemem() > 10 * 2 ** 30 &&
+        !/--max[-_]old[-_]space[-_]size/.test(process.env.NODE_OPTIONS ?? '');
+      const detail = `${source} watch exited ${signal ? `on ${signal}` : `with code ${code ?? 'unknown'}`}` +
+        (cause ? ' · ' + cause : '');
       if (source === 'ts7' && this.options.allowFallback !== false) {
         this.fallbackToVueTsc(detail);
+      } else if (source === 'vue-tsc' && !this.options.vueTscBinary && !this.restarted && (this.lastBatch || retryWithMoreHeap)) {
+        // Drop stale results and permit one clean restart. Only increase the
+        // memory budget on a confirmed heap failure with sufficient headroom.
+        this.restarted = true;
+        this.child = null;
+        this.store.clearSource(source);
+        this.state = { name: source, active: true, status: 'running', detail: detail + ' · 正在重新启动' };
+        this.attachWatchProcess(bundledVueTsc() ?? bin, args, source,
+          retryWithMoreHeap ? ['--max-old-space-size=8192'] : []);
       } else {
         fail('checker_exited', detail);
       }
@@ -549,6 +572,13 @@ export class TypecheckEngine {
   }
 }
 
+function bundledVueTsc(): string | undefined {
+  try {
+    const require = createRequire(new URL('../../../toolchain/package.json', import.meta.url));
+    return require.resolve('vue-tsc/bin/vue-tsc.js');
+  } catch { return undefined; }
+}
+
 function resolveVueTscBinary(projectRoot: string): string {
   const nodeEntry = path.join(projectRoot, 'node_modules', 'vue-tsc', 'bin', 'vue-tsc.js');
   if (fs.existsSync(nodeEntry)) return nodeEntry;
@@ -558,7 +588,7 @@ function resolveVueTscBinary(projectRoot: string): string {
   if (fs.existsSync(localBin)) {
     return localBin;
   }
-  return `${binName}${ext}`;
+  return bundledVueTsc() ?? `${binName}${ext}`;
 }
 
 function resolveTs7Binary(projectRoot: string): string {

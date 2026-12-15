@@ -168,12 +168,13 @@ impl<'a> Parser<'a> {
                     _ => return Err(format!("Unsupported escape \\{}", esc as char)),
                 }
             } else {
-                // 解析完整 UTF-8 字符
-                let rest = std::str::from_utf8(&self.bytes[self.pos..])
-                    .map_err(|_| "Invalid UTF-8 in JSON string".to_string())?;
-                let ch = rest.chars().next().ok_or_else(|| "Unexpected EOF".to_string())?;
-                out.push(ch);
-                self.pos += ch.len_utf8();
+                // Validate just this literal span, never the entire remaining IPC response.
+                let start = self.pos;
+                while self.pos < self.bytes.len() && !matches!(self.bytes[self.pos], b'"' | b'\\') {
+                    self.pos += 1;
+                }
+                out.push_str(std::str::from_utf8(&self.bytes[start..self.pos])
+                    .map_err(|_| "Invalid UTF-8 in JSON string".to_string())?);
             }
         }
         Err("Unterminated JSON string".to_string())
@@ -255,6 +256,17 @@ impl<'a> Parser<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_overlap_response_preserves_unicode_and_escapes() {
+        let label = "分支\\路径/🧪\n".repeat(16);
+        let row = escape_json_string(&label);
+        let raw = format!("[{}]", vec![row; 10_000].join(","));
+        let parsed = parse_json(&raw).unwrap();
+        let rows = parsed.as_array().unwrap();
+        assert_eq!(rows.len(), 10_000);
+        assert!(rows.iter().all(|v| v.as_str() == Some(label.as_str())));
+    }
 
     #[test]
     fn parses_ipc_response_and_escapes_strings() {

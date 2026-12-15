@@ -10,7 +10,7 @@ import { createShadowMcpServer } from '../src/mcp/server.js';
 import { getTaskPacket, listTaskPackets, manageTaskVersion } from '../src/tools/task-packet.js';
 import { ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
 import { applyLocalProxy, cliError, getLarkCliStatus, larkRequest, loginWithLarkCli, logoutLarkCli, verificationLink } from '../../plugins/feishu-tables/src/lark-cli-adapter.mjs';
-import { createTableRequest, tableOperation } from '../../plugins/feishu-tables/src/feishu-client.mjs';
+import { createTableRequest, readReportRecords, tableOperation } from '../../plugins/feishu-tables/src/feishu-client.mjs';
 import { materializeTableArchive } from '../../plugins/feishu-tables/src/materializer.mjs';
 
 test('Feishu CLI respects explicit proxies and accepts only a shared Windows loopback proxy', async () => {
@@ -37,6 +37,23 @@ test('Feishu CLI respects explicit proxies and accepts only a shared Windows loo
 
 const baseUrl = 'https://team.feishu.cn/base/appA?table=tblA';
 const sheetUrl = 'https://team.feishu.cn/sheets/book?sheet=sheetA';
+
+test('Bitable report snapshots read only requested IDs in bounded groups and preserve field types', async () => {
+  const ids = Array.from({ length: 500 }, (_, i) => 'rec' + i);
+  const groups: string[][] = [];
+  const request = async (method: string, route: string, { body }: { body: { record_ids: string[] } }) => {
+    assert.equal(method, 'POST');
+    assert.equal(route, '/table/records/batch_get');
+    groups.push(body.record_ids);
+    return { records: body.record_ids.map(record_id => ({ record_id, fields: {
+      备注: [{ type: 'text', text: '旧' }, { type: 'text', text: '值' }], 类型: ['界面', '交互'],
+    } })) };
+  };
+  const rows = await readReportRecords(request, { api: '/table' }, ids);
+  assert.deepEqual(groups.map(group => group.length), [100, 100, 100, 100, 100]);
+  assert.deepEqual(groups.flat(), ids);
+  assert.deepEqual(rows.at(-1), { id: 'rec499', values: { 备注: '旧值', 类型: ['界面', '交互'] } });
+});
 
 test('Feishu reports only completed requests, never failed pages or cancelled downloads', async t => {
   let hits = 0, progress = 0;

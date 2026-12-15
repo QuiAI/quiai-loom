@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "context7",
   "name": "Context7 依赖文档",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "扫描项目依赖并通过 Context7 查询库文档。",
   "category": "ai-knowledge",
   "tags": ["dependencies", "documentation"],

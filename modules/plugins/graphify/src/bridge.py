@@ -9,6 +9,11 @@ import sys
 
 VERSION = "0.9.129"
 stage = Path.cwd().resolve()
+stage_roots = [stage]
+if os.name == "nt" and re.match(r"^[A-Za-z]:\\", str(stage)):
+    # Graphify creates temporary files with an extended-length absolute path.
+    # Compare the resolved path against the same directory in either spelling.
+    stage_roots.append(Path("\\\\?\\" + str(stage)))
 violations = []
 
 
@@ -23,7 +28,8 @@ def check_path(value, dir_fd=-1):
     if dir_fd not in (-1, None):
         # Graphify uses descriptor-relative cleanup on POSIX.
         value = Path(os.readlink(f"/proc/self/fd/{dir_fd}")) / os.fsdecode(value)
-    if not Path(os.fsdecode(value)).resolve().is_relative_to(stage):
+    target = Path(os.fsdecode(value)).resolve()
+    if ".." in target.parts or not any(target.is_relative_to(root) for root in stage_roots):
         refuse("Graphify attempted to write outside its staging directory.")
 
 

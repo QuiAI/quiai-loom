@@ -1272,7 +1272,23 @@ fn main() -> ExitCode {
             r#"{{"id":{},"method":"scan_branch_overlaps","params":{{}}}}"#,
             escape_json_string(&make_request_id("overlaps"))
         );
-        return run_required_query(send_ndjson_request_with_timeout(&ep.socket_path, &req, 31_000), opts.json_output, "无法扫描工作树重叠");
+        let response = send_ndjson_request_with_timeout(&ep.socket_path, &req, 31_000);
+        if let Ok(raw) = &response {
+            if let Ok(mut reply) = serde_json::from_str::<serde_json::Value>(raw) {
+                if reply["result"]["incomplete"] == true {
+                    if opts.json_output {
+                        reply["ok"] = false.into();
+                        reply["incomplete"] = true.into();
+                        reply["code"] = "GIT_SCAN_INCOMPLETE".into();
+                        println!("{}", reply);
+                    } else {
+                        eprintln!("GIT_SCAN_INCOMPLETE: {}", reply["result"]["compactText"].as_str().unwrap_or("工作树扫描不完整"));
+                    }
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        return run_required_query(response, opts.json_output, "无法扫描工作树重叠");
     }
 
     if opts.subcommand == Subcommand::Setup {

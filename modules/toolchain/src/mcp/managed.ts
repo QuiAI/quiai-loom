@@ -10,9 +10,9 @@ import { createShadowMcpServer, mcpCaller } from './server.js';
 import { harnessPluginSettings, harnessPluginSettingsFile, loadAiHarness } from '../plugins/ai-harness-adapter.js';
 import { liveSourceRule } from '../tools/source-awareness.js';
 
-const { activeHarnessProject, harnessStateFile, readHarnessState } = await loadAiHarness();
+const { activeHarnessProject, harnessStateFile, readHarnessState, harnessProjectForRepository, workspaceRegistryFile } = await loadAiHarness();
 
-const server = new Server({ name: 'quiteer-loom', version: '0.4.2' }, {
+const server = new Server({ name: 'quiteer-loom', version: '0.4.3' }, {
   capabilities: { tools: { listChanged: true }, prompts: { listChanged: true } }, instructions: liveSourceRule,
 });
 // Some clients start stdio servers in their own installation directory. When they
@@ -27,18 +27,15 @@ function clientRepository() {
   return dir;
 }
 const repository = clientRepository();
-let bound = activeHarnessProject();
+const resolveProject = () => harnessProjectForRepository(repository, activeHarnessProject());
+let bound = resolveProject();
 let connection: Promise<Client> | undefined;
 const active = () => {
-  const project = activeHarnessProject();
+  const project = resolveProject();
   if (!project) return false;
   try {
     if (!harnessPluginSettings(project).enabled) return false;
   } catch { return false; }
-  if (repository) {
-    const relative = path.relative(repository, project);
-    if (path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep)) return false;
-  }
   // A live agent must never inherit another project's data when the desktop switches folders.
   bound ||= project;
   return path.relative(bound, project) === '';
@@ -57,7 +54,8 @@ function session() {
   connection ??= connect().catch(error => { connection = undefined; throw error; });
   return connection;
 }
-const skills = () => Object.values(readHarnessState().contributions ?? {}).flatMap(item => item.skills);
+const skills = () => path.relative(bound, activeHarnessProject()) === ''
+  ? Object.values(readHarnessState().contributions ?? {}).flatMap(item => item.skills) : [];
 const groups: Record<string, string[]> = {
   diagnostics: ['get_diagnostics', 'get_telemetry'], 'repo-map': ['get_repo_map', 'read_code_skeleton'],
   'ipc-impact': ['get_file_impact', 'check_ipc_bridge'], snapshots: ['git-safety_create_snapshot'],
@@ -67,7 +65,7 @@ const groups: Record<string, string[]> = {
 function disabledNames() {
   const state = readHarnessState();
   const excluded = new Set((state.disabled || []).flatMap(group => groups[group] || []));
-  if (state.contributions) {
+  if (state.contributions && !path.relative(bound, state.project)) {
     const enabled = new Set(Object.values(state.contributions).flatMap(item => item.tools));
     for (const tool of groups.plugins) {
       if ((tool.startsWith('quiteer-plugin-feishu-tables_') ||
@@ -114,7 +112,7 @@ const changed = () => {
 const watchOptions = { interval: 250, persistent: false };
 let watchedSettings = '';
 function onChange() {
-  const project = activeHarnessProject();
+  const project = resolveProject();
   const next = project ? harnessPluginSettingsFile(project) : '';
   if (next !== watchedSettings) {
     if (watchedSettings) fs.unwatchFile(watchedSettings, onChange);
@@ -125,10 +123,12 @@ function onChange() {
 }
 server.oninitialized = () => {
   fs.watchFile(harnessStateFile(), watchOptions, onChange);
+  fs.watchFile(workspaceRegistryFile(), watchOptions, onChange);
   onChange();
 };
 server.onclose = () => {
   fs.unwatchFile(harnessStateFile(), onChange);
+  fs.unwatchFile(workspaceRegistryFile(), onChange);
   if (watchedSettings) fs.unwatchFile(watchedSettings, onChange);
   void connection?.then(client => client.close()).catch(() => {});
 };

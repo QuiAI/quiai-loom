@@ -361,6 +361,22 @@ test('negative doctor reports stay actionable without opening a circuit or maski
   assert.equal(runtime.state('broken').status, 'circuit_open');
 });
 
+test('verification connection errors preserve only the allowed code and never relay raw target data', async t => {
+  const { storage, root } = fixture(t);
+  const script = path.join(root, 'verify.mjs');
+  fs.writeFileSync(script, `
+    console.log(JSON.stringify({ ok: false, incomplete: true, code: process.argv[2], message: 'secret-url' }));
+    process.exitCode = 1;
+  `);
+  const runtime = new PluginRuntimeManager(storage);
+  runtime.register(manifest, { doctor: goodDoctor }, true);
+  const run = (key: string) => runtime.execute('fixture', 'attach-check', 'cli',
+    ctx => runPluginProcess(script, [key], ctx, { cliId: 'web-electron-verify' }));
+  await assert.rejects(run('CDP_UNAVAILABLE'), (err: unknown) =>
+    err instanceof PluginError && err.code === 'CDP_UNAVAILABLE' && !err.message.includes('secret-url'));
+  await assert.rejects(run('unexpected'), { code: 'PLUGIN_PROCESS_EXIT' });
+});
+
 test('real child exits and timeouts count as failures while another plugin runs', async t => {
   const { storage, root } = fixture(t);
   const script = path.join(root, 'worker.mjs');
@@ -575,6 +591,7 @@ test('disabled plugins stay off during unreadable cache polls and can restart af
       assert.equal(list.result.find(item => item.manifest.id === id).enabled, false);
       const response = await command('plugin_status');
       assert.ok(response.ok && 'plugins' in response.result);
+      assert.ok(Array.isArray(response.result.plugins));
       const state = response.result.plugins.find(item => item.id === id)!;
       assert.equal(state.enabled, false);
       assert.equal(state.status, 'disabled');

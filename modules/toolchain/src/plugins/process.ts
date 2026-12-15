@@ -20,6 +20,7 @@ export function runPluginProcess(
   options: {
     env?: NodeJS.ProcessEnv;
     input?: string;
+    cliId?: string;
     expectedFailurePrefix?: string;
     reportFailure?: (stderr: string) => void;
   } = {},
@@ -58,6 +59,18 @@ export function runPluginProcess(
       if (ctx.signal.aborted) return reject(new PluginError('PLUGIN_TIMEOUT', 'Plugin invocation timed out.'));
       if (overflow) return reject(new PluginError('PLUGIN_PROCESS_EXIT', 'Plugin exceeded the output limit.'));
       if (code === 0) return resolve(Buffer.concat(stdout).toString('utf8'));
+      // Never echo raw stdout, target URLs, page content, or arbitrary plugin errors.
+      if (!signal && (options.cliId === 'web-electron-verify' || options.cliId === 'flutter-dart')) {
+        try {
+          const failure = JSON.parse(Buffer.concat(stdout).toString('utf8'));
+          const key = failure.code;
+          if (failure.ok === false && failure.incomplete === true &&
+            (options.cliId === 'flutter-dart' ? key === 'SDK_NOT_FOUND' :
+              ['CDP_UNAVAILABLE', 'CDP_AMBIGUOUS', 'FRESH_INSTANCE_REQUIRED', 'BACKEND_MISSING'].includes(key))) {
+            return reject(new PluginError(key, key));
+          }
+        } catch { /* Malformed output is a process failure. */ }
+      }
       const diagnostic = Buffer.concat(stderr).toString('utf8');
       if (!signal && options.expectedFailurePrefix &&
         diagnostic.trimEnd().split(/\r?\n/).at(-1)?.startsWith(options.expectedFailurePrefix)) {

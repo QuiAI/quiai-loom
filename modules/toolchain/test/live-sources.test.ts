@@ -219,7 +219,7 @@ test('Feishu workspace tasks and tables share plugin enablement and the invocati
   assert.equal((await pluginCommand('plugin_disable')).result.status, 'disabled');
   assert.equal((await listTasks()).error.code, 'PLUGIN_DISABLED');
   assert.equal((await listTable()).code, 'PLUGIN_DISABLED');
-  assert.deepEqual(requests, []);
+  assert.equal(requests.length, 0);
   assert.equal((await pluginCommand('plugin_enable')).result.status, 'idle');
   assert.deepEqual(await listTasks(), { ok: true, data: { tasks: [] } });
   assert.equal((await listTable()).ok, true);
@@ -298,7 +298,7 @@ async function verifyFeishuPulls(t: TestContext, Daemon = ShadowToolchainDaemon)
   }
 }
 
-test('Feishu summary, task and pull each fetch the remote records; an outage preserves only the desktop archive', verifyFeishuPulls);
+test('Feishu summary, task and pull each fetch the remote records; an outage preserves only the desktop archive', t => verifyFeishuPulls(t));
 
 test('new MCP reads live Feishu records with the released v0.3.0 daemon', {
   skip: !process.env.LOOM_TEST_LEGACY_DAEMON && 'CI supplies the released daemon source',
@@ -309,6 +309,7 @@ test('new MCP reads live Feishu records with the released v0.3.0 daemon', {
 
 test('MCP waits for slow report-back and sends one Bitable batch, surfacing API errors and missing receipts', async t => {
   const writes: string[] = [];
+  const reads: string[][] = [];
   const rows = [{ record_id: 'recA', fields: { 进度: '待修', 说明: '' } }, { record_id: 'recB', fields: { 进度: '待修', 说明: '' } }];
   let rejectWrite = false, omitReceipt = false;
   let pendingReceipt: Promise<void> | undefined;
@@ -316,15 +317,25 @@ test('MCP waits for slow report-back and sends one Bitable batch, surfacing API 
     res.setHeader('Content-Type', 'application/json');
     const api = req.url!.split('?')[0];
     if (req.method === 'GET') {
-      const items = api.endsWith('/fields') ? ['进度', '说明'].map(field_name => ({ field_name, type: 1 })) : rows;
+      assert.ok(api.endsWith('/fields'), 'report-back must not scan the whole table');
+      const items = ['进度', '说明'].map(field_name => ({ field_name, type: 1 }));
       res.end(JSON.stringify({ code: 0, data: { items, has_more: false } }));
+      return;
+    }
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const input = JSON.parse(body);
+    if (api.endsWith('/records/batch_get')) {
+      assert.equal(req.method, 'POST');
+      reads.push(input.record_ids);
+      const records = rows.filter(row => input.record_ids.includes(row.record_id)).reverse().map(row => ({
+        ...row, fields: { ...row.fields, 进度: [{ type: 'text', text: row.fields.进度 }] },
+      }));
+      res.end(JSON.stringify({ code: 0, data: { records } }));
       return;
     }
     writes.push(req.method + ' ' + api);
     if (rejectWrite) { res.end(JSON.stringify({ code: 1254061, msg: 'NumberFieldConvFail' })); return; }
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    const input = JSON.parse(body);
     const records = input.records ?? [{ record_id: 'recA', fields: input.fields }];
     for (const rec of records) Object.assign(rows.find(row => row.record_id === rec.record_id)!.fields, rec.fields);
     if (req.method === 'PUT') await delay(2200);
@@ -343,8 +354,10 @@ test('MCP waits for slow report-back and sends one Bitable batch, surfacing API 
   assert.deepEqual(rows.map(row => row.fields), [{ 进度: '复测', 说明: '已修复\n顶栏' }, { 进度: '待验证', 说明: '' }]);
   const base = '/open-apis/bitable/v1/apps/appDemo/tables/tblDemo/records';
   assert.deepEqual(writes, ['PUT ' + base + '/recA', 'POST ' + base + '/batch_update']);
+  assert.deepEqual(reads, [['recA'], ['recA'], ['recA', 'recB']]);
   const journal = path.join(path.dirname(ws.paths.rootDir), 'operation-history');
   const entries = fs.readdirSync(journal).map(f => JSON.parse(fs.readFileSync(path.join(journal, f), 'utf8')));
+  assert.ok(entries.some(e => e.remote?.recordId === 'recA' && e.remote?.undo === 'update' && e.remote.previous.进度 === '待修'));
   assert.ok(entries.some(e => e.remote?.recordId === 'recB' && e.remote?.undo === 'update' && e.remote.previous.进度 === '待修'));
 
   for (const invalid of [{ records: [] }, { records: [records[0], records[0]] }, { records: [{ recordId: 'recA' }] },
@@ -374,6 +387,9 @@ test('MCP waits for slow report-back and sends one Bitable batch, surfacing API 
   }
   await waitFor(async () => fs.readdirSync(journal).filter(f => f.endsWith('.json') && !previousEntries.has(f))
     .filter(f => JSON.parse(fs.readFileSync(path.join(journal, f), 'utf8')).status === 'success').length === 2);
+  assert.equal(writes.length, 5);
+  const missing = await report({ records: [records[0], { recordId: 'missing', status: '复测' }] });
+  assert.equal(missing.isError, true);
   assert.equal(writes.length, 5);
 });
 
@@ -536,7 +552,7 @@ test('Lanhu stdio returns only the current prototype, selects sitemap pages and 
     for (const value of ['三天', '五天']) {
       rule = value;
       clock += 610_000;
-      const before = totalHits;
+      const before: number = totalHits;
       await pull('再看一下原型');
       assert.equal(totalHits, before);
       const [result, desktop] = await Promise.all([
@@ -547,7 +563,7 @@ test('Lanhu stdio returns only the current prototype, selects sitemap pages and 
       assert.match(desktop.compactText, new RegExp('审核期限' + value));
       assert.ok(result.text.includes('审核期限' + value));
       assert.doesNotMatch(result.text, /首页内容|未发布的文字|返回项目/);
-      const hits = totalHits;
+      const hits: number = totalHits;
       assert.match((await pull('拉取退款确认页')).text, /冷却中.*本地快照/);
       for (let n = 0; n < 20; n++) assert.match((await pull('退款审核期限')).text, /本地快照/);
       assert.equal(totalHits, hits);
