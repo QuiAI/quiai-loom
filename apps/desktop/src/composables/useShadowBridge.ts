@@ -825,6 +825,9 @@ export interface LanhuFailedPage {
 }
 
 export interface LanhuCatalogPage {
+  pageId?: string;
+  origin?: 'manual' | 'scheduled' | 'harness';
+  stale?: boolean;
   title: string;
   url: string;
   playerUrl?: string;
@@ -838,11 +841,13 @@ export interface LanhuCatalogState {
   url: string;
   updatedAt: number;
   pages: LanhuCatalogPage[];
+  history?: LanhuCatalogPage[];
   selectedUrls: string[];
   failedPages?: LanhuFailedPage[];
 }
 
 export interface LanhuCachedPage {
+  screenshot?: string;
   title: string;
   url: string;
   body: string;

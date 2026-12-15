@@ -596,6 +596,13 @@ test('Lanhu stdio returns only the current prototype, selects sitemap pages and 
     const immediate = await pull('拉取退款确认页');
     assert.ok(!immediate.error, immediate.text);
     assert.match(immediate.text, /审核期限九天/);
+    const harnessCatalog = await ipc.call<{catalog: { pages: { url: string; origin?: string }[] }}>(
+      'lanhu_catalog', { alias: 'checkout', action: 'get' });
+    const captured = harnessCatalog.catalog.pages.find(p => p.origin === 'harness' && new URL(p.url).pathname === '/refund.html');
+    assert.ok(captured);
+    const cache = await ipc.call<{page: {body: string}}>('lanhu_catalog',
+      { alias: 'checkout', action: 'page', pageUrl: captured.url });
+    assert.match(cache.page.body, /审核期限九天/);
     clock += 610_000;
     const synced = await ipc.call<{ catalog: { pages: Array<{ url: string }> } }>('lanhu_catalog', { alias: 'checkout', action: 'sync' }, 45_000);
     const detail = synced.catalog.pages.find(page => new URL(page.url).pathname === '/refund.html');

@@ -116,7 +116,7 @@ const TodoComposerModal = defineAsyncComponent(() => import('./components/TodoCo
 const startup = defineProps<{ hadPreferences: boolean }>();
 const themeOpen = ref(false);
 const activeTab = ref('overview');
-const desktopVersion = import.meta.env.DEV ? 'v0.4.3 开发版' : 'v0.4.3';
+const desktopVersion = import.meta.env.DEV ? 'v0.4.4 开发版' : 'v0.4.4';
 const activeAgent = ref<AgentAdapterId>('claude-code');
 // Only an explicit launch target selects a workspace. Never fall back to cwd or the first registry entry.
 const projectRoot = ref(urlParams.get('project') || '');

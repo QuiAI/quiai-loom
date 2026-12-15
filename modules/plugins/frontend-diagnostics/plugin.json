@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "frontend-diagnostics",
   "name": "前端项目诊断",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "在外置缓存运行 Oxlint 和 TypeScript/Vue 类型检查，按文件提供可验证的诊断。",
   "category": "dev-diagnostics",
   "tags": ["oxlint", "typescript", "vue"],

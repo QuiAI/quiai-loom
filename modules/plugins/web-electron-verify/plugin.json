@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "web-electron-verify",
   "name": "Web / Electron 验证",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "自动连接本机 Chromium 或 Electron 调试实例，将截图、控制台、网络错误和 DOM 保存到影子缓存。",
   "category": "dev-diagnostics",
   "tags": [

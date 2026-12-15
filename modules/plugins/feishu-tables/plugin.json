@@ -1,7 +1,7 @@
 {
   "id": "quiteer-plugin-feishu-tables",
   "name": "飞书 CLI",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "kind": "custom",
   "description": "绑定飞书账号、管理本机 CLI 并同步飞书任务。在资料库查看表格、文档与历史版本。",
   "entry": "./src/cli.mjs",

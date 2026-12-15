@@ -1,3 +1,4 @@
+import type { LanhuCapture } from './lanhu-policy.js';
 import type { BrowserContext, Frame, Page, Request } from 'playwright-core';
 import { LanhuAuthError, LanhuDeferredError, LanhuRateLimit, retryAfter } from './lanhu-policy.js';
 
@@ -350,9 +351,9 @@ async function withLanhuSession<T>(
   }
 }
 
-export async function readLanhu(context: BrowserContext, source: URL, query: string, started?: () => void, reportProgress?: () => void): Promise<string> {
+export async function readLanhu(context: BrowserContext, source: URL, query: string, started?: () => void, reportProgress?: () => void, capture?: (data: LanhuCapture) => void): Promise<string> {
   return withLanhuSession(context, source, async ({ failedDocuments, failedPageScripts, manifestPages, manifestTasks }) =>
-    readPages(context, source, query, failedDocuments, failedPageScripts, manifestPages, manifestTasks, started, reportProgress));
+    readPages(context, source, query, failedDocuments, failedPageScripts, manifestPages, manifestTasks, started, reportProgress, capture));
 }
 
 export async function readLanhuCatalog(context: BrowserContext, source: URL, reportProgress?: () => void): Promise<Entry[]> {
@@ -465,6 +466,7 @@ async function readPages(
   manifestTasks: Promise<void>[],
   started?: () => void,
   reportProgress?: () => void,
+  capture?: (data: LanhuCapture) => void,
 ) {
   const page = await readerPage(context);
   page.setDefaultTimeout(15_000);
@@ -475,14 +477,19 @@ async function readPages(
   const initial = await inspectPlayer(page, source, directoryOnly, () => manifestPages.length > 0);
   await Promise.allSettled(manifestTasks);
   for (const entry of manifestPages) {
-    if (!initial.pages.some(existing => existing.url === entry.url)) initial.pages.push(entry);
+    const existing = initial.pages.find(p => p.url === entry.url);
+    if (!existing) initial.pages.push(entry);
+    else if (entry.playerUrl) existing.playerUrl = entry.playerUrl;
   }
   if (initial.bodies.some(b => failedDocuments.has(b.url.split('#')[0]))) throw new Error('原型页面读取失败，请检查分享权限。');
   if (directoryOnly && !initial.pages.length && initial.bodies.length) {
     return ['未取得完整页面目录，当前可见页面', ...initial.bodies.map(b => b.title), source.href].join('\n');
   }
   const catalog = initial.pages.map(p => '- ' + p.title).join('\n');
-  if (directoryOnly && catalog) return ['原型页面目录', source.href, catalog].join('\n');
+  if (directoryOnly && catalog) {
+    capture?.({ pages: initial.pages });
+    return ['原型页面目录', source.href, catalog].join('\n');
+  }
   const named = initial.pages.filter(p => {
     const leaf = p.title.split(' / ').at(-1);
     return leaf && query.toLowerCase().includes(leaf.toLowerCase());
@@ -491,10 +498,12 @@ async function readPages(
   const matches = qualified.length ? qualified : named;
   if (matches.length > 1) throw new LanhuDeferredError('问题匹配多个原型页面，请指定目录路径：' + matches.map(p => p.title).join('、'));
   const selected = matches[0];
+  let rendered = page;
   let { bodies, blankScript } = initial;
   if (selected && !bodies.some(item => stripUrlQuery(item.url) === stripUrlQuery(selected.url))) {
     // A second page forces navigation even for same-document hash routes.
     const detail = await readerPage(context);
+    rendered = detail;
     await navigate(detail, new URL(selected.url), source);
     reportProgress?.();
     ({ bodies, blankScript } = await inspectPlayer(detail, source, false));
@@ -510,6 +519,7 @@ async function readPages(
   if (!bodies.length) {
     if (blankScript !== undefined && !directoryOnly) {
       if (!blankScript || failedPageScripts.has(blankScript)) throw new Error('蓝湖 Axure 页面数据加载失败，无法确认空白页。');
+      if (selected) capture?.({ pages: initial.pages, page: { ...selected, body: '', blank: true } });
       return ['蓝湖原型 · 已确认空白页（0 字）', selected?.title, citation].filter(Boolean).join('\n');
     }
     const currentUrl = safePage(page.url(), source.href, source);
@@ -519,6 +529,18 @@ async function readPages(
     if (catalog) throw new LanhuDeferredError('已取得原型目录，请指定要读取的页面：\n' + catalog);
     const childFrames = page.frames().filter(frame => frame !== page.mainFrame()).length;
     throw new Error(`未取得可验证的原型正文（当前路径：${new URL(page.url()).pathname}，子框架：${childFrames}）。请确认分享权限、打开具体 Axure 原型页并登记链接；图片或播放器工具栏不能作为正文。`);
+  }
+  if (capture) {
+    const exact = selected ?? initial.pages.find(p => bodies.some(b => b.url === p.url));
+    const body = bodies.filter(b => !exact || stripUrlQuery(b.url) === stripUrlQuery(exact.url))
+      .map(b => b.body).join('\n\n').trim().slice(0, 24000);
+    const visible = bodies.length === 1 && safePage(bodies[0].url, source.href, source);
+    const entry = exact ?? (visible
+      ? { url: visible.href, title: bodies[0].title || '当前页面' } : undefined);
+    if (body && entry) {
+      const screenshot = await rendered.screenshot({ timeout: 5000 }).catch(() => undefined);
+      capture({ pages: initial.pages, page: { ...entry, body, screenshot } });
+    }
   }
   const content = bodies.map(b => [selected?.title ?? b.title, b.body].join('\n')).join('\n\n');
   return ['蓝湖原型 · 当前可见正文', citation, content.slice(0, 24000),

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import type { ShadowWorkspace } from '../workspace/shadow-workspace.js';
+import { globalServiceRoot, ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { currentTaskVersion, getTaskPacket, type VersionedAgentTaskPacket } from './task-packet.js';
 import { currentHistoryCaller, projectContext, saveDocument } from '../../runtime/operation-history.mjs';
 import { isPluginId, PluginError } from '@shadow/protocol';
@@ -18,9 +18,10 @@ import { scheduleKey, LanhuScheduler } from './lanhu-schedule.js';
 import { manageCatalog, scheduledCatalog } from './lanhu-catalog.js';
 import type { LanhuCatalogParams } from './lanhu-catalog.js';
 import type { PluginMarket } from '../plugins/market.js';
-import { LANHU_PLUGIN_ID, readLanhuSnapshot, requestsLanhuPull } from './lanhu-policy.js';
+import { type LanhuCapture, LANHU_PLUGIN_ID, readLanhuSnapshot, requestsLanhuPull } from './lanhu-policy.js';
 import { documentUrl, relevance } from './document-reader.js';
-import { agentLibrarySources, manageGlobalSources, resolveLibraryInspection } from './global-sources.js';
+import { documentKey } from './lanhu-pages.js';
+import { registeredGroups, agentLibrarySources, manageGlobalSources, resolveLibraryInspection } from './global-sources.js';
 import {
   documentSession,
   fetchLanhuPagesFromSource,
@@ -66,6 +67,29 @@ export async function manageDocumentLogin(workspace: ShadowWorkspace, alias: str
   return { compactText: await documentSession(workspace, source.url, action, source.kind === 'lanhu') };
 }
 
+// Resolve only the data directory. Browser sessions, plugin permissions and credentials
+// always belong to the caller. The source must already have passed listConfiguredSources.
+export function lanhuStore(workspace: ShadowWorkspace, source: Pick<ConfiguredDataSource, 'url' | 'libraryId'>) {
+  const { rootDir, projectRoot } = workspace.paths;
+  const local = { dir: rootDir, address: source.url };
+  const cache = path.dirname(rootDir);
+  if (source.libraryId) {
+    const grant = agentLibrarySources(workspace).find(row => row.libraryId === source.libraryId && row.url === source.url);
+    if (!grant) throw new Error('蓝湖来源授权已变更。');
+    const global = new ShadowWorkspace(globalServiceRoot(), cache);
+    const entry = manageGlobalSources(global, { action: 'list' }).entries.find(e => e.id === grant.libraryId);
+    return entry?.global ? { dir: global.paths.rootDir, address: source.url } : local;
+  }
+  const groups = [...registeredGroups().values()].filter(members =>
+    members.some(member => !path.relative(member, projectRoot)));
+  if (groups.length !== 1) return local;
+  const owner = new ShadowWorkspace(groups[0][0], cache);
+  const key = documentKey(source.url);
+  const matches = listLocalSources(owner).filter(s => s.kind === 'lanhu' && documentKey(s.url) === key);
+  if (matches.length !== 1) return local;
+  return { dir: owner.paths.rootDir, address: matches[0].url };
+}
+
 export async function manageLanhuCatalog(workspace: ShadowWorkspace, params: LanhuCatalogParams, market: PluginMarket, scheduler?: LanhuScheduler) {
   const source = listConfiguredSources(workspace).find(s => s.alias === params.alias);
   if (!source || source.kind !== 'lanhu') throw new Error('请选择当前项目已登记的蓝湖来源。');
@@ -81,7 +105,8 @@ export function createLanhuScheduler(workspace: ShadowWorkspace, global: boolean
     const source = lookup();
     if (source?.kind !== 'lanhu') return;
     documentUrl(source.url);
-    return scheduledCatalog(workspace.paths.rootDir, source.url, catalogHost(workspace, source, market(), false),
+    const store = lanhuStore(workspace, source);
+    return scheduledCatalog(store.dir, store.address, catalogHost(workspace, source, market(), false),
       () => current() && lookup()?.kind === 'lanhu');
   });
 }
@@ -94,7 +119,8 @@ async function catalogForSource(workspace: ShadowWorkspace, source: ConfiguredDa
     const schedule = scheduler.configure(key, params.schedule);
     return { schedule, compactText: schedule.enabled ? '已开启定时拉取，每 ' + schedule.minutes + ' 分钟。' : '已关闭定时拉取。' };
   }
-  const result = await manageCatalog(workspace.paths.rootDir, source.url, params, catalogHost(workspace, source, market, params.action === 'get'));
+  const store = lanhuStore(workspace, source);
+  const result = await manageCatalog(store.dir, store.address, params, catalogHost(workspace, source, market, params.action === 'get'));
   if (!scheduler || params.action !== 'get') return result;
   const schedule = scheduler.status(key);
   return { ...result, schedule, compactText: result.compactText + (schedule.enabled
@@ -328,11 +354,12 @@ export async function pullConfiguredSource(
     const explicit = !live?.taskLookup && (refresh || requestsLanhuPull(intent));
     market?.prepareLanhuCache();
     const builtin = isDocumentSource(matched);
-    const fetch = (ctx?: PluginRuntimeContext) => async (started: () => void) => {
-      if (builtin) return readSourceDocument(workspace, matched.url, question || query, true, started, ctx);
+    const store = lanhuStore(workspace, matched);
+    const fetch = (ctx?: PluginRuntimeContext) => async (started: () => void, capture: (data: LanhuCapture) => void) => {
+      if (builtin) return readSourceDocument(workspace, matched.url, question || query, true, started, ctx, capture);
       return (await pullPlugin(workspace, matched, true, started, market?.runtime)).compactText;
     };
-    const result = await readLanhuSnapshot(workspace.paths.rootDir, matched.url, explicit, fetch(), intent,
+    const result = await readLanhuSnapshot(store.dir, store.address, explicit, fetch(), intent,
       builtin && market ? run => market.runLanhu('pull_source', currentHistoryCaller(), ctx => run(fetch(ctx))) : undefined);
     return { source: matched, packet: null, pluginStdout: '', ...result };
   }
