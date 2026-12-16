@@ -52,10 +52,11 @@ fs.mkdirSync(resDir, { recursive: true });
 let missingCritical = false;
 
 // 1. 复制纯 Rust shadow-check sidecar
-// Match cargo build: explicit --target outputs must never be mixed with host builds.
+// Native jobs may set TAURI_TARGET_TRIPLE for packaging without passing --target to Cargo.
 const nativeBin = path.join(rootDir, 'target', 'release', `shadow-check${ext}`);
 const targetBin = path.join(rootDir, 'target', triple, 'release', `shadow-check${ext}`);
-const rustCandidates = process.env.TAURI_TARGET_TRIPLE ? [targetBin] : [nativeBin, targetBin];
+const rustCandidates = triple !== host ? [targetBin]
+  : process.env.TAURI_TARGET_TRIPLE ? [targetBin, nativeBin] : [nativeBin, targetBin];
 const rustBin = rustCandidates.find((p) => fs.existsSync(p));
 if (rustBin) {
   if (strictCi && triple === host) {
