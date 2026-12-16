@@ -4,7 +4,7 @@
  * 统一准备到 apps/desktop/src-tauri/binaries 与 resources/toolchain，
  * 供 Tauri 2 打包进桌面端安装包，实现核心能力随包内置、零额外安装。
  */
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,6 @@ const resDir = path.join(tauriDir, 'resources', 'toolchain');
 const strictCi = process.env.CI === 'true' || process.argv.includes('--strict');
 
 function detectTargetTriple() {
-  if (process.env.TAURI_TARGET_TRIPLE) return process.env.TAURI_TARGET_TRIPLE;
   try {
     const info = execSync('rustc -vV', { encoding: 'utf8' });
     const m = info.match(/host:\s*(\S+)/);
@@ -41,7 +40,8 @@ function copyDir(src, dst) {
   }
 }
 
-const triple = detectTargetTriple();
+const host = detectTargetTriple();
+const triple = process.env.TAURI_TARGET_TRIPLE || host;
 const isWin = triple.includes('windows');
 const ext = isWin ? '.exe' : '';
 
@@ -52,12 +52,17 @@ fs.mkdirSync(resDir, { recursive: true });
 let missingCritical = false;
 
 // 1. 复制纯 Rust shadow-check sidecar
-const rustCandidates = [
-  path.join(rootDir, 'target', triple, 'release', `shadow-check${ext}`),
-  path.join(rootDir, 'target', 'release', `shadow-check${ext}`),
-];
+// Match cargo build: explicit --target outputs must never be mixed with host builds.
+const nativeBin = path.join(rootDir, 'target', 'release', `shadow-check${ext}`);
+const targetBin = path.join(rootDir, 'target', triple, 'release', `shadow-check${ext}`);
+const rustCandidates = process.env.TAURI_TARGET_TRIPLE ? [targetBin] : [nativeBin, targetBin];
 const rustBin = rustCandidates.find((p) => fs.existsSync(p));
 if (rustBin) {
+  if (strictCi && triple === host) {
+    const version = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')).version;
+    const actual = execFileSync(rustBin, ['--version'], { encoding: 'utf8', timeout: 5000, windowsHide: true }).trim();
+    if (actual !== 'shadow-check ' + version) throw new Error(`Expected shadow-check ${version}, got ${actual}. Rebuild the CLI.`);
+  }
   const dest = path.join(binDir, `shadow-check-${triple}${ext}`);
   fs.copyFileSync(rustBin, dest);
   if (!isWin) fs.chmodSync(dest, 0o755);

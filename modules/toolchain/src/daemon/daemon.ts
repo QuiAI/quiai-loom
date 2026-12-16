@@ -368,7 +368,7 @@ export class ShadowToolchainDaemon {
       const t0 = Date.now();
       const params = (rawParams ?? {}) as GetDiagnosticsParams;
       const engines = this.diagnosticStates();
-      const requestedTypecheck = params.sources?.some(source => source === 'ts7' || source === 'vue-tsc');
+      const requestedTypecheck = !params.sources?.length || params.sources.some(source => source === 'ts7' || source === 'vue-tsc');
       const unavailableTypecheck = {
         status: 'checker_unavailable' as const,
         detail: engines.typecheck.detail ?? 'TypeScript checking is not enabled',
@@ -382,8 +382,8 @@ export class ShadowToolchainDaemon {
       const checked: TypecheckFreshness | undefined = params.fresh
         ? await this.frontendDiagnostics?.getFreshness(params.files, remaining) ?? unavailableTypecheck
         : requestedTypecheck && this.options.enableTypecheck !== false &&
-            (!this.frontendDiagnostics || ['disabled', 'error'].includes(engines.typecheck.status))
-          ? unavailableTypecheck
+            (!this.frontendDiagnostics || ['disabled', 'error', 'running'].includes(engines.typecheck.status))
+          ? await this.frontendDiagnostics?.getFreshness(params.files, 0) ?? unavailableTypecheck
           : undefined;
       let lintFailure = params.lintFailure;
       if (lintFailure == null && checksLint && this.options.enableLint !== false) {
@@ -418,8 +418,11 @@ export class ShadowToolchainDaemon {
               totalBeforeTruncation: allMatched.length,
             });
 
-      if (typecheckFreshness && 'detail' in typecheckFreshness && compactText === 'OK: 0 diagnostics') {
-        compactText = `Typecheck incomplete (${typecheckFreshness.status}): ${typecheckFreshness.detail}`;
+      const incompleteTypecheck = typecheckFreshness && 'detail' in typecheckFreshness;
+      const code = lintFailure ? 'LINT_INCOMPLETE' : incompleteTypecheck ? 'TYPECHECK_INCOMPLETE' : undefined;
+      if (incompleteTypecheck && params.includeCompactText !== false) {
+        const message = `Typecheck incomplete (${typecheckFreshness.status}): ${typecheckFreshness.detail}`;
+        compactText = compactText === 'OK: 0 diagnostics' ? message : `${compactText}\n${message}`;
       }
 
       if (lintFailure && params.includeCompactText !== false) {
@@ -458,10 +461,13 @@ export class ShadowToolchainDaemon {
           errorCount: counts.errorCount,
           warningCount: counts.warningCount,
           compactTextLength: compactText.length,
+          deliveredCount: compactText ? sliced.length : 0,
+          failed: Boolean(code),
         });
       }
 
       const result: GetDiagnosticsResult = {
+        ...(code ? { incomplete: true, code } : {}),
         summary,
         diagnostics: sliced,
         compactText,
@@ -477,8 +483,7 @@ export class ShadowToolchainDaemon {
       const params = (rawParams ?? {}) as TriggerLintParams;
       const res: TriggerLintResult = this.options.enableLint === false
         ? { scannedFiles: [], durationMs: 0 }
-        : await this.runFrontendLint(params);
-      const summary = this.store.summarize();
+        : await this.queueFrontend(() => this.runFrontendLint(params));
       if (params.caller !== 'desktop') {
         if (params.sessionId && res.scannedFiles.length > 0 && this.market.gitSafetyEnabled()) {
           const sessionId = params.sessionId;
@@ -491,8 +496,7 @@ export class ShadowToolchainDaemon {
           tool: 'trigger_lint',
           files: res.scannedFiles,
           durationMs: res.durationMs,
-          errorCount: summary.errorCount,
-          warningCount: summary.warningCount,
+          failed: Boolean(res.lintFailure),
         });
       }
       return res;
@@ -538,13 +542,10 @@ export class ShadowToolchainDaemon {
       const ctx = inspectProjectContext(this.workspace.paths.projectRoot);
       ctx.compactText += '\n' + sourceCatalog(this.workspace);
       if (params.caller !== 'desktop') {
-        const summary = this.store.summarize();
         this.telemetry.record({
           caller: params.caller ?? 'unknown',
           tool: 'get_project_context',
           durationMs: Date.now() - t0,
-          errorCount: summary.errorCount,
-          warningCount: summary.warningCount,
           compactTextLength: ctx.compactText.length,
           note: ctx.frameworks.join(' + '),
         });
@@ -558,14 +559,11 @@ export class ShadowToolchainDaemon {
       if (!params.file) throw new Error('Missing required param: file');
       const res = analyzeFileImpact(this.workspace.paths.projectRoot, params.file);
       if (params.caller !== 'desktop') {
-        const summary = this.store.summarize();
         this.telemetry.record({
           caller: params.caller ?? 'hook-cli',
           tool: 'get_file_impact',
           files: [res.targetFile],
           durationMs: Date.now() - t0,
-          errorCount: summary.errorCount,
-          warningCount: summary.warningCount,
           compactTextLength: res.compactText.length,
           note: `${res.importers.length} importers`,
         });
@@ -597,13 +595,10 @@ export class ShadowToolchainDaemon {
       const res = await this.market.runGitSafety('create_snapshot', params.caller ?? 'cli',
         (git, ctx) => git.createGitSafetySnapshot(this.workspace.paths.projectRoot, params.label, ctx.signal));
       if (params.caller !== 'desktop') {
-        const summary = this.store.summarize();
         this.telemetry.record({
           caller: params.caller ?? 'hook-cli',
           tool: 'create_snapshot',
           durationMs: Date.now() - t0,
-          errorCount: summary.errorCount,
-          warningCount: summary.warningCount,
           compactTextLength: res.compactText.length,
           note: `${res.label} (${res.sha})`,
         });
@@ -616,13 +611,10 @@ export class ShadowToolchainDaemon {
       const params = (rawParams ?? {}) as { caller?: AgentCaller };
       const items = listTaskPackets(this.workspace);
       if (params.caller && params.caller !== 'desktop') {
-        const summary = this.store.summarize();
         this.telemetry.record({
           caller: params.caller,
           tool: 'list_tasks',
           durationMs: Date.now() - t0,
-          errorCount: summary.errorCount,
-          warningCount: summary.warningCount,
           note: `${items.length} tasks`,
         });
       }
@@ -656,13 +648,10 @@ export class ShadowToolchainDaemon {
       const sources = params.caller === 'desktop' ? listLocalSources(this.workspace) : listConfiguredSources(this.workspace);
       const compactText = formatSourcesCompact(sources);
       if (params.caller && params.caller !== 'desktop') {
-        const summary = this.store.summarize();
         this.telemetry.record({
           caller: params.caller,
           tool: 'list_sources',
           durationMs: 1,
-          errorCount: summary.errorCount,
-          warningCount: summary.warningCount,
           compactTextLength: compactText.length,
           note: `${sources.length} sources`,
         });
@@ -696,9 +685,8 @@ export class ShadowToolchainDaemon {
     const readLive = async (params: { query: string; question?: string; caller?: AgentCaller; feishuOnly?: boolean; taskLookup?: boolean; refresh?: boolean }) => {
       const start = Date.now();
       const result = await pullConfiguredSource(this.workspace, params.query, params.question, { feishuOnly: params.feishuOnly, taskLookup: params.taskLookup }, params.refresh === true, this.market);
-      const summary = this.store.summarize();
       this.telemetry.record({ caller: params.caller ?? 'unknown', tool: 'pull_source', durationMs: Date.now() - start,
-        errorCount: summary.errorCount, warningCount: summary.warningCount, note: result.source.alias,
+        note: result.source.alias,
         compactTextLength: result.compactText.length });
       return { ...result, sourcePlugin: result.source.pluginId };
     };
@@ -733,13 +721,10 @@ export class ShadowToolchainDaemon {
       const { caller } = rawParams as { caller?: AgentCaller };
       const res = await reportBackConfiguredSource(this.workspace, params, this.market.runtime);
       if (caller !== 'desktop') {
-        const summary = this.store.summarize();
         this.telemetry.record({
           caller: caller ?? 'hook-cli',
           tool: 'report_back_source',
           durationMs: Date.now() - t0,
-          errorCount: summary.errorCount,
-          warningCount: summary.warningCount,
           compactTextLength: res.compactText.length,
           note: `${res.source.alias} · ${params.records ? params.records.length + ' 条记录' : params.recordId + ' -> ' + (params.status ?? 'updated')}`,
         });
@@ -752,13 +737,10 @@ export class ShadowToolchainDaemon {
       const todos = listWorkspaceTodos(this.workspace, params.status ?? 'all');
       const compactText = formatTodosCompact(todos);
       if (params.caller && params.caller !== 'desktop') {
-        const summary = this.store.summarize();
         this.telemetry.record({
           caller: params.caller,
           tool: 'list_todos',
           durationMs: 1,
-          errorCount: summary.errorCount,
-          warningCount: summary.warningCount,
           compactTextLength: compactText.length,
           note: `${todos.filter((t) => t.status !== 'done').length} pending`,
         });
@@ -801,13 +783,10 @@ export class ShadowToolchainDaemon {
         status: params.status,
       });
       if (params.caller && params.caller !== 'desktop') {
-        const summary = this.store.summarize();
         this.telemetry.record({
           caller: params.caller,
           tool: 'update_todo',
           durationMs: 1,
-          errorCount: summary.errorCount,
-          warningCount: summary.warningCount,
           note: `${updated.id} (${updated.status})`,
         });
       }
@@ -819,13 +798,10 @@ export class ShadowToolchainDaemon {
       if (!params.id || !params.status) throw new Error('Missing id or status');
       const updated = updateWorkspaceTodoStatus(this.workspace, params.id, params.status);
       if (params.caller && params.caller !== 'desktop') {
-        const summary = this.store.summarize();
         this.telemetry.record({
           caller: params.caller,
           tool: 'update_todo_status',
           durationMs: 1,
-          errorCount: summary.errorCount,
-          warningCount: summary.warningCount,
           note: `${updated.id} -> ${updated.status}`,
         });
       }
@@ -846,13 +822,10 @@ export class ShadowToolchainDaemon {
         maxDepth: params.maxDepth,
       });
       if (params.caller && params.caller !== 'desktop') {
-        const summary = this.store.summarize();
         this.telemetry.record({
           caller: params.caller,
           tool: 'get_repo_map',
           durationMs: Date.now() - t0,
-          errorCount: summary.errorCount,
-          warningCount: summary.warningCount,
           compactTextLength: res.compactText.length,
           note: `${res.shownFiles}/${res.totalFiles} files`,
         });
@@ -866,13 +839,10 @@ export class ShadowToolchainDaemon {
       if (!params.file) throw new Error('Missing file parameter');
       const res = readCodeSkeleton(this.options.projectRoot, params.file);
       if (params.caller && params.caller !== 'desktop') {
-        const summary = this.store.summarize();
         this.telemetry.record({
           caller: params.caller,
           tool: 'read_code_skeleton',
           durationMs: Date.now() - t0,
-          errorCount: summary.errorCount,
-          warningCount: summary.warningCount,
           compactTextLength: res.compactText.length,
           note: `-${res.reductionPercent}% lines`,
         });
@@ -926,14 +896,11 @@ export class ShadowToolchainDaemon {
           (c) =>
             `[Quiteer Loom File Lock] BLOCKED: ${c.file} is currently being edited by ${c.ownerCaller}:${c.ownerSessionId} (${Math.ceil(c.remainingSeconds / 60)}m left). Do NOT overwrite — ask the user or wait.`,
         );
-        const summary = this.store.summarize();
         this.telemetry.record({
           caller: params.caller ?? 'hook-cli',
           tool: 'file_lock_blocked',
           files: res.conflicts.map((c) => c.file),
           durationMs: 1,
-          errorCount: summary.errorCount,
-          warningCount: summary.warningCount,
           note: `blocked by ${res.conflicts[0]?.ownerSessionId ?? 'other'}`,
         });
         return { ...res, compactText: lines.join('\n') };
@@ -958,13 +925,10 @@ export class ShadowToolchainDaemon {
       const params = (rawParams ?? {}) as { baseRef?: string; caller?: AgentCaller };
       const res = generateReleaseNotes(this.options.projectRoot, this.workspace, params.baseRef);
       if (params.caller && params.caller !== 'desktop') {
-        const summary = this.store.summarize();
         this.telemetry.record({
           caller: params.caller,
           tool: 'generate_release_notes',
           durationMs: 5,
-          errorCount: summary.errorCount,
-          warningCount: summary.warningCount,
           compactTextLength: res.markdown.length,
           note: `${res.changedFiles.length} files`,
         });
@@ -1007,7 +971,7 @@ export class ShadowToolchainDaemon {
    * - 业务代码变动（.ts/.js/.vue）-> 触发快通道增量 oxlint（TS 由常驻 --watch 自动感知）
    * - 宿主配置变动（eslint/tsconfig/package.json）-> 防抖热重载影子配置并同步重启对应引擎，上报驾驶舱
    */
-  private handleFileEvent(filePath: string): void {
+  private handleFileEvent(filePath: string, removed = false): void {
     const baseName = path.basename(filePath);
     const isRootConfig = path.dirname(path.resolve(filePath)) === this.workspace.paths.projectRoot;
 
@@ -1020,7 +984,7 @@ export class ShadowToolchainDaemon {
       return;
     }
 
-    this.frontendDiagnostics?.handleFileChange(filePath);
+    this.frontendDiagnostics?.handleFileChange(filePath, removed);
   }
 
   private scheduleConfigReload(changedConfig: string): void {
@@ -1043,14 +1007,11 @@ export class ShadowToolchainDaemon {
       actions.push('project context refreshed');
     }
 
-    const summary = this.store.summarize();
     this.telemetry.record({
       caller: 'desktop',
       tool: 'config_hot_reload',
       files: [changedConfig],
       durationMs: Date.now() - t0,
-      errorCount: summary.errorCount,
-      warningCount: summary.warningCount,
       note: actions.join(' · ') || 'config updated',
     });
   }
@@ -1058,7 +1019,7 @@ export class ShadowToolchainDaemon {
   private handleRemovedFile(file: string): void {
     this.frontendDiagnostics?.removeFile(file);
     this.store.removeFile(file);
-    this.handleFileEvent(file);
+    this.handleFileEvent(file, true);
   }
 
   private async syncFrontendWatcher(): Promise<void> {

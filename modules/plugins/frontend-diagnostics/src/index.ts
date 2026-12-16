@@ -118,10 +118,10 @@ export class FrontendDiagnostics {
     return { status: 'timeout', detail: 'TypeScript configuration changed while checking' };
   }
 
-  handleFileChange(file: string): void {
+  handleFileChange(file: string, removed = false): void {
     if (this.lintDependencies.has(path.resolve(file))) this.onLintDependencyChange();
     if (/\.json$/i.test(file) && this.typecheck?.inputsChanged()) this.restartTypecheck();
-    if (!this.lintConfigError) this.lint.scheduleIncrementalLint(file);
+    if (!removed && !this.lintConfigError) this.lint.scheduleIncrementalLint(file);
   }
 
   removeFile(file: string): void {

@@ -55,20 +55,45 @@ function finish(ctx, entry, status) {
   entry.finished = Date.now();
   atomicJson(filename(ctx, entry.id), entry);
 }
+// Never persist raw exception messages, command output or remote request data.
+const failureLabels = new Map([
+  ['GIT_SNAPSHOT_UNTRACKED_ONLY', '仅有未跟踪文件，快照未包含这些文件'],
+  ['GIT_SNAPSHOT_NOT_WORKTREE', '目录不是可用的 Git 工作树'],
+  ['GIT_SNAPSHOT_UNBORN', '分支尚无首次提交'],
+  ['GIT_SNAPSHOT_UNMERGED', '索引中有未解决的合并冲突'],
+  ['GIT_SNAPSHOT_INDEX_LOCKED', 'Git 索引被锁定'],
+  ['PLUGIN_TIMEOUT', '插件执行超时'], ['PLUGIN_BUSY', '插件正忙'],
+  ['PLUGIN_DISABLED', '插件已停用'], ['PLUGIN_CIRCUIT_OPEN', '插件已暂停调用'],
+  ['PLUGIN_CALL_FAILED', '插件调用失败'], ['LINT_INCOMPLETE', '代码检查未完成'],
+  ['REQUEST_TIMEOUT', '请求超时'], ['ENOTFOUND', '无法解析主机名'],
+  ['ECONNRESET', '连接被重置'], ['EACCES', '访问被拒绝'],
+]);
+function failureCode(error) {
+  const prefix = typeof error?.message === 'string' ? error.message.split(' · ', 1)[0] : '';
+  if (prefix.startsWith('GIT_SNAPSHOT_') && failureLabels.has(prefix)) return prefix;
+  for (const cause of [error, error?.cause]) {
+    if (cause?.name === 'TimeoutError' || ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT'].includes(cause?.code)) return 'REQUEST_TIMEOUT';
+    if (failureLabels.has(cause?.code)) return cause.code;
+  }
+}
 export function beginOperation(ctx, action, target, parent) {
   const entry = start(ctx, action, target);
   entry.parent = parent;
   return {
     checkpoint(remote) { entry.remote = remote; atomicJson(filename(ctx, entry.id), entry); },
-    finish(status) { finish(ctx, entry, status); },
+    finish(status, error) {
+      if (status === 'failed') entry.errorCode = failureCode(error);
+      finish(ctx, entry, status);
+    },
   };
 }
 export async function traceOperation(ctx, action, target, run, parent) {
   const operation = beginOperation(ctx, action, target, parent);
   let result;
   try { result = await run(operation.checkpoint); }
-  catch (error) { operation.finish('failed'); throw error; }
-  operation.finish('success');
+  catch (error) { operation.finish('failed', error); throw error; }
+  if (result?.lintFailure) operation.finish('failed', { code: 'LINT_INCOMPLETE' });
+  else operation.finish('success');
   return result;
 }
 function dataFile(ctx, kind) {
@@ -167,7 +192,9 @@ function publicEntry(entry) {
     try { process.kill(entry.pid, 0); } catch (err) { if (err.code === 'ESRCH') status = 'interrupted'; }
   }
   const pluginId = entry.pluginId ?? (entry.remote?.undo || action.includes('飞书记录') ? 'quiteer-plugin-feishu-tables' : actionPlugins.get(action));
-  return { id, project, action, target, caller, at, finished, parent, status, ...(pluginId && { pluginId }), restoreUncertain: Boolean(entry.restoreUncertain),
+  const failure = status === 'failed' && failureLabels.has(entry.errorCode)
+    ? { errorCode: entry.errorCode, reason: failureLabels.get(entry.errorCode) } : {};
+  return { id, project, action, target, caller, at, finished, parent, status, ...failure, ...(pluginId && { pluginId }), restoreUncertain: Boolean(entry.restoreUncertain),
     restorable: Boolean((entry.changes?.length && (status === 'success' || status === 'interrupted')) ||
       (entry.archive && status === 'success') || (entry.remote?.undo && status === 'success' && !entry.restoring && !entry.restoreUncertain && !entry.restoredAt)) };
 }
@@ -194,7 +221,7 @@ export function listHistory(ctx, filter = {}, unreadable) {
     const row = publicEntry(entry);
     if (filter.pluginId && row.pluginId !== filter.pluginId) return [];
     if (filter.status && filter.status !== row.status) return [];
-    return !needle || (Object.hasOwn(aliases, needle) && row.action.includes(aliases[needle])) || [row.action, row.target, row.caller, row.project, row.id].some(v => v?.toLowerCase().includes(needle)) ? [row] : [];
+    return !needle || (Object.hasOwn(aliases, needle) && row.action.includes(aliases[needle])) || [row.action, row.target, row.caller, row.project, row.id, row.errorCode, row.reason].some(v => v?.toLowerCase().includes(needle)) ? [row] : [];
   }).toSorted((a, b) => b.at - a.at || b.id.localeCompare(a.id));
 }
 export function lookupHistory(ctx, id) {
@@ -280,14 +307,60 @@ function archiveBackup(ctx, entry) {
     ? feishuCacheDir(path.dirname(dataFile(scope, 'todos'))) : historyDirectory(ctx);
   return path.join(dir, 'archives', entry.id);
 }
-function copyArchive(from, to, legacy = false) {
+function fileDigest(file, chunk = Buffer.allocUnsafe(64 * 1024)) {
+  const digest = createHash('sha256');
+  const fd = fs.openSync(file, 'r');
+  try {
+    let length;
+    while ((length = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) digest.update(chunk.subarray(0, length));
+  } finally { fs.closeSync(fd); }
+  return digest.digest('hex');
+}
+
+// Only share immutable attachments between completed backups of the same
+// workspace. Live task files and restored versions must stay independent.
+function previousAssets(ctx, backup) {
+  const files = new Map();
+  const dir = path.dirname(backup);
+  if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return files;
+  for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!item.isDirectory() || !ids.test(item.name)) continue;
+    try {
+      const record = lookupHistory(ctx, item.name);
+      if (record.project !== ctx.project || record.status !== 'success' || !record.archive?.feishu) continue;
+      const assets = path.join(dir, item.name, 'assets');
+      if (!fs.lstatSync(assets, { throwIfNoEntry: false })?.isDirectory()) continue;
+      for (const [name, digest] of record.archive.files ?? []) {
+        if (/^assets\/[^/\\:]+$/.test(name)) files.set(digest, path.join(assets, name.slice(7)));
+      }
+    } catch { /* An unreadable old backup cannot prevent a new one. */ }
+  }
+  return files;
+}
+
+function linkArchivedAsset(src, dest, files) {
+  if (!files?.size) return false;
+  const digest = fileDigest(src);
+  const prior = files.get(digest);
+  if (!prior) return false;
+  try {
+    if (!fs.lstatSync(prior).isFile() || fileDigest(prior) !== digest) return false;
+    fs.linkSync(prior, dest);
+    return true;
+  } catch { return false; } // Removed concurrently or volume lacks hard links.
+}
+
+function copyArchive(from, to, legacy = false, priorAssets) {
   if (!fs.lstatSync(from).isDirectory()) throw new Error('任务包目录无效。');
   fs.mkdirSync(to, { recursive: true, mode: 0o700 });
   for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
     if (legacy && !legacyFiles.includes(entry.name)) continue;
     const src = path.join(from, entry.name), dest = path.join(to, entry.name);
-    if (entry.isDirectory()) copyArchive(src, dest);
-    else if (entry.isFile()) fs.copyFileSync(src, dest, fs.constants.COPYFILE_FICLONE);
+    if (entry.isDirectory()) copyArchive(src, dest, false, entry.name === 'assets' ? priorAssets : undefined);
+    else if (entry.isFile()) {
+      if (path.basename(from) === 'assets' && linkArchivedAsset(src, dest, priorAssets)) continue;
+      fs.copyFileSync(src, dest, fs.constants.COPYFILE_FICLONE);
+    }
     else throw new Error('任务包包含无法备份的链接或特殊文件。');
   }
 }
@@ -301,13 +374,7 @@ function archiveInventory(root, version, expected) {
       const relative = path.relative(root, file).split(path.sep).join('/');
       if (item.isDirectory()) { scan(file); continue; }
       if (!item.isFile()) throw new Error('归档包含特殊文件：' + relative);
-      const digest = createHash('sha256');
-      const fd = fs.openSync(file, 'r');
-      try {
-        let length;
-        while ((length = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) digest.update(chunk.subarray(0, length));
-      } finally { fs.closeSync(fd); }
-      files.set(relative, digest.digest('hex'));
+      files.set(relative, fileDigest(file, chunk));
     }
   }
   scan(root);
@@ -322,7 +389,7 @@ function archiveInventory(root, version, expected) {
   if (Number.isInteger(version.assetCount) && assets !== version.assetCount) {
     throw new Error('归档附件数不符：预期 ' + version.assetCount + '，实际 ' + assets);
   }
-  return [...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  return [...files].toSorted(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
 }
 export function retainArchive(ctx, taskId, version) {
   const dir = archiveDir(ctx, taskId);
@@ -335,7 +402,7 @@ export function retainArchive(ctx, taskId, version) {
   entry.archive = { taskId, version, ...(feishu && { feishu }) };
   const backup = archiveBackup(ctx, entry);
   try {
-    copyArchive(from, backup, from === dir);
+    copyArchive(from, backup, from === dir, feishu ? previousAssets(ctx, backup) : undefined);
     entry.archive.files = archiveInventory(backup, version);
     finish(ctx, entry, 'success');
   } catch (err) {

@@ -116,7 +116,7 @@ const TodoComposerModal = defineAsyncComponent(() => import('./components/TodoCo
 const startup = defineProps<{ hadPreferences: boolean }>();
 const themeOpen = ref(false);
 const activeTab = ref('overview');
-const desktopVersion = import.meta.env.DEV ? 'v0.4.4 开发版' : 'v0.4.4';
+const desktopVersion = import.meta.env.DEV ? 'v0.4.5 开发版' : 'v0.4.5';
 const activeAgent = ref<AgentAdapterId>('claude-code');
 // Only an explicit launch target selects a workspace. Never fall back to cwd or the first registry entry.
 const projectRoot = ref(urlParams.get('project') || '');
@@ -1737,7 +1737,8 @@ const portColumns: TableColumn<(typeof filteredPorts.value)[number]>[] = [
 <template>
   <SConfigProvider :key="themeRevision" persist-theme :toast="{ position: 'bottom-right' }">
   <DesktopShell :tabs="primaryTabs" :system="systemTabs" :dynamic-tabs="pinnedTools"
-    :projects="sidebarWorkspaces" :project="activeWorkspace?.name ?? currentScopeLabel" :online="!!health && !loading"
+    :projects="sidebarWorkspaces" :selected-project="activeWorkspace ? workspaceFolders(activeWorkspace)[0] : projectRoot || globalOption"
+    :project="activeWorkspace?.name ?? currentScopeLabel" :online="!!health && !loading"
     @reconnect="connectAndStart" @select="selectWorkspaceFolder" @add="switchTab('workspaces'); handlePickWorkspaceDir()"
     :pins="marketplace.pins.value" @arrange="(id, action) => marketplace.arrange(id, action, pinnedTools.map(item => item.id))" :active="activeTab"
     :destinations="destinations" :version="desktopVersion"

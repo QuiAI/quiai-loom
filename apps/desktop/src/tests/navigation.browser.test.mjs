@@ -50,6 +50,10 @@ test('desktop sections, project recovery and keyboard shortcuts', async t => {
   await page.getByRole('group', { name: '主题设置' }).waitFor({ state: 'detached' });
   await button('工作台').click();
   await nav.locator('.project-switch').click();
+  const activeProject = page.locator('.project-menu [aria-pressed="true"]');
+  await activeProject.waitFor();
+  assert.equal(await activeProject.count(), 1);
+  assert.ok((await activeProject.boundingBox()).height >= 32);
   const reconnect = page.locator('.project-menu').getByText('重新连接');
   // Simulate a disconnect on the actual click. Earlier injection lets the
   // periodic health check remove this online-only action during animation.

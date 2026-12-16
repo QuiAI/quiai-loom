@@ -23,6 +23,7 @@ const props = defineProps<{
   tabs: NavigationItem[];
   projects: { value: string; label: string }[];
   project: string;
+  selectedProject: string;
   online: boolean;
   dynamicTabs: NavigationItem[];
   pins: string[];
@@ -127,10 +128,16 @@ onUnmounted(() => {
           </SButton>
         </template>
         <div v-if="switching" class="project-menu">
-          <SButton v-for="item in projects" :key="item.value" :title="item.value" variant="ghost" size="sm"
-            @click="closeMenu(); emit('select', item.value)">{{ item.label }}</SButton>
+          <SButton v-for="(item, index) in projects" :key="item.value" :title="index ? item.value : item.label"
+            :aria-pressed="selectedProject === item.value" variant="ghost" size="sm"
+            @click="closeMenu(); emit('select', item.value)">
+            <SIcon :icon="navigationIcon(index ? 'workspaces' : 'overview')" />
+            <span class="project-label">{{ item.label }}</span>
+            <span v-if="selectedProject === item.value" aria-hidden="true">✓</span>
+          </SButton>
+          <div class="project-menu-divider" />
           <SButton v-if="online" variant="ghost" size="sm" @click="closeMenu(); emit('reconnect')">重新连接</SButton>
-          <SButton variant="outline" size="sm" @click="closeMenu(); emit('add')">添加新目录</SButton>
+          <SButton variant="ghost" size="sm" @click="closeMenu(); emit('add')">添加新目录</SButton>
           <SButton variant="ghost" size="sm" @click="navigate('workspaces')">工作区管理</SButton>
         </div>
       </SPopover>

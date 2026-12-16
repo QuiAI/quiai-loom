@@ -161,11 +161,16 @@ async function querySentry(ctx, action, input, desktop) {
     throw new Error('Invalid issue filter');
   if (regression && !input.release) throw new Error('Release required');
   const query = ['is:' + status];
+  // statsPeriod controls sparkline buckets (only 24h/14d on self-hosted
+  // Sentry). The issue list needs a last-seen filter, not a histogram.
+  if (desktop && input.period) {
+    if (!['24h', '7d', '14d', '30d'].includes(input.period)) throw new Error('Invalid issue period');
+    query.push('lastSeen:-' + input.period);
+  }
   if (input.release) query.push((regression ? 'firstRelease:' : 'release:') + JSON.stringify(input.release));
   const issues = [];
   for (const project of projects) {
     const params = { query: query.join(' '), sort };
-    if (desktop && input.period) params.statsPeriod = input.period;
     if (input.environment ?? environment) params.environment = input.environment ?? environment;
     const cursors = new Set();
     do {

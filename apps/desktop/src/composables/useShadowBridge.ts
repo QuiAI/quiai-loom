@@ -1028,7 +1028,7 @@ export interface FeishuProgress {
 
 export interface OperationEntry {
   id: string; action: string; pluginId?: string; project: string; target: string; at: number; caller: string;
-  status: string; restorable: boolean; restoreUncertain?: boolean; parent?: string;
+  status: string; errorCode?: string; reason?: string; restorable: boolean; restoreUncertain?: boolean; parent?: string;
 }
 export async function operationHistory<T = unknown>(request: {
   action: 'list' | 'preview' | 'export-file' | 'restore' | 'remove';

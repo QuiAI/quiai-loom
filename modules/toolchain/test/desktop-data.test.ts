@@ -68,6 +68,8 @@ test('desktop Sentry filters unresolved issues and returns stack summaries witho
     if (req.headers.authorization !== 'Bearer fixture-token') return res.writeHead(401).end('{}');
     const url = new URL(req.url!, 'http://localhost');
     urls.push(url);
+    if (url.searchParams.has('statsPeriod') && !['24h', '14d'].includes(url.searchParams.get('statsPeriod')!))
+      return res.writeHead(400).end('{"detail":"Invalid stats_period"}');
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify(url.pathname.endsWith('/issues/') ? [issue] : url.pathname.endsWith('/latest/') ?
       { tags: [{ key: 'environment', value: 'prod' }], entries: [{ type: 'exception', data: { values: [
@@ -89,10 +91,14 @@ test('desktop Sentry filters unresolved issues and returns stack summaries witho
   const data = await call({ action: 'list', environment: 'stage', period: '24h' });
   assert.match(JSON.stringify(data.result), /"level":"error"/);
   assert.equal(urls.at(-1)?.searchParams.get('environment'), 'stage');
-  assert.equal(urls.at(-1)?.searchParams.get('statsPeriod'), '24h');
-  assert.equal(urls.at(-1)?.searchParams.get('query'), 'is:unresolved');
+  assert.equal(urls.at(-1)?.searchParams.has('statsPeriod'), false);
+  assert.equal(urls.at(-1)?.searchParams.get('query'), 'is:unresolved lastSeen:-24h');
   assert.ok((await call({ action: 'list', environment: '', period: '7d', status: 'resolved' })).ok);
-  assert.equal(urls.at(-1)?.searchParams.get('query'), 'is:resolved');
+  assert.equal(urls.at(-1)?.searchParams.get('query'), 'is:resolved lastSeen:-7d');
+  for (const period of ['14d', '30d']) {
+    assert.ok((await call({ action: 'list', environment: '', period })).ok);
+    assert.equal(urls.at(-1)?.searchParams.get('query'), 'is:unresolved lastSeen:-' + period);
+  }
   assert.deepEqual((await call({ action: 'issue', issueId: '21', environment: 'prod' })).result,
     { environment: 'prod', stack: 'Error · Parse\nmain.ts · 2' });
   const reply = await market.command({ command: 'plugin_sentry', id, action: 'sentry_list_issues' });

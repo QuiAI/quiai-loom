@@ -111,6 +111,7 @@ function exportRows() {
                 <span class="muted">{{ row.caller === 'desktop' ? '桌面端' : plainText(row.caller) }} · {{ row.project || '本机' }}</span>
               </div>
               <span v-if="row.target">{{ row.target }}</span>
+              <small v-if="row.reason" :title="row.errorCode">{{ row.reason }}</small>
               <small v-if="row.restoreUncertain">恢复请求已发出，请到飞书原表核对结果。</small>
               <small class="muted">编号 {{ row.id }}<template v-if="row.parent"> · 来源 {{ row.parent }}</template></small>
             </div>

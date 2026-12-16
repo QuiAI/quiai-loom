@@ -21,8 +21,10 @@ export interface RecordCallInput {
   diagnosticFiles?: string[];
   durationMs: number;
   diagnostics?: UnifiedDiagnostic[];
-  errorCount: number;
-  warningCount: number;
+  errorCount?: number;
+  warningCount?: number;
+  deliveredCount?: number;
+  failed?: boolean;
   compactTextLength?: number;
   note?: string;
 }
@@ -51,11 +53,11 @@ export class TelemetryTracker {
     this.totalLatencyMs += Math.max(0, input.durationMs);
     this.byCaller.set(caller, (this.byCaller.get(caller) ?? 0) + 1);
 
-    // 估算省下的 Token：原生 eslint/tsc 终端每条报错平均约 320 字符（含代码片段、ANSI、堆栈），极简压缩后约 65 字符
-    const diagCount = input.errorCount + input.warningCount;
-    const rawEstimateChars = diagCount > 0 ? diagCount * 320 + 180 : 120;
-    const actualChars = input.compactTextLength ?? (diagCount > 0 ? diagCount * 65 : 18);
-    const estimatedTokensSaved = Math.max(0, Math.round((rawEstimateChars - actualChars) / 4));
+    // Count only the rows represented in the returned text, never the workspace total.
+    const { errorCount = 0, warningCount = 0 } = input;
+    const rows = input.deliveredCount ?? 0;
+    const estimatedTokensSaved = rows && input.compactTextLength && !input.failed
+      ? Math.max(0, Math.round((rows * 320 + 180 - input.compactTextLength) / 4)) : 0;
     this.totalTokensSaved += estimatedTokensSaved;
 
     // 更新错误连续重复计数，识别 Agent 死循环打转
@@ -101,10 +103,10 @@ export class TelemetryTracker {
       tool: input.tool,
       files: input.files ?? [],
       durationMs: Math.max(0, Math.round(input.durationMs)),
-      errorCount: input.errorCount,
-      warningCount: input.warningCount,
+      errorCount,
+      warningCount,
       estimatedTokensSaved,
-      status: hasLoopWarning ? 'loop-warning' : input.errorCount > 0 ? 'errors' : 'ok',
+      status: hasLoopWarning ? 'loop-warning' : input.failed || errorCount > 0 ? 'errors' : 'ok',
       note: input.note,
     };
 
@@ -113,14 +115,9 @@ export class TelemetryTracker {
       this.events.length = MAX_EVENTS;
     }
 
-    // 记录收敛曲线采样点
-    this.convergence.push({
-      timestamp: now,
-      errorCount: input.errorCount,
-      warningCount: input.warningCount,
-    });
-    if (this.convergence.length > MAX_CONVERGENCE_POINTS) {
-      this.convergence.shift();
+    if (input.tool === 'get_diagnostics' && !input.failed) {
+      this.convergence.push({ timestamp: now, errorCount, warningCount });
+      if (this.convergence.length > MAX_CONVERGENCE_POINTS) this.convergence.shift();
     }
 
     return event;

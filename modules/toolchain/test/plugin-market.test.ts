@@ -432,6 +432,8 @@ test('cache clear rejects escaped IDs, link ancestors and nested links', t => {
   assert.throws(() => storage.clearCache('fixture'), { code: 'PLUGIN_STORAGE_UNSAFE' });
   removeLink(cache);
   fs.writeFileSync(path.join(storage.ensureCache('other'), 'output'), '123');
+  const other = storage.cachePath('other');
+  fs.linkSync(path.join(other, 'output'), path.join(other, 'same'));
   assert.equal(storage.measureCache('other'), 3);
   storage.clearCache('other');
   assert.equal(storage.measureCache('other'), 0);

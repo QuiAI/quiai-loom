@@ -121,6 +121,20 @@ test('frontend plugin recommends a detected project, switches real IPC diagnosti
     };
 
     await lintAndCheck();
+    const removed = path.join(project, 'removed.ts');
+    // Drive the same callback as chokidar without waiting for filesystem events.
+    const frontend = daemon['frontendDiagnostics']!;
+    const scheduled = t.mock.method(frontend['lint'], 'scheduleIncrementalLint');
+    daemon['handleRemovedFile'](removed);
+    assert.equal(scheduled.mock.callCount(), 0);
+    scheduled.mock.restore();
+    const simultaneous = await Promise.all([ipc.triggerLint({ files: ['entry.ts'] }), ipc.triggerLint({ files: ['entry.ts'] })]);
+    for (const result of simultaneous) assert.equal(result.lintFailure, undefined);
+    await ipc.call('get_project_context');
+    const last = (await ipc.call<TelemetrySnapshot>('get_telemetry')).recentEvents[0];
+    assert.equal(last.status, 'ok');
+    assert.equal(last.errorCount, 0);
+    assert.equal(last.estimatedTokensSaved, 0);
     assert.equal((await ipc.triggerLint({})).lintFailure, undefined);
     const doctor = await plugin<{ checks: { key: string; status: string }[] }>('doctor');
     assert.ok(doctor.checks.some(check => check.key === 'lint' && check.status === 'pass'));

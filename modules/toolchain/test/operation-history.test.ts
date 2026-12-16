@@ -202,3 +202,35 @@ test('plugin filters retain historical operations independently of the active ca
   assert.deepEqual(listHistory(ctx, { pluginId: 'git-safety' }).map(row => row.target), ['before-edit']);
   assert.equal(listHistory(ctx).length, 2);
 });
+
+test('operation failures retain searchable codes without storing remote details', async t => {
+  const { ctx } = workspace(t);
+  const fail = async (err: Error) => assert.rejects(traceOperation(ctx, '检查', '', async () => { throw err; }));
+  await fail(new Error('GIT_SNAPSHOT_INDEX_LOCKED · sensitive'));
+  await fail(new Error('sensitive', { cause: Object.assign(new Error(), { code: 'ETIMEDOUT' }) }));
+  await fail(Object.assign(new Error('sensitive'), { code: 'PRIVATE_VALUE' }));
+  await traceOperation(ctx, '执行增量检查', '', async () => ({ lintFailure: 'sensitive' }));
+  assert.equal(listHistory(ctx, { search: '索引被锁定' })[0].errorCode, 'GIT_SNAPSHOT_INDEX_LOCKED');
+  assert.equal(listHistory(ctx, { search: 'REQUEST_TIMEOUT' }).length, 1);
+  assert.equal(listHistory(ctx, { status: 'failed' }).length, 4);
+  for (const row of listHistory(ctx)) assert.doesNotMatch(JSON.stringify(lookupHistory(ctx, row.id)), /sensitive|PRIVATE_VALUE/);
+});
+
+test('identical archived attachments share disk space without linking restored or live tasks', t => {
+  const { ctx, project, cache, ws } = workspace(t);
+  const pull = (title: string) => materializeTableArchive({ projectRoot: project, cacheBaseDir: cache, taskId: 'packet',
+    title, maxVersions: 1, sourceUrl: 'https://test.feishu.cn/base/book', rows: [{ title }],
+    attachments: [{ filename: 'proof.png', buffer: Buffer.from('same') }] });
+  pull('one'); pull('two'); pull('three');
+  const base = path.join(ws.paths.rootDir, 'plugins/quiteer-plugin-feishu-tables');
+  const records = listHistory(ctx).filter(r => r.restorable && r.action === '备份任务包旧版本');
+  assert.equal(records.length, 2);
+  const [a, b] = records.map(r => fs.statSync(path.join(base, 'archives', r.id, 'assets/proof.png')));
+  assert.equal(a.ino, b.ino);
+  assert.equal(a.nlink, 2);
+  assert.notEqual(a.ino, fs.statSync(path.join(base, 'tasks/packet/r3/assets/proof.png')).ino);
+  removeHistory(ctx, records[0].id, true);
+  const id = records[1].id;
+  assert.ok(restoreHistory(ctx, id, true, previewRestore(ctx, id).token).restored);
+  assert.notEqual(a.ino, fs.statSync(path.join(base, 'tasks/packet/r4/assets/proof.png')).ino);
+});

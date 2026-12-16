@@ -98,7 +98,7 @@ async function main(): Promise<void> {
 
   const workspace = new ShadowWorkspace(opts.projectRoot, opts.cacheDir);
   const client = new IpcClient(workspace.paths.socketPath, {
-    timeoutMs: opts.freshLint ? 20_000 : 1_500,
+    timeoutMs: opts.freshLint ? 35_000 : 1_500,
   });
 
   try {
@@ -119,6 +119,10 @@ async function main(): Promise<void> {
       console.error(res.compactText);
     }
 
+    if (res.incomplete) {
+      if (opts.json || !res.diagnostics.length) console.error(res.compactText);
+      process.exit(1);
+    }
     let errorCount = res.summary.errorCount;
     if (opts.freshLint) {
       if (res.lintFailure && (opts.json || !res.diagnostics.length)) {
