@@ -1253,7 +1253,13 @@ html[data-loom-desktop][data-loom-flat] {
 .loom-sidebar .project-switch { margin: 4px 12px 8px; min-width: 0; gap: 8px; }
 .project-label { white-space: nowrap; flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }
 .project-menu { display: grid; gap: 4px; width: 232px; max-height: 60vh; overflow: auto; }
-.project-menu button { justify-content: start; white-space: normal; overflow-wrap: anywhere; height: auto; }
+.project-menu button {
+  justify-content: start; gap: 9px; min-height: 34px; padding: 6px 10px;
+  color: var(--loom-ink); font-size: 13px; border-radius: 7px;
+}
+.project-menu button:hover { background: var(--loom-raised); }
+.project-menu button[aria-pressed="true"] { color: var(--loom-accent); background: var(--loom-accent-soft); font-weight: 600; }
+.project-menu-divider { height: 1px; margin: 4px 6px; background: var(--loom-border); }
 .repository-picker { display: flex; align-items: center; gap: 10px; margin: 12px var(--desktop-content-inset) 0; }
 .repository-picker > :last-child { inline-size: min(18rem, 70%); min-inline-size: 0; }
 .section-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 16px var(--desktop-content-inset) 0; padding-bottom: 10px; border-bottom: 1px solid var(--loom-border); }

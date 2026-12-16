@@ -145,7 +145,7 @@ onMounted(() => {
         <SInput v-model="environment" size="sm" :disabled="busy" clearable placeholder="全部环境" :control-props="{ 'aria-label': '环境' }" />
         <SButton size="sm" variant="outline" type="submit" :disabled="busy">刷新</SButton>
       </form>
-      <SentryIssues v-model:project="filterProject" @manual="workspace = '*'; bindingError = false" :issues="issues" :projects="projects" :bound="projects.includes(bound) ? bound : ''" :busy="busy" :copying="copying" @copy="copy">
+      <SentryIssues v-if="!error || issues.length" v-model:project="filterProject" @manual="workspace = '*'; bindingError = false" :issues="issues" :projects="projects" :bound="projects.includes(bound) ? bound : ''" :busy="busy" :copying="copying" @copy="copy">
         <template #title="{ row }">
           <SButton size="sm" class="title" variant="ghost" :aria-expanded="selected === row.id" :disabled="busy" @click="toggle(row)">{{ row.title }}</SButton>
           <STag size="sm" variant="soft">{{ levels[row.level || ''] || row.level || '未知' }}</STag>
@@ -174,8 +174,13 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.sentry-filters > * { min-width: 0; }
-.sentry-filters > :not(button) { flex: 1 1 115px; }
+.sentry-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.35fr) auto; }
+.sentry-filters > * { min-width: 0; width: 100%; }
+.sentry-filters > button[type="submit"] { grid-column: -2; }
+@container (max-width: 660px) {
+  .sentry-filters { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+  .sentry-filters > :nth-last-child(2) { grid-column: 1 / -2; }
+}
 .title { display: block; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; text-align: left; padding: 0; }
 summary { cursor: pointer; font-size: 14px; }
 details form { margin: 12px 0; }

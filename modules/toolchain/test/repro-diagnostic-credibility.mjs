@@ -100,7 +100,7 @@ try {
     'import { n } from "../../packages/shared/value"; export const web = n;\n');
   await writeValue(mono, false);
   await withDaemon(mono, vuePath, async ({ daemon, client, fresh }) => {
-    await waitUntil(() => /diagnostics$/.test(daemon.getHealth().engines.typecheck.detail ?? ''));
+    await waitUntil(() => (daemon.getHealth().engines.typecheck.detail ?? '').endsWith('diagnostics'));
     await writeValue(mono, true);
     const typo = await fresh(code);
     emit('monorepo_typo', typo);
@@ -175,7 +175,8 @@ setTimeout(() => { require('node:fs').writeFileSync(${JSON.stringify(marker)}, '
     assert.equal(normal.result?.typecheckFreshness?.status, 'checker_exited');
     assert.equal(strict.result?.typecheckFreshness?.status, 'checker_exited');
     if (!handlersOnly) {
-      assert.equal(normal.exit, 0);
+      assert.equal(normal.exit, 1);
+      assert.equal(normal.result.incomplete, true);
       assert.equal(strict.exit, 1);
       assert.match(strict.stderr, /checker_exited/);
     }

@@ -1439,7 +1439,7 @@ fn main() -> ExitCode {
             escape_json_string(file),
             escape_json_string(&opts.caller)
         );
-        return run_required_query(send_ndjson_request(&endpoint.socket_path, &req), opts.json_output, "无法查询文件影响范围");
+        return run_required_query(send_ndjson_request_with_timeout(&endpoint.socket_path, &req, 20_000), opts.json_output, "无法查询文件影响范围");
     }
     if opts.subcommand == Subcommand::IpcCheck {
         let req = format!(
@@ -1672,9 +1672,11 @@ fn main() -> ExitCode {
     let mut lint_failure = None;
     if opts.fresh_lint && !target_files.is_empty() {
         let lint_req = build_trigger_lint_req(&target_files, &effective_caller);
-        let raw = match send_ndjson_request(&endpoint.socket_path, &lint_req) {
+        // The lint engine itself can take up to 30s. Leave room for IPC and journal writes.
+        let raw = match send_ndjson_request_with_timeout(&endpoint.socket_path, &lint_req, 35_000) {
             Ok(raw) => raw,
-            Err(err) => return handle_unreachable(opts.strict, &err),
+            Err(err) if !opts.json_output && !opts.strict => return handle_unreachable(false, &err),
+            Err(err) => return diagnostic_failure(opts.json_output, "IPC_UNAVAILABLE", &err),
         };
         lint_failure = match parse_json(&raw) {
             Ok(reply) if reply.get("ok").and_then(JsonValue::as_bool) == Some(true) =>
@@ -1693,18 +1695,14 @@ fn main() -> ExitCode {
         send_ndjson_request(&endpoint.socket_path, &diag_req)
     } {
         Ok(resp) => resp,
-        Err(err) => return handle_unreachable(opts.strict, &err),
+        Err(err) if !opts.json_output && !opts.strict => return handle_unreachable(false, &err),
+        Err(err) => return diagnostic_failure(opts.json_output, "IPC_UNAVAILABLE", &err),
     };
-
-    if opts.json_output {
-        println!("{}", raw_resp);
-    }
 
     let parsed = match parse_json(&raw_resp) {
         Ok(v) => v,
         Err(err) => {
-            eprintln!("[shadow-check] Invalid daemon response: {}", err);
-            return ExitCode::from(if opts.strict { 1 } else { 0 });
+            return diagnostic_failure(opts.json_output, "INVALID_RESPONSE", &err.to_string());
         }
     };
 
@@ -1714,11 +1712,22 @@ fn main() -> ExitCode {
             .and_then(|e| e.get("message"))
             .and_then(|m| m.as_str())
             .unwrap_or("Unknown daemon error");
-        eprintln!("[shadow-check] Daemon error: {}", msg);
-        return ExitCode::from(if opts.strict { 1 } else { 0 });
+        let code = parsed.get("error").and_then(|e| e.get("code")).and_then(JsonValue::as_str).unwrap_or("DAEMON_ERROR");
+        return diagnostic_failure(opts.json_output, code, msg);
     }
 
     let result = parsed.get("result");
+    if opts.json_output {
+        if let Some(code) = result.and_then(|r| r.get("code")).and_then(JsonValue::as_str) {
+            let mut envelope: serde_json::Value = serde_json::from_str(&raw_resp).unwrap_or_default();
+            envelope["ok"] = false.into();
+            envelope["incomplete"] = true.into();
+            envelope["code"] = code.into();
+            println!("{envelope}");
+        } else {
+            println!("{raw_resp}");
+        }
+    }
     let diag_count = result
         .and_then(|r| r.get("diagnostics"))
         .and_then(|d| d.as_array())
@@ -1745,6 +1754,14 @@ fn main() -> ExitCode {
     ExitCode::from(code)
 }
 
+fn diagnostic_failure(json: bool, code: &str, message: &str) -> ExitCode {
+    if json {
+        println!("{}", serde_json::json!({"ok":false,"incomplete":true,"code":code,"message":message}));
+    }
+    eprintln!("[shadow-check] {message}");
+    ExitCode::FAILURE
+}
+
 fn check_outcome(
     result: Option<&JsonValue>,
     fresh: bool,
@@ -1757,7 +1774,11 @@ fn check_outcome(
         .and_then(|n| n.as_u64())
         .unwrap_or(0);
     let freshness = result.and_then(|r| r.get("typecheckFreshness"));
-    let warning = if fresh { fresh_warning(freshness) } else { None };
+    let incomplete = result.and_then(|r| r.get("incomplete")).and_then(JsonValue::as_bool) == Some(true);
+    let warning = if fresh || (incomplete && freshness.is_some()) { fresh_warning(freshness) } else { None };
+    if incomplete {
+        return (1, warning);
+    }
     if warning.is_some() {
         if strict {
             return (1, warning);
@@ -1869,6 +1890,14 @@ mod tests {
         ] {
             assert!(is_redundant_lint_command(command), "{command}");
         }
+    }
+
+    #[test]
+    fn cached_checker_failure_is_never_a_clean_check() {
+        let result = parse_json(r#"{"summary":{"errorCount":0},"typecheckFreshness":{"status":"checker_exited","detail":"OOM"},"incomplete":true}"#).unwrap();
+        let (exit, warning) = check_outcome(Some(&result), false, true, 2);
+        assert_eq!(exit, 1);
+        assert!(warning.unwrap().contains("checker_exited"));
     }
 
     #[test]

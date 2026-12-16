@@ -222,6 +222,11 @@ export interface TypecheckEngineOptions {
   multiple?: boolean;
 }
 
+/** A verified watcher may recover again after ten stable minutes, never in a crash loop. */
+export function canRetryWatcher(restarted: boolean, verifiedAt: number | undefined, now: number): boolean {
+  return !restarted || (verifiedAt !== undefined && now - verifiedAt >= 10 * 60_000);
+}
+
 /**
  * 热通道类型检查引擎：
  * - 首选常驻 TS 7.1 (Go) + @vue/content-mapper (`--watch --noEmit --pretty false --runExternalCode`)
@@ -467,6 +472,7 @@ export class TypecheckEngine {
     });
     this.child = proc;
     let cause = '';
+    let verifiedAt: number | undefined;
 
     const handleChunk = (buf: Buffer): void => {
       if (this.child !== proc) return;
@@ -501,6 +507,7 @@ export class TypecheckEngine {
           lastUpdatedAt: new Date().toISOString(),
           detail: `${batch.diagnostics.length} diagnostics`,
         };
+        if (this.state.hasVerifiedResult) verifiedAt ??= performance.now();
       }
       if (parser.compiling) this.state = { ...this.state, status: 'running', hasVerifiedResult: false };
     };
@@ -522,6 +529,8 @@ export class TypecheckEngine {
 
     const fail = (status: 'checker_exited' | 'checker_unavailable', detail: string): void => {
       this.child = null;
+      this.store.clearSource(source);
+      this.lastBatch = null;
       this.failure = { status, detail };
       this.state = { name: source, active: false, status: 'error', lastUpdatedAt: new Date().toISOString(), detail };
       this.cycleGate.abort();
@@ -545,7 +554,8 @@ export class TypecheckEngine {
         (cause ? ' · ' + cause : '');
       if (source === 'ts7' && this.options.allowFallback !== false) {
         this.fallbackToVueTsc(detail);
-      } else if (source === 'vue-tsc' && !this.options.vueTscBinary && !this.restarted && (this.lastBatch || retryWithMoreHeap)) {
+      } else if (source === 'vue-tsc' && !this.options.vueTscBinary && canRetryWatcher(this.restarted, verifiedAt, performance.now()) &&
+          (this.lastBatch || retryWithMoreHeap)) {
         // Drop stale results and permit one clean restart. Only increase the
         // memory budget on a confirmed heap failure with sufficient headroom.
         this.restarted = true;
@@ -553,7 +563,7 @@ export class TypecheckEngine {
         this.store.clearSource(source);
         this.state = { name: source, active: true, status: 'running', detail: detail + ' · 正在重新启动' };
         this.attachWatchProcess(bundledVueTsc() ?? bin, args, source,
-          retryWithMoreHeap ? ['--max-old-space-size=8192'] : []);
+          retryWithMoreHeap ? ['--max-old-space-size=8192'] : nodeArgs);
       } else {
         fail('checker_exited', detail);
       }

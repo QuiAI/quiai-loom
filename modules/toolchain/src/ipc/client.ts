@@ -22,14 +22,15 @@ export interface IpcClientOptions {
  */
 export class IpcClient {
   private readonly socketPath: string;
-  private readonly timeoutMs: number;
+  private readonly timeoutMs?: number;
 
   constructor(socketPath: string, options: IpcClientOptions = {}) {
     this.socketPath = socketPath;
-    this.timeoutMs = options.timeoutMs ?? 2_000;
+    this.timeoutMs = options.timeoutMs;
   }
 
-  public async call<R = unknown, P = unknown>(method: IpcMethod, params?: P, timeoutMs = this.timeoutMs): Promise<R> {
+  public async call<R = unknown, P = unknown>(method: IpcMethod, params?: P, timeoutMs = this.timeoutMs ??
+    (method === 'trigger_lint' ? 35_000 : method === 'get_file_impact' ? 20_000 : 2_000)): Promise<R> {
     const req: IpcRequest<P> = {
       id: crypto.randomUUID(),
       method,

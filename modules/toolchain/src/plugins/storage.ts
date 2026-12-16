@@ -217,6 +217,7 @@ export class LocalPluginStorage implements PluginStorage {
           const link = links.get(key) ?? { found: 0, expected: info.nlink };
           link.found++;
           links.set(key, link);
+          if (link.found > 1) continue; // Count shared attachment bytes once, but verify every link.
         }
         bytes += info.size;
       } else {

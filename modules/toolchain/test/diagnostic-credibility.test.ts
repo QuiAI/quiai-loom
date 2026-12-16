@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { resolveSolutionTypecheckConfig } from '../../plugins/frontend-diagnostics/src/tsconfig-generator.js';
 import { DiagnosticsStore } from '../src/diagnostics/store.js';
-import { TscWatchStreamParser, TypecheckEngine } from '../../plugins/frontend-diagnostics/src/typecheck-engine.js';
+import { canRetryWatcher, TscWatchStreamParser, TypecheckEngine } from '../../plugins/frontend-diagnostics/src/typecheck-engine.js';
 import { ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
 
 test('only follows an unambiguous solution reference, preserving multi-project config', (t) => {
@@ -108,3 +108,10 @@ setInterval(() => {}, 1000);
     assert.equal((await engine.getFreshness(['covered.ts'], 25)).status, 'timeout');
     assert.equal((await engine.getFreshness(['README.md'])).status, 'not_applicable');
   });
+
+test('a watcher gets another recovery only after a sustained verified run', () => {
+  assert.equal(canRetryWatcher(false, undefined, 0), true);
+  assert.equal(canRetryWatcher(true, undefined, 900_000), false);
+  assert.equal(canRetryWatcher(true, 100, 600_099), false);
+  assert.equal(canRetryWatcher(true, 100, 600_100), true);
+});

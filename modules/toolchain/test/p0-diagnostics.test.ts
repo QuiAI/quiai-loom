@@ -46,6 +46,13 @@ test('#173 reading context cannot certify a failed checker', async t => {
     'tsconfig.json': '{"extends":"./missing.json"}', 'index.ts': 'const n: number = "bad";',
   });
   await client.call('get_project_context');
+  const cached = await client.getDiagnostics({ files: ['index.ts'] });
+  assert.equal(cached.incomplete, true);
+  assert.equal(cached.code, 'TYPECHECK_INCOMPLETE');
+  assert.match(cached.compactText, /Typecheck incomplete/);
+  assert.doesNotMatch(cached.compactText, /OK: 0 diagnostics/);
+  const lintOnly = await client.getDiagnostics({ files: ['index.ts'], sources: ['oxlint'] });
+  assert.equal(lintOnly.typecheckFreshness, undefined);
   assert.equal(await ready(), false);
   assert.equal((await client.getDiagnostics({ fresh: true })).typecheckFreshness?.status, 'checker_unavailable');
 });

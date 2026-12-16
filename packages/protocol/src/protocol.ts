@@ -109,6 +109,9 @@ export type TypecheckFreshness =
     };
 
 export interface GetDiagnosticsResult {
+  /** Partial results must not be used as a successful check. */
+  incomplete?: true;
+  code?: 'LINT_INCOMPLETE' | 'TYPECHECK_INCOMPLETE';
   /** Failure of the lint invocation associated with this request. */
   lintFailure?: string;
   summary: DiagnosticSummary;
