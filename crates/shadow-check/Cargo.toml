@@ -9,6 +9,7 @@ name = "shadow-check"
 path = "src/main.rs"
 
 [dependencies]
+clap = { version = "4", features = ["derive"] }
 loom-plugin-port-radar = { path = "../../plugins/port-radar" }
 loom-plugin-git-safety = { path = "../../plugins/git-safety" }
 shadow-core = { path = "../shadow-core" }
