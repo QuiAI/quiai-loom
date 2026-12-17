@@ -60,7 +60,10 @@ pub fn sync_project_rules(
     let mut synced = Vec::new();
     for target in targets {
         if !GLOBAL_RULE_TARGETS.contains(&target.as_str()) {
-            return Err(format!("安全拦截：仅允许写入用户全局规则目录，禁止写入 {}", target));
+            return Err(format!(
+                "安全拦截：仅允许写入用户全局规则目录，禁止写入 {}",
+                target
+            ));
         }
         let dest = expand_home_path(&target);
         if let Some(parent) = dest.parent() {
@@ -71,8 +74,11 @@ pub fn sync_project_rules(
         let end_marker = "<!-- quiteer-loom:end -->";
         let block = format!("{}\n{}\n{}", begin_marker, content.trim(), end_marker);
         let merged = if dest.exists() {
-            let existing = fs::read_to_string(&dest).map_err(|e| format!("读取 {target} 失败: {e}"))?;
-            if let (Some(start), Some(end_rel)) = (existing.find(begin_marker), existing.find(end_marker)) {
+            let existing =
+                fs::read_to_string(&dest).map_err(|e| format!("读取 {target} 失败: {e}"))?;
+            if let (Some(start), Some(end_rel)) =
+                (existing.find(begin_marker), existing.find(end_marker))
+            {
                 let end = end_rel + end_marker.len();
                 if start <= end_rel {
                     format!("{}{}{}", &existing[..start], block, &existing[end..])
@@ -101,7 +107,10 @@ pub fn list_git_worktrees(project_root: &str) -> Result<String, String> {
         .map_err(|e| format!("读取 git worktree 失败: {}", e))?;
 
     if !out.status.success() {
-        return Err(format!("读取 git worktree 失败: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "读取 git worktree 失败: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
 
     let text = String::from_utf8_lossy(&out.stdout);
@@ -137,17 +146,32 @@ pub fn list_git_worktrees(project_root: &str) -> Result<String, String> {
 
 /// 4. 客户端与 CLI 共用目录清单、安装白名单和单项归属校验。
 pub fn install_curated_skill(
-    project_root: &str, source: &str, skill_flag: Option<String>, global_scope: bool,
+    project_root: &str,
+    source: &str,
+    skill_flag: Option<String>,
+    global_scope: bool,
 ) -> Result<String, String> {
     if source == skills::BUILTIN {
-        return skills::install_curated(project_root, None, source, skill_flag.as_deref(), global_scope);
+        return skills::install_curated(
+            project_root,
+            None,
+            source,
+            skill_flag.as_deref(),
+            global_scope,
+        );
     }
     let daemon = crate::daemon_manager::find_daemon_cli_script()
         .ok_or("未找到工具链，请重新安装完整的 Quiteer Loom。")?;
     let node = shadow_core::bundled_node(&daemon)
         .or_else(|| crate::setup_tools::resolve_executable("node"))
         .ok_or("未找到 Node 运行时，请重新安装完整的 Quiteer Loom。")?;
-    skills::install_curated(project_root, Some((&daemon, &node)), source, skill_flag.as_deref(), global_scope)
+    skills::install_curated(
+        project_root,
+        Some((&daemon, &node)),
+        source,
+        skill_flag.as_deref(),
+        global_scope,
+    )
 }
 
 pub fn list_installed_skills(project_root: &str) -> Result<String, String> {
@@ -162,18 +186,28 @@ pub fn uninstall_installed_skill(project_root: &str, id: &str) -> Result<String,
 pub fn discover_external_plugins() -> String {
     let mut dirs = Vec::new();
     if let Some(cli) = crate::daemon_manager::find_daemon_cli_script() {
-        if let Some(root) = cli.ancestors().nth(4) { dirs.push(root.join("plugins")); }
+        if let Some(root) = cli.ancestors().nth(4) {
+            dirs.push(root.join("plugins"));
+        }
     }
     dirs.push(expand_home_path("~/.config/quiteer-loom/plugins"));
     let mut seen = std::collections::HashSet::new();
     let mut manifests = Vec::new();
     for dir in dirs {
-        let Ok(entries) = fs::read_dir(dir) else { continue };
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
-            let Ok(raw) = fs::read_to_string(entry.path().join("plugin.json")) else { continue };
-            let Ok(manifest) = shadow_core::json::parse_json(&raw) else { continue };
+            let Ok(raw) = fs::read_to_string(entry.path().join("plugin.json")) else {
+                continue;
+            };
+            let Ok(manifest) = shadow_core::json::parse_json(&raw) else {
+                continue;
+            };
             if let Some(id) = manifest.get("id").and_then(|v| v.as_str()) {
-                if seen.insert(id.to_owned()) { manifests.push(raw); }
+                if seen.insert(id.to_owned()) {
+                    manifests.push(raw);
+                }
             }
         }
     }

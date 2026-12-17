@@ -190,11 +190,19 @@ fn command_text(bytes: &[u8]) -> String {
         // netstat with a redirected pipe uses the system OEM code page.
         #[link(name = "kernel32")]
         extern "system" {
-            fn MultiByteToWideChar(cp: u32, flags: u32, src: *const u8, len: i32, dst: *mut u16, cap: i32) -> i32;
+            fn MultiByteToWideChar(
+                cp: u32,
+                flags: u32,
+                src: *const u8,
+                len: i32,
+                dst: *mut u16,
+                cap: i32,
+            ) -> i32;
         }
         let mut wide = vec![0u16; bytes.len()];
         // SAFETY: src has len readable bytes, dst has len writable UTF-16 units.
-        let count = unsafe { MultiByteToWideChar(1, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), len) };
+        let count =
+            unsafe { MultiByteToWideChar(1, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), len) };
         if count > 0 {
             return String::from_utf16_lossy(&wide[..count as usize]);
         }

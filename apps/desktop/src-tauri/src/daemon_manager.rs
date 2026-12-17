@@ -1,6 +1,6 @@
 use shadow_core::ipc::{send_ndjson_request, send_ndjson_request_with_timeout};
-pub(crate) use shadow_core::workspace::global_service_root;
 use shadow_core::json::escape_json_string;
+pub(crate) use shadow_core::workspace::global_service_root;
 use shadow_core::workspace::resolve_workspace_endpoint;
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -23,12 +23,17 @@ impl Default for ManagedDaemons {
         let weak = Arc::downgrade(&children);
         thread::spawn(move || loop {
             thread::sleep(Duration::from_secs(1));
-            let Some(children) = weak.upgrade() else { break };
+            let Some(children) = weak.upgrade() else {
+                break;
+            };
             if let Ok(mut entries) = children.lock() {
                 entries.retain(|_, child| !matches!(child.try_wait(), Ok(Some(_))));
             };
         });
-        Self { children, explicitly_stopped: Default::default() }
+        Self {
+            children,
+            explicitly_stopped: Default::default(),
+        }
     }
 }
 
@@ -70,7 +75,11 @@ fn resolve_bin_path(cmd: &str) -> Option<String> {
     #[cfg(target_os = "windows")]
     {
         if let Ok(appdata) = env::var("APPDATA") {
-            candidates.push(PathBuf::from(&appdata).join("npm").join(format!("{}.cmd", cmd)));
+            candidates.push(
+                PathBuf::from(&appdata)
+                    .join("npm")
+                    .join(format!("{}.cmd", cmd)),
+            );
         }
         candidates.push(PathBuf::from(r"C:\Program Files\nodejs").join(format!("{}.exe", cmd)));
     }
@@ -129,19 +138,43 @@ fn inspect_health(raw: &str, project_hash: &str) -> Result<DaemonHealth, String>
     if reply["ok"] != true || health["projectHash"] != project_hash {
         return Err("守护进程健康检查失败或工作区不匹配，请检查项目路径".into());
     }
-    let pid = health["pid"].as_u64().and_then(|n| u32::try_from(n).ok())
-        .filter(|pid| *pid > 0).ok_or("守护进程未返回有效的进程号")?;
+    let pid = health["pid"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|pid| *pid > 0)
+        .ok_or("守护进程未返回有效的进程号")?;
     let supports = |field: &str, required: &[&str]| {
         health[field].as_array().is_some_and(|items| {
-            required.iter().all(|name| items.iter().any(|item| item.as_str() == Some(*name)))
+            required
+                .iter()
+                .all(|name| items.iter().any(|item| item.as_str() == Some(*name)))
         })
     };
     let global = health["scope"] == "global"
         && supports("lanhuCatalogActions", &["schedule"])
-        && supports("ipcMethods", &["global_sources", "plugin_command", "list_todos", "list_all_todos"]);
+        && supports(
+            "ipcMethods",
+            &[
+                "global_sources",
+                "plugin_command",
+                "list_todos",
+                "list_all_todos",
+            ],
+        );
     let project = health["scope"] == "project"
-        && supports("ipcMethods", &["plugin_command", "read_lanhu_snapshot", "document_login", "lanhu_catalog"])
-        && supports("lanhuCatalogActions", &["enqueue-refresh", "retry-failed", "schedule"]);
+        && supports(
+            "ipcMethods",
+            &[
+                "plugin_command",
+                "read_lanhu_snapshot",
+                "document_login",
+                "lanhu_catalog",
+            ],
+        )
+        && supports(
+            "lanhuCatalogActions",
+            &["enqueue-refresh", "retry-failed", "schedule"],
+        );
     if global || project {
         Ok(DaemonHealth::Ready)
     } else {
@@ -198,11 +231,16 @@ fn bundled_daemon_cli_candidates(exe_dir: &Path) -> Vec<PathBuf> {
 fn has_desktop_runtime(script: &Path) -> bool {
     script.is_file()
         && script.with_file_name("history.js").is_file()
-        && script.ancestors().nth(3).is_some_and(|root| root.join("runtime/operation-history.mjs").is_file())
+        && script
+            .ancestors()
+            .nth(3)
+            .is_some_and(|root| root.join("runtime/operation-history.mjs").is_file())
 }
 
 pub(crate) fn bundled_daemon_cli_from_exe_dir(exe_dir: &Path) -> Option<PathBuf> {
-    bundled_daemon_cli_candidates(exe_dir).into_iter().find(|path| has_desktop_runtime(path))
+    bundled_daemon_cli_candidates(exe_dir)
+        .into_iter()
+        .find(|path| has_desktop_runtime(path))
 }
 
 fn monorepo_daemon_cli() -> Option<PathBuf> {
@@ -257,7 +295,8 @@ fn locate_daemon_entry() -> Result<(String, Vec<String>), String> {
     }
     if let Some(script) = find_daemon_cli_script() {
         let node_bin = shadow_core::bundled_node(&script)
-            .map(|p| p.to_string_lossy().into_owned()).unwrap_or(node_bin);
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or(node_bin);
         return Ok((node_bin, vec![script.to_string_lossy().to_string()]));
     }
     // 回退：确认 PATH 中存在 shadow-daemon 才调用，否则返回清晰排查指引
@@ -273,10 +312,16 @@ pub(crate) fn existing_project(project_root: &str) -> Result<&str, String> {
     }
     let root_path = Path::new(project_root);
     if !root_path.exists() {
-        return Err(format!("项目目录不存在，请检查路径或重新选择目录：{}", project_root));
+        return Err(format!(
+            "项目目录不存在，请检查路径或重新选择目录：{}",
+            project_root
+        ));
     }
     if !root_path.is_dir() {
-        return Err(format!("输入路径不是有效目录，请检查路径或重新选择目录：{}", project_root));
+        return Err(format!(
+            "输入路径不是有效目录，请检查路径或重新选择目录：{}",
+            project_root
+        ));
     }
     Ok(project_root)
 }
@@ -288,18 +333,27 @@ pub fn ensure_daemon_started(
 ) -> Result<String, String> {
     let project_root = existing_project(project_root)?;
     let ep = resolve_workspace_endpoint(project_root, None);
-    let mut stopped = state.explicitly_stopped.lock().map_err(|_| "守护进程状态不可用")?;
-    if explicit_connect { stopped.remove(&ep.socket_path); }
+    let mut stopped = state
+        .explicitly_stopped
+        .lock()
+        .map_err(|_| "守护进程状态不可用")?;
+    if explicit_connect {
+        stopped.remove(&ep.socket_path);
+    }
     if stopped.contains(&ep.socket_path) {
         return Err("守护进程已停止，请点击连接后重试".into());
     }
-    let running = || format!(
-        r#"{{"started":false,"alreadyRunning":true,"projectHash":{},"socketPath":{}}}"#,
-        escape_json_string(&ep.project_hash),
-        escape_json_string(&ep.socket_path)
-    );
-    let current = probe_daemon_health(&ep.socket_path).ok()
-        .map(|raw| inspect_health(&raw, &ep.project_hash)).transpose()?;
+    let running = || {
+        format!(
+            r#"{{"started":false,"alreadyRunning":true,"projectHash":{},"socketPath":{}}}"#,
+            escape_json_string(&ep.project_hash),
+            escape_json_string(&ep.socket_path)
+        )
+    };
+    let current = probe_daemon_health(&ep.socket_path)
+        .ok()
+        .map(|raw| inspect_health(&raw, &ep.project_hash))
+        .transpose()?;
     if current == Some(DaemonHealth::Ready) {
         return Ok(running());
     }
@@ -317,14 +371,19 @@ pub fn ensure_daemon_started(
             match inspect_health(&raw, &ep.project_hash)? {
                 DaemonHealth::Ready => return Ok(running()),
                 DaemonHealth::Incompatible(other) if other != pid || Instant::now() >= deadline => {
-                    return Err(format!("旧版守护进程（PID {other}）仍占用当前项目，请稍后重新连接"));
+                    return Err(format!(
+                        "旧版守护进程（PID {other}）仍占用当前项目，请稍后重新连接"
+                    ));
                 }
                 _ => thread::sleep(Duration::from_millis(100)),
             }
         }
         // The endpoint can close before our old child exits. It is not a pending start.
         let mut children = state.children.lock().map_err(|_| "守护进程状态不可用")?;
-        if children.get(&ep.socket_path).is_some_and(|child| child.id() == pid) {
+        if children
+            .get(&ep.socket_path)
+            .is_some_and(|child| child.id() == pid)
+        {
             if let Some(mut child) = children.remove(&ep.socket_path) {
                 thread::spawn(move || child.wait());
             }
@@ -345,8 +404,13 @@ pub fn ensure_daemon_started(
             None => false,
         };
         if !starting {
-            let child = command.args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-                .spawn().map_err(|e| format!("拉起后台守护进程失败 ({}): {}", cmd, e))?;
+            let child = command
+                .args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("拉起后台守护进程失败 ({}): {}", cmd, e))?;
             children.insert(ep.socket_path.clone(), child);
         }
     }
@@ -372,7 +436,10 @@ pub fn ensure_daemon_started(
 
 pub fn stop_managed_daemon(state: &ManagedDaemons, project_root: &str) -> Result<String, String> {
     let ep = resolve_workspace_endpoint(project_root, None);
-    let mut stopped = state.explicitly_stopped.lock().map_err(|_| "守护进程状态不可用")?;
+    let mut stopped = state
+        .explicitly_stopped
+        .lock()
+        .map_err(|_| "守护进程状态不可用")?;
     stopped.insert(ep.socket_path.clone());
     let req = format!(
         r#"{{"id":{},"method":"shutdown"}}"#,
@@ -382,7 +449,9 @@ pub fn stop_managed_daemon(state: &ManagedDaemons, project_root: &str) -> Result
         shadow_core::ipc::send_ndjson_request_with_timeout(&ep.socket_path, &req, 10_000)?;
     }
     if let Ok(mut map) = state.children.lock() {
-        if let Some(child) = map.remove(&ep.socket_path) { reap(child); }
+        if let Some(child) = map.remove(&ep.socket_path) {
+            reap(child);
+        }
     }
 
     Ok(format!(
@@ -393,7 +462,9 @@ pub fn stop_managed_daemon(state: &ManagedDaemons, project_root: &str) -> Result
 
 fn reap(mut child: Child) {
     for _ in 0..40 {
-        if matches!(child.try_wait(), Ok(Some(_))) { return; }
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
         thread::sleep(Duration::from_millis(50));
     }
     let _ = child.kill();
@@ -404,7 +475,10 @@ pub fn stop_all_managed_daemons(state: &ManagedDaemons) {
     if let Ok(mut map) = state.children.lock() {
         for (socket, child) in map.drain() {
             let _ = shadow_core::ipc::send_ndjson_request_with_timeout(
-                &socket, r#"{"id":"desktop-exit","method":"shutdown"}"#, 10_000);
+                &socket,
+                r#"{"id":"desktop-exit","method":"shutdown"}"#,
+                10_000,
+            );
             reap(child);
         }
     }
@@ -420,7 +494,9 @@ mod tests {
         fs::create_dir(&root).unwrap();
         assert!(existing_project(root.to_str().unwrap()).is_ok());
         fs::remove_dir(&root).unwrap();
-        assert!(existing_project(root.to_str().unwrap()).unwrap_err().contains("不存在"));
+        assert!(existing_project(root.to_str().unwrap())
+            .unwrap_err()
+            .contains("不存在"));
     }
 
     #[test]
@@ -430,7 +506,9 @@ mod tests {
         let project = root.to_str().unwrap();
         let state = ManagedDaemons::default();
         stop_managed_daemon(&state, project).unwrap();
-        assert!(ensure_daemon_started(&state, project, false).unwrap_err().contains("点击连接"));
+        assert!(ensure_daemon_started(&state, project, false)
+            .unwrap_err()
+            .contains("点击连接"));
         assert!(state.children.lock().unwrap().is_empty());
         fs::remove_dir(root).unwrap();
     }
@@ -440,9 +518,15 @@ mod tests {
     fn externally_exited_child_is_reaped_while_desktop_stays_open() {
         let state = ManagedDaemons::default();
         let child = Command::new("sh").args(["-c", "exit 0"]).spawn().unwrap();
-        state.children.lock().unwrap().insert("fixture".into(), child);
+        state
+            .children
+            .lock()
+            .unwrap()
+            .insert("fixture".into(), child);
         for _ in 0..50 {
-            if state.children.lock().unwrap().is_empty() { return; }
+            if state.children.lock().unwrap().is_empty() {
+                return;
+            }
             thread::sleep(Duration::from_millis(100));
         }
         panic!("exited daemon still registered");
@@ -526,19 +610,34 @@ mod tests {
             "lanhuCatalogActions": ["enqueue-refresh", "retry-failed", "schedule"]
         }});
         let legacy = health.to_string();
-        assert_eq!(inspect_health(&legacy, "project"), Ok(DaemonHealth::Incompatible(42)));
+        assert_eq!(
+            inspect_health(&legacy, "project"),
+            Ok(DaemonHealth::Incompatible(42))
+        );
         assert!(require_compatible_health(&legacy, "project").is_err());
 
-        health["result"]["ipcMethods"].as_array_mut().unwrap().push("plugin_command".into());
+        health["result"]["ipcMethods"]
+            .as_array_mut()
+            .unwrap()
+            .push("plugin_command".into());
         assert!(require_compatible_health(&health.to_string(), "project").is_err());
         health["result"]["scope"] = "project".into();
-        assert_eq!(require_compatible_health(&health.to_string(), "project"), Ok(()));
+        assert_eq!(
+            require_compatible_health(&health.to_string(), "project"),
+            Ok(())
+        );
         for field in ["ipcMethods", "lanhuCatalogActions"] {
             let required = health["result"][field].as_array().unwrap();
             for item in required.iter().filter(|item| *item != "health") {
                 let mut missing = health.clone();
-                missing["result"][field].as_array_mut().unwrap().retain(|value| value != item);
-                assert!(require_compatible_health(&missing.to_string(), "project").is_err(), "{item}");
+                missing["result"][field]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|value| value != item);
+                assert!(
+                    require_compatible_health(&missing.to_string(), "project").is_err(),
+                    "{item}"
+                );
             }
         }
     }
@@ -547,7 +646,10 @@ mod tests {
     fn shared_service_does_not_need_project_engines() {
         let response = serde_json::json!({"ok":true, "result":{"pid":7, "projectHash":"shared",
             "scope":"global","lanhuCatalogActions":["schedule"],"ipcMethods":["global_sources","plugin_command","list_todos","list_all_todos"]}});
-        assert_eq!(inspect_health(&response.to_string(), "shared"), Ok(DaemonHealth::Ready));
+        assert_eq!(
+            inspect_health(&response.to_string(), "shared"),
+            Ok(DaemonHealth::Ready)
+        );
         assert!(inspect_health(&response.to_string(), "another").is_err());
     }
 

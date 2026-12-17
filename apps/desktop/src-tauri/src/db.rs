@@ -13,7 +13,10 @@ fn home_dir() -> PathBuf {
 }
 
 pub fn db_file_path() -> PathBuf {
-    home_dir().join(".config").join("quiteer-loom").join("quiteer.db")
+    home_dir()
+        .join(".config")
+        .join("quiteer-loom")
+        .join("quiteer.db")
 }
 
 fn now_iso_secs() -> String {
@@ -114,7 +117,11 @@ pub fn get_all_settings_json() -> Result<String, String> {
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {
         let k: String = row.get(0).map_err(|e| e.to_string())?;
         let v: String = row.get(1).map_err(|e| e.to_string())?;
-        pairs.push(format!("{}:{}", escape_json_string(&k), escape_json_string(&v)));
+        pairs.push(format!(
+            "{}:{}",
+            escape_json_string(&k),
+            escape_json_string(&v)
+        ));
     }
     Ok(format!("{{{}}}", pairs.join(",")))
 }
@@ -145,7 +152,10 @@ pub fn load_workspaces_json() -> Result<String, String> {
 }
 
 /// 批量持久化 AI 调用轨迹事件（按 id 去重，保留历史记录）
-pub fn upsert_telemetry_events_json(project_root: &str, events_json: &str) -> Result<usize, String> {
+pub fn upsert_telemetry_events_json(
+    project_root: &str,
+    events_json: &str,
+) -> Result<usize, String> {
     let parsed = parse_json(events_json).map_err(|e| format!("解析轨迹 JSON 失败: {}", e))?;
     let items = match parsed {
         JsonValue::Array(arr) => arr,
@@ -159,15 +169,34 @@ pub fn upsert_telemetry_events_json(project_root: &str, events_json: &str) -> Re
         if id.is_empty() {
             continue;
         }
-        let ts = ev.get("timestamp").and_then(JsonValue::as_str).unwrap_or("");
-        let caller = ev.get("caller").and_then(JsonValue::as_str).unwrap_or("unknown");
+        let ts = ev
+            .get("timestamp")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("");
+        let caller = ev
+            .get("caller")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("unknown");
         let tool = ev.get("tool").and_then(JsonValue::as_str).unwrap_or("");
-        let files_json = serialize_json_value(ev.get("files").unwrap_or(&JsonValue::Array(Vec::new())));
-        let duration_ms = ev.get("durationMs").and_then(JsonValue::as_u64).unwrap_or(0) as i64;
+        let files_json =
+            serialize_json_value(ev.get("files").unwrap_or(&JsonValue::Array(Vec::new())));
+        let duration_ms = ev
+            .get("durationMs")
+            .and_then(JsonValue::as_u64)
+            .unwrap_or(0) as i64;
         let status = ev.get("status").and_then(JsonValue::as_str).unwrap_or("ok");
-        let error_count = ev.get("errorCount").and_then(JsonValue::as_u64).unwrap_or(0) as i64;
-        let warning_count = ev.get("warningCount").and_then(JsonValue::as_u64).unwrap_or(0) as i64;
-        let saved_tokens = ev.get("estimatedTokensSaved").and_then(JsonValue::as_u64).unwrap_or(0) as i64;
+        let error_count = ev
+            .get("errorCount")
+            .and_then(JsonValue::as_u64)
+            .unwrap_or(0) as i64;
+        let warning_count = ev
+            .get("warningCount")
+            .and_then(JsonValue::as_u64)
+            .unwrap_or(0) as i64;
+        let saved_tokens = ev
+            .get("estimatedTokensSaved")
+            .and_then(JsonValue::as_u64)
+            .unwrap_or(0) as i64;
         let note = ev.get("note").and_then(JsonValue::as_str);
 
         tx.execute(
@@ -189,7 +218,10 @@ pub fn upsert_telemetry_events_json(project_root: &str, events_json: &str) -> Re
     Ok(count)
 }
 
-pub fn query_telemetry_history_json(project_root: Option<&str>, limit: usize) -> Result<String, String> {
+pub fn query_telemetry_history_json(
+    project_root: Option<&str>,
+    limit: usize,
+) -> Result<String, String> {
     let conn = open_db()?;
     let cap = limit.clamp(1, 500) as i64;
     let mut items = Vec::new();
@@ -220,7 +252,9 @@ pub fn query_telemetry_history_json(project_root: Option<&str>, limit: usize) ->
         let warns: i64 = row.get(9).map_err(|e| e.to_string())?;
         let saved: i64 = row.get(10).map_err(|e| e.to_string())?;
         let note: Option<String> = row.get(11).map_err(|e| e.to_string())?;
-        let note_json = note.map(|n| escape_json_string(&n)).unwrap_or_else(|| "null".to_string());
+        let note_json = note
+            .map(|n| escape_json_string(&n))
+            .unwrap_or_else(|| "null".to_string());
         items.push(format!(
             r#"{{"id":{},"projectRoot":{},"timestamp":{},"caller":{},"tool":{},"files":{},"durationMs":{},"status":{},"errorCount":{},"warningCount":{},"estimatedTokensSaved":{},"note":{}}}"#,
             escape_json_string(&id),
@@ -240,7 +274,12 @@ pub fn query_telemetry_history_json(project_root: Option<&str>, limit: usize) ->
     Ok(format!("[{}]", items.join(",")))
 }
 
-pub fn append_runtime_log(project_root: &str, level: &str, source: &str, message: &str) -> Result<(), String> {
+pub fn append_runtime_log(
+    project_root: &str,
+    level: &str,
+    source: &str,
+    message: &str,
+) -> Result<(), String> {
     let conn = open_db()?;
     conn.execute(
         "INSERT INTO runtime_logs (project_root, level, source, message, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -258,8 +297,11 @@ pub fn sync_todos_json(project_root: &str, todos_json: &str) -> Result<(), Strin
     };
     let mut conn = open_db()?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM todos WHERE project_root = ?1", params![project_root])
-        .map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM todos WHERE project_root = ?1",
+        params![project_root],
+    )
+    .map_err(|e| e.to_string())?;
     let ts = now_iso_secs();
     for t in items {
         let id = t.get("id").and_then(JsonValue::as_str).unwrap_or("");
@@ -269,8 +311,14 @@ pub fn sync_todos_json(project_root: &str, todos_json: &str) -> Result<(), Strin
         }
         let note = t.get("note").and_then(JsonValue::as_str);
         let content_html = t.get("contentHtml").and_then(JsonValue::as_str);
-        let priority = t.get("priority").and_then(JsonValue::as_str).unwrap_or("normal");
-        let status = t.get("status").and_then(JsonValue::as_str).unwrap_or("pending");
+        let priority = t
+            .get("priority")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("normal");
+        let status = t
+            .get("status")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("pending");
         let atts_json = t.get("attachments").map(serialize_json_value);
         let created_at = t.get("createdAt").and_then(JsonValue::as_str).unwrap_or("");
         let completed_at = t.get("completedAt").and_then(JsonValue::as_str);
@@ -355,7 +403,11 @@ mod tests {
         )
         .expect("insert setting");
         let val: String = conn
-            .query_row("SELECT value FROM app_settings WHERE key = 'theme'", [], |r| r.get(0))
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'theme'",
+                [],
+                |r| r.get(0),
+            )
             .expect("query setting");
         assert_eq!(val, "dark");
         drop(conn);
