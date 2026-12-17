@@ -3,7 +3,7 @@
   "readonly": true,
   "id": "sentry-observability",
   "name": "Sentry Observability",
-  "version": "1.0.0",
+  "version": "0.5.0",
   "description": "通过内置 Sentry CLI 查询自建 Sentry 异常、复制 AI 排障现场包并检查发版回归。",
   "category": "dev-ops",
   "tags": [
