@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #ffffff;
+  --surface: #fafafa;
+  --surface-elevated: #ffffff;
+  --border: #e5e5e5;
+  --fg: #0a0a0a;
+  --fg-muted: #525252;
+  --accent: #0a0a0a;
+  --accent-fg: #ffffff;
+  --danger-bg: #fef2f2;
+  --danger-border: #fca5a5;
+  --danger-fg: #991b1b;
+  --ok-fg: #15803d;
+}
+
+.dark {
+  --bg: #000000;
+  --surface: #0a0a0a;
+  --surface-elevated: #111111;
+  --border: #262626;
+  --fg: #fafafa;
+  --fg-muted: #a3a3a3;
+  --accent: #fafafa;
+  --accent-fg: #0a0a0a;
+  --danger-bg: #2a0a0a;
+  --danger-border: #7f1d1d;
+  --danger-fg: #fca5a5;
+  --ok-fg: #4ade80;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ProseMirror {
+  outline: none;
+  min-height: 120px;
+}
+.ProseMirror p.is-editor-empty:first-child::before {
+  color: var(--fg-muted);
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}

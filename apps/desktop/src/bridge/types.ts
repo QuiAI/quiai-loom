@@ -1,0 +1,51 @@
+export type AsyncState<T> =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'ready'; data: T }
+  | { status: 'empty'; message?: string }
+  | { status: 'error'; error: string };
+
+export interface DaemonHealth {
+  online: boolean;
+  version?: string;
+  endpoint?: string;
+  raw?: unknown;
+}
+
+export interface TodoItem {
+  id: string;
+  title: string;
+  done: boolean;
+  source?: string;
+  status?: string;
+}
+
+export interface PluginItem {
+  id: string;
+  name: string;
+  version?: string;
+  tier: 'builtin' | 'external';
+  enabled?: boolean;
+  description?: string;
+}
+
+export interface PortItem {
+  port: number;
+  pid?: number;
+  process?: string;
+  address?: string;
+}
+
+export interface WorktreeItem {
+  path: string;
+  branch?: string;
+  head?: string;
+}
+
+export interface DiagnosticsSummary {
+  ok: boolean;
+  compactText?: string;
+  errorCount: number;
+  warningCount: number;
+  raw?: unknown;
+}

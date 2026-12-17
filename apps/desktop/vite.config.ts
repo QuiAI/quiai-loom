@@ -1,30 +1,22 @@
-import vue from '@vitejs/plugin-vue';
+import path from 'node:path';
+import tailwindcss from '@tailwindcss/vite';
+import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-  plugins: [vue()],
-  clearScreen: false,
-  server: {
-    host: '127.0.0.1',
-    port: 1420,
-    strictPort: true,
-    // Tauri watches the native crate. Keep generated sidecars and plugin bundles out of Vite's watcher.
-    watch: { ignored: ['**/src-tauri/**'] },
-  },
-  build: {
-    chunkSizeWarningLimit: 800,
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (!id.includes('node_modules')) return;
-          if (id.includes('@tiptap') || id.includes('prosemirror')) return 'vendor-tiptap';
-          if (id.includes('@vean/ui')) return 'vendor-vean';
-          if (id.includes('reka-ui') || id.includes('@floating-ui')) return 'vendor-reka';
-          if (id.includes('@iconify')) return 'vendor-iconify';
-          if (id.includes('@tauri-apps')) return 'vendor-tauri';
-          if (id.includes('/vue/') || id.includes('\\vue\\') || id.includes('@vue/')) return 'vendor-vue';
-        },
-      },
+  plugins: [react(), tailwindcss()],
+  resolve: {
+    // The docs workspace may hoist React 18; the desktop must use one React 19 instance.
+    dedupe: ['react', 'react-dom'],
+    alias: {
+      '@': path.resolve(__dirname, './src'),
     },
   },
+  server: {
+    host: '127.0.0.1',
+    watch: { ignored: ['**/src-tauri/**'] },
+    port: 1420,
+    strictPort: true,
+  },
+  clearScreen: false,
 });
