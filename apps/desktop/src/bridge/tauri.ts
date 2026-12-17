@@ -3,6 +3,8 @@ import type {
   AsyncState,
   DaemonHealth,
   DiagnosticsSummary,
+  FeishuTaskItem,
+  SourceItem,
   PluginItem,
   PortItem,
   TodoItem,
@@ -36,6 +38,16 @@ async function invokeResult(command: string, args: Record<string, unknown>): Pro
   const result = record(reply?.result);
   if (reply?.ok !== true || !result) throw new Error('本地服务返回结构无效');
   return result;
+}
+
+function requireProject(root: string): void {
+  if (!root) throw new Error('请先选择工作区。');
+}
+
+async function invokeListResult(command: string, args: Record<string, unknown>): Promise<unknown[]> {
+  const reply = record(await invokeJson(command, args));
+  if (reply?.ok !== true || !Array.isArray(reply.result)) throw new Error('未收到本地服务确认。');
+  return reply.result;
 }
 
 function requiredString(value: unknown, subject: string): string {
@@ -99,12 +111,107 @@ export const bridge = {
             title: requiredString(r.title, '待办'),
             done: Boolean(r.done ?? r.completed ?? r.status === 'done'),
             source: typeof r.source === 'string' ? r.source : undefined,
+            priority: typeof r.priority === 'string' ? r.priority : undefined,
+            note: typeof r.note === 'string' ? r.note : undefined,
+            revision: typeof r.revision === 'number' && Number.isSafeInteger(r.revision) && r.revision >= 0 ? r.revision : undefined,
             status: typeof r.status === 'string' ? r.status : undefined,
           };
         }),
       };
     } catch (err) {
       return { status: 'error', error: errText(err) };
+    }
+  },
+
+  async createTodo(
+    projectRoot: string,
+    payload: { creationKey: string; title: string; note: string; contentHtml: string; priority: 'high' | 'normal' },
+  ): Promise<void> {
+    requireProject(projectRoot);
+    const result = await invokeResult('create_todo', { projectRoot, ...payload, attachmentsJson: null });
+    requiredString(result.id, '待办创建确认');
+  },
+
+  async toggleTodoStatus(projectRoot: string, id: string, done: boolean, revision?: number): Promise<void> {
+    requireProject(projectRoot);
+    if (revision === undefined) throw new Error('请刷新待办，取得当前修订号后再试。');
+    const status = done ? 'done' : 'pending';
+    const result = await invokeResult('edit_todo', { projectRoot, id, expectedRevision: revision, status });
+    if (result.id !== id || result.status !== status) throw new Error('未收到待办更新确认。');
+  },
+
+  async removeTodo(projectRoot: string, id: string): Promise<void> {
+    requireProject(projectRoot);
+    const list = await invokeListResult('remove_todo', { projectRoot, id });
+    if (list.some(item => record(item)?.id === id)) throw new Error('未收到待办移除确认。');
+  },
+
+  async querySources(projectRoot: string): Promise<AsyncState<SourceItem[]>> {
+    try {
+      const res = await invokeResult('query_sources', { projectRoot });
+      if (!Array.isArray(res.sources)) throw new Error('资料源返回结构无效');
+      if (!res.sources.length) return { status: 'empty', message: '尚未登记工作区资料源' };
+      return { status: 'ready', data: res.sources.map((row: unknown) => {
+        const item = record(row);
+        return {
+          alias: requiredString(item?.alias, '资料源'),
+          kind: requiredString(item?.kind, '资料源'),
+          url: requiredString(item?.url, '资料源'),
+          purpose: typeof item?.purpose === 'string' ? item.purpose : undefined,
+          libraryId: typeof item?.libraryId === 'string' ? item.libraryId : undefined,
+        };
+      }) };
+    } catch (error) {
+      return { status: 'error', error: errText(error) };
+    }
+  },
+
+  async pullSource(projectRoot: string, alias: string, refresh = true): Promise<void> {
+    requireProject(projectRoot);
+    const result = await invokeResult('pull_workspace_source', { projectRoot, alias, refresh });
+    if (!record(result.packet)) throw new Error('本地服务未返回资料任务包。');
+  },
+
+  async saveSource(projectRoot: string, source: { alias: string; kind: 'lanhu' | 'api-doc' | 'scenario'; url: string; purpose?: string }): Promise<void> {
+    requireProject(projectRoot);
+    const url = new URL(source.url);
+    if (!['https:', 'http:'].includes(url.protocol)) throw new Error('资料链接必须使用 HTTP 或 HTTPS。');
+    const list = await invokeListResult('save_workspace_source', {
+      projectRoot,
+      sourceJson: JSON.stringify({
+        ...source, label: source.alias, caller: 'desktop', releaseVersion: 'unassigned',
+        pluginId: source.kind === 'lanhu' ? 'quiteer-plugin-lanhu' : 'builtin-document',
+      }),
+    });
+    if (!list.some(item => record(item)?.alias === source.alias && record(item)?.url === source.url)) {
+      throw new Error('未收到资料源保存确认。');
+    }
+  },
+
+  async removeSource(projectRoot: string, alias: string): Promise<void> {
+    requireProject(projectRoot);
+    const list = await invokeListResult('remove_workspace_source', { projectRoot, alias });
+    if (list.some(item => record(item)?.alias === alias)) throw new Error('未收到资料源移除确认。');
+  },
+
+  async queryFeishuTasks(): Promise<AsyncState<FeishuTaskItem[]>> {
+    try {
+      const reply = record(await invokeJson('feishu_tasks_read', { action: 'list' }));
+      const list = reply?.ok === true ? unwrapArray(reply.data, ['tasks', 'items']) : null;
+      if (!list) throw new Error('飞书任务返回结构无效');
+      if (!list.length) return { status: 'empty', message: '当前无飞书任务' };
+      return { status: 'ready', data: list.map(row => {
+        const item = record(row);
+        if (item?.status !== 'open' && item?.status !== 'completed') throw new Error('飞书任务完成状态无效');
+        return {
+          guid: requiredString(item.task_guid, '飞书任务'),
+          summary: requiredString(item.title, '飞书任务'),
+          completed: item.status === 'completed',
+          due: typeof record(item.due)?.timestamp === 'string' ? String(record(item.due)?.timestamp) : undefined,
+        };
+      }) };
+    } catch (error) {
+      return { status: 'error', error: errText(error) };
     }
   },
 

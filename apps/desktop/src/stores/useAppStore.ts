@@ -4,6 +4,8 @@ import type {
   AsyncState,
   DaemonHealth,
   DiagnosticsSummary,
+  FeishuTaskItem,
+  SourceItem,
   PluginItem,
   PortItem,
   TodoItem,
@@ -18,6 +20,8 @@ interface AppState {
   projectRoot: string;
   daemon: AsyncState<DaemonHealth>;
   todos: AsyncState<TodoItem[]>;
+  sources: AsyncState<SourceItem[]>;
+  feishuTasks: AsyncState<FeishuTaskItem[]>;
   diagnostics: AsyncState<DiagnosticsSummary>;
   telemetry: AsyncState<Record<string, unknown>>;
   plugins: AsyncState<PluginItem[]>;
@@ -27,6 +31,9 @@ interface AppState {
   toggleTheme: () => void;
   setWorkspace: (name: string, root: string) => void;
   refreshAll: () => Promise<void>;
+  refreshTodos: () => Promise<void>;
+  refreshSources: () => Promise<void>;
+  refreshFeishuTasks: () => Promise<void>;
 }
 
 function applyTheme(theme: Theme) {
@@ -37,6 +44,8 @@ function applyTheme(theme: Theme) {
 }
 
 let refreshGeneration = 0;
+let todoGeneration = 0;
+let sourceGeneration = 0;
 
 export const useAppStore = create<AppState>((set, get) => ({
   theme: 'dark',
@@ -44,6 +53,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   projectRoot: '',
   daemon: { status: 'idle' },
   todos: { status: 'idle' },
+  sources: { status: 'idle' },
+  feishuTasks: { status: 'idle' },
   diagnostics: { status: 'idle' },
   telemetry: { status: 'idle' },
   plugins: { status: 'idle' },
@@ -72,6 +83,30 @@ export const useAppStore = create<AppState>((set, get) => ({
     void get().refreshAll();
   },
 
+  refreshTodos: async () => {
+    const root = get().projectRoot;
+    if (!root) return;
+    const generation = ++todoGeneration;
+    set({ todos: { status: 'loading' } });
+    const todos = await bridge.queryTodos(root);
+    if (get().projectRoot === root && todoGeneration === generation) set({ todos });
+  },
+
+  refreshSources: async () => {
+    const root = get().projectRoot;
+    if (!root) return;
+    const generation = ++sourceGeneration;
+    set({ sources: { status: 'loading' } });
+    const sources = await bridge.querySources(root);
+    if (get().projectRoot === root && sourceGeneration === generation) set({ sources });
+  },
+
+  refreshFeishuTasks: async () => {
+    if (get().feishuTasks.status === 'loading') return;
+    set({ feishuTasks: { status: 'loading' } });
+    set({ feishuTasks: await bridge.queryFeishuTasks() });
+  },
+
   refreshAll: async () => {
     const root = get().projectRoot;
     const generation = ++refreshGeneration;
@@ -83,24 +118,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     set({
       daemon: { status: 'loading' },
-      todos: { status: 'loading' },
       diagnostics: { status: 'loading' },
       telemetry: { status: 'loading' },
       plugins: { status: 'loading' },
       ports: { status: 'loading' },
       worktrees: { status: 'loading' },
     });
-    const [daemon, todos, diagnostics, telemetry, plugins, ports, worktrees] = await Promise.all([
+    const [daemon, diagnostics, telemetry, plugins, ports, worktrees] = await Promise.all([
       bridge.queryDaemonHealth(root),
-      bridge.queryTodos(root),
       bridge.queryDiagnostics(root),
       bridge.queryTelemetry(root),
       bridge.discoverPlugins(),
       bridge.scanPorts(root),
       bridge.listWorktrees(root),
+      get().refreshTodos(),
+      get().refreshSources(),
     ]);
     if (generation === refreshGeneration) {
-      set({ daemon, todos, diagnostics, telemetry, plugins, ports, worktrees });
+      set({ daemon, diagnostics, telemetry, plugins, ports, worktrees });
     }
   },
 }));

@@ -16,8 +16,27 @@ export interface TodoItem {
   id: string;
   title: string;
   done: boolean;
+  revision?: number;
+  priority?: string;
+  note?: string;
   source?: string;
   status?: string;
+}
+
+export interface SourceItem {
+  alias: string;
+  kind: string;
+  url: string;
+  purpose?: string;
+  updatedAt?: string;
+  libraryId?: string;
+}
+
+export interface FeishuTaskItem {
+  guid: string;
+  summary: string;
+  completed: boolean;
+  due?: string;
 }
 
 export interface PluginItem {
