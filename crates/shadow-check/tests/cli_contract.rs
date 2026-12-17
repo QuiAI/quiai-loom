@@ -413,12 +413,12 @@ fn implicit_check_and_invalid_argument_envelopes_survive_clap() {
     assert_eq!(implicit.status, explicit.status);
     assert_eq!(implicit.stdout, explicit.stdout);
     assert_eq!(implicit.stderr, explicit.stderr);
-    assert!(!parse_json(std::str::from_utf8(&implicit.stdout).unwrap())
-        .unwrap()
-        .get("ok")
-        .unwrap()
-        .as_bool()
-        .unwrap());
+    let payload = parse_json(std::str::from_utf8(&implicit.stdout).unwrap()).unwrap();
+    assert_eq!(payload.get("ok").and_then(|v| v.as_bool()), Some(false));
+    assert_eq!(
+        payload.get("status").and_then(|v| v.as_str()),
+        Some("error")
+    );
 
     let invalid = run(&["check", "--invalid-option=private-marker", "--json"]);
     assert_eq!(invalid.status.code(), Some(2));
@@ -434,4 +434,88 @@ fn implicit_check_and_invalid_argument_envelopes_survive_clap() {
         payload.get("incomplete").and_then(|v| v.as_bool()),
         Some(true)
     );
+    assert_eq!(
+        payload.get("status").and_then(|v| v.as_str()),
+        Some("error")
+    );
+}
+
+#[test]
+fn canonical_plugin_run_keeps_native_and_runtime_alias_contracts() {
+    let fixture = tempfile::tempdir().unwrap();
+    let executable = fixture
+        .path()
+        .join(format!("shadow-check{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_shadow-check"), &executable).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(&executable)
+            .args(args)
+            .current_dir(fixture.path())
+            .env("HOME", fixture.path())
+            .env("USERPROFILE", fixture.path())
+            .env("SHADOW_TOOLCHAIN_PROJECT", fixture.path())
+            .env("SHADOW_TOOLCHAIN_CACHE_DIR", fixture.path().join("cache"))
+            .output()
+            .unwrap()
+    };
+    let canonical = run(&[
+        "plugin",
+        "run",
+        "git-safety",
+        "snapshot",
+        "--not-a-flag",
+        "--json",
+    ]);
+    let legacy = run(&["plugin", "git-safety", "snapshot", "--not-a-flag", "--json"]);
+    assert_eq!(canonical.status.code(), Some(2));
+    assert_eq!(canonical.status, legacy.status);
+    assert_eq!(canonical.stdout, legacy.stdout);
+    assert_eq!(canonical.stderr, legacy.stderr);
+    let payload: serde_json::Value = serde_json::from_slice(&canonical.stdout).unwrap();
+    assert_eq!(payload["code"], "INVALID_ARGUMENT");
+    assert_eq!(payload["status"], "error");
+    for args in [
+        &["plugin", "run", "--json"][..],
+        &["plugin", "run", "fixture-plugin", "--json"][..],
+    ] {
+        let invalid = run(args);
+        assert_eq!(invalid.status.code(), Some(2));
+        let payload: serde_json::Value = serde_json::from_slice(&invalid.stdout).unwrap();
+        assert_eq!(payload["code"], "INVALID_ARGUMENT");
+        assert_eq!(payload["status"], "error");
+    }
+
+    let runtime = fixture.path().join("resources/toolchain/dist/cli");
+    fs::create_dir_all(&runtime).unwrap();
+    fs::write(
+        runtime.join("daemon-cli.js"),
+        "console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 3;\n",
+    )
+    .unwrap();
+    let reserved = run(&["plugin", "run", "disable", "fixture-plugin", "--json"]);
+    assert_eq!(reserved.status.code(), Some(2));
+    let payload: serde_json::Value = serde_json::from_slice(&reserved.stdout).unwrap();
+    assert_eq!(payload["code"], "INVALID_ARGUMENT");
+    assert_eq!(payload["status"], "error");
+
+    // The fixture records argv without performing a management operation.
+    let legacy_manage = run(&["plugin", "disable", "fixture-plugin", "--json"]);
+    assert_eq!(legacy_manage.status.code(), Some(3));
+    let argv: Vec<String> = serde_json::from_slice(&legacy_manage.stdout).unwrap();
+    assert_eq!(argv, ["plugin", "disable", "fixture-plugin", "--json"]);
+
+    let tail = [
+        "fixture-plugin",
+        "action",
+        "value --flag with spaces",
+        "--json",
+    ];
+    let canonical = run(&[&["plugin", "run"][..], &tail].concat());
+    let legacy = run(&[&["plugin"][..], &tail].concat());
+    assert_eq!(canonical.status.code(), Some(3));
+    assert_eq!(canonical.status, legacy.status);
+    assert_eq!(canonical.stdout, legacy.stdout);
+    assert_eq!(canonical.stderr, legacy.stderr);
+    let argv: Vec<String> = serde_json::from_slice(&canonical.stdout).unwrap();
+    assert_eq!(argv, [&["plugin"][..], &tail].concat());
 }

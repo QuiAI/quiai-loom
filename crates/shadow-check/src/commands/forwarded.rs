@@ -1,9 +1,9 @@
 use crate::admin_ops;
 use crate::cli::{
-    raw_subcommand, validate_forwarded_options, CliOptions, RawSubcommand, Subcommand,
+    plugin_invocation, raw_subcommand, validate_forwarded_options, CliOptions, RawSubcommand,
+    Subcommand,
 };
 use crate::output::argument_error;
-use shadow_core::json::escape_json_string;
 use std::{env, process::ExitCode};
 
 pub(crate) fn early() -> Option<ExitCode> {
@@ -28,24 +28,38 @@ pub(crate) fn early() -> Option<ExitCode> {
             },
         );
     }
-    let mut plugin_args = env::args().skip(2);
-    let native_plugin = match (plugin_args.next().as_deref(), plugin_args.next().as_deref()) {
-        (Some("git-safety"), Some("snapshot" | "locks" | "overlaps" | "guard")) => true,
-        (Some("port-radar"), Some("list" | "kill")) => true,
-        (Some("port-radar"), Some("ports")) => {
-            matches!(plugin_args.next().as_deref(), Some("list" | "kill"))
+    if raw_command == Some(RawSubcommand::Plugin) {
+        let raw_plugin_args: Vec<String> = env::args().skip(2).collect();
+        let normalized_plugin_args = match plugin_invocation(&raw_plugin_args) {
+            Ok(args) => args,
+            Err(message) => return Some(argument_error(message)),
+        };
+        let native_plugin = match (
+            normalized_plugin_args.first().map(String::as_str),
+            normalized_plugin_args.get(1).map(String::as_str),
+        ) {
+            (Some("git-safety"), Some("snapshot" | "locks" | "overlaps" | "guard")) => true,
+            (Some("port-radar"), Some("list" | "kill")) => true,
+            (Some("port-radar"), Some("ports")) => {
+                matches!(
+                    normalized_plugin_args.get(2).map(String::as_str),
+                    Some("list" | "kill")
+                )
+            }
+            _ => false,
+        };
+        if native_plugin {
+            // The native parser applies the same canonical prefix normalization.
+            return None;
         }
-        _ => false,
-    };
-    if raw_command == Some(RawSubcommand::Plugin) && !native_plugin {
-        if env::args()
-            .skip(2)
-            .take(3)
-            .eq(["lanhu-design", "sources", "catalog"].map(String::from))
+        if normalized_plugin_args.len() >= 3
+            && normalized_plugin_args[0] == "lanhu-design"
+            && normalized_plugin_args[1] == "sources"
+            && normalized_plugin_args[2] == "catalog"
         {
             let result = env::current_exe().and_then(|exe| {
                 std::process::Command::new(exe)
-                    .args(env::args().skip(3))
+                    .args(&normalized_plugin_args[1..])
                     .status()
             });
             return Some(match result {
@@ -56,8 +70,7 @@ pub(crate) fn early() -> Option<ExitCode> {
                 }
             });
         }
-        let args: Vec<String> = env::args().skip(2).collect();
-        if let [id, group, rest @ ..] = args.as_slice() {
+        if let [id, group, rest @ ..] = normalized_plugin_args {
             if matches!(
                 (id.as_str(), group.as_str()),
                 ("ai-harness", "harness" | "setup") | ("quiteer-plugin-feishu-tables", "feishu")
@@ -67,13 +80,17 @@ pub(crate) fn early() -> Option<ExitCode> {
                 }
             }
         }
-        return Some(match admin_ops::run_plugin(&args) {
+        return Some(match admin_ops::run_plugin(normalized_plugin_args) {
             Ok(status) => ExitCode::from(status),
             Err(message) => {
                 println!(
                     "{}",
                     serde_json::json!({
-                        "ok": false, "code": "PLUGIN_RUNTIME_UNAVAILABLE", "message": message, "incomplete": true
+                        "ok": false,
+                        "status": "error",
+                        "code": "PLUGIN_RUNTIME_UNAVAILABLE",
+                        "message": message,
+                        "incomplete": true
                     })
                 );
                 ExitCode::FAILURE
@@ -86,8 +103,15 @@ pub(crate) fn early() -> Option<ExitCode> {
             Ok(status) => ExitCode::from(status),
             Err(error) => {
                 println!(
-                    r#"{{"ok":false,"error":{{"code":"FEISHU_TASK_UNAVAILABLE","message":{}}}}}"#,
-                    escape_json_string(&error)
+                    "{}",
+                    serde_json::json!({
+                        "ok": false,
+                        "status": "error",
+                        "error": {
+                            "code": "FEISHU_TASK_UNAVAILABLE",
+                            "message": error
+                        }
+                    })
                 );
                 ExitCode::FAILURE
             }

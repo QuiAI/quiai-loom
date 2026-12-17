@@ -2,8 +2,11 @@
 name = "shadow-core"
 version = "0.4.5"
 edition = "2021"
-description = "Zero-dependency Rust core shared by shadow-check CLI and Quiteer Loom Tauri desktop shell"
+description = "Shared Rust core shared by shadow-check CLI and Quiteer Loom Tauri desktop shell"
 
 [lib]
 name = "shadow_core"
 path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1"

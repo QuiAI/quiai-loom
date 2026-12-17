@@ -94,6 +94,7 @@ Usage:
   shadow-check history [list|export|export-file [path]|preview <id>|restore <id> [--token <token>] --yes|remove <id> --yes] [--project <dir>] [--search <text>]
   shadow-check feishu [install|uninstall --yes|login|status|logout|list|create|update|delete|pull] [options]
   shadow-check feishu-tasks [list|show|claim|report|settings] [options] --json
+  shadow-check plugin run <id> <action> [args...] [--json]
   shadow-check plugin [list|doctor|enable|disable|inherit|config|cache|status|logs|restart|recover] [--global|--project <dir>] [options] --json
   shadow-check global-sources [list|save|inspect|remove] [options]
   shadow-check all-todos --json
@@ -363,7 +364,57 @@ pub(crate) fn parse_cli_args() -> Result<CliOptions, String> {
     parse_args(env::args().skip(1).collect())
 }
 
+/// Keep plugin-owned argv unchanged, stripping only the canonical routing word.
+pub(crate) fn plugin_invocation(args: &[String]) -> Result<&[String], String> {
+    match args {
+        [verb, rest @ ..] if verb == "run" => {
+            let [id, action, ..] = rest else {
+                return Err(
+                    "Usage: shadow-check plugin run <id> <action> [args...] [--json]".into(),
+                );
+            };
+            if id.is_empty() || id.starts_with('-') || action.is_empty() || action.starts_with('-')
+            {
+                return Err(
+                    "Usage: shadow-check plugin run <id> <action> [args...] [--json]".into(),
+                );
+            }
+            // The legacy Node dispatcher multiplexes plugin IDs and management
+            // verbs. A canonical run must never turn an ID into a management action.
+            if matches!(
+                id.as_str(),
+                "list"
+                    | "doctor"
+                    | "enable"
+                    | "disable"
+                    | "inherit"
+                    | "config"
+                    | "cache"
+                    | "status"
+                    | "logs"
+                    | "restart"
+                    | "recover"
+                    | "schema"
+                    | "resources"
+                    | "sentry_list_issues"
+                    | "sentry_get_crash_packet"
+                    | "sentry_release_regressions"
+            ) {
+                return Err("plugin run requires a plugin ID, not a management command.".into());
+            }
+            Ok(rest)
+        }
+        _ => Ok(args),
+    }
+}
+
 fn parse_args(mut args: Vec<String>) -> Result<CliOptions, String> {
+    if args.first().map(String::as_str) == Some("plugin")
+        && plugin_invocation(&args[1..])?.len() != args.len() - 1
+    {
+        args.remove(1);
+    }
+
     // Legacy native routes under "plugin" are equivalent to the core spellings.
     // Other plugin namespaces are dispatched as raw argv before this parser.
     if args.starts_with(&["plugin".into(), "git-safety".into()]) {
