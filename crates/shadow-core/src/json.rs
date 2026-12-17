@@ -109,7 +109,10 @@ impl<'a> Parser<'a> {
             Some(b'[') => self.parse_array(),
             Some(b'{') => self.parse_object(),
             Some(b'-') | Some(b'0'..=b'9') => self.parse_number(),
-            Some(c) => Err(format!("Unexpected character '{}' at {}", c as char, self.pos)),
+            Some(c) => Err(format!(
+                "Unexpected character '{}' at {}",
+                c as char, self.pos
+            )),
             None => Err("Unexpected end of JSON input".to_string()),
         }
     }
@@ -173,8 +176,10 @@ impl<'a> Parser<'a> {
                 while self.pos < self.bytes.len() && !matches!(self.bytes[self.pos], b'"' | b'\\') {
                     self.pos += 1;
                 }
-                out.push_str(std::str::from_utf8(&self.bytes[start..self.pos])
-                    .map_err(|_| "Invalid UTF-8 in JSON string".to_string())?);
+                out.push_str(
+                    std::str::from_utf8(&self.bytes[start..self.pos])
+                        .map_err(|_| "Invalid UTF-8 in JSON string".to_string())?,
+                );
             }
         }
         Err("Unterminated JSON string".to_string())

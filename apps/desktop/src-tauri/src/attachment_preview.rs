@@ -25,10 +25,16 @@ pub fn with_preview_paths(
     mut allow: impl FnMut(&Path) -> bool,
 ) -> Result<String, String> {
     let mut data: Value = serde_json::from_str(reply).map_err(|e| e.to_string())?;
-    let hash = data.pointer("/result/todoProjectHash").and_then(Value::as_str)
+    let hash = data
+        .pointer("/result/todoProjectHash")
+        .and_then(Value::as_str)
         .filter(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-        .unwrap_or(project_hash).to_owned();
-    let Some(todos) = data.pointer_mut("/result/todos").and_then(Value::as_array_mut) else {
+        .unwrap_or(project_hash)
+        .to_owned();
+    let Some(todos) = data
+        .pointer_mut("/result/todos")
+        .and_then(Value::as_array_mut)
+    else {
         return Ok(reply.to_owned());
     };
     add_previews(todos, cache, &hash, &mut allow);
@@ -42,12 +48,18 @@ pub fn with_group_previews(
     mut allow: impl FnMut(&Path) -> bool,
 ) -> Result<String, String> {
     let mut data: Value = serde_json::from_str(reply).map_err(|e| e.to_string())?;
-    if data["ok"] != true { return Ok(reply.to_owned()); }
-    let groups = data["result"]["groups"].as_array_mut().ok_or("待办列表格式无效")?;
+    if data["ok"] != true {
+        return Ok(reply.to_owned());
+    }
+    let groups = data["result"]["groups"]
+        .as_array_mut()
+        .ok_or("待办列表格式无效")?;
     for group in groups {
         let root = group["projectRoot"].as_str().ok_or("待办归属无效")?;
         let path = if root.is_empty() { service } else { root };
-        if !Path::new(path).is_absolute() { return Err("待办归属无效".into()); }
+        if !Path::new(path).is_absolute() {
+            return Err("待办归属无效".into());
+        }
         let ep = shadow_core::workspace::resolve_workspace_endpoint(path, None);
         let todos = group["todos"].as_array_mut().ok_or("待办数据无效")?;
         add_previews(todos, cache, &ep.project_hash, &mut allow);
@@ -55,8 +67,15 @@ pub fn with_group_previews(
     Ok(data.to_string())
 }
 
-fn add_previews(todos: &mut [Value], cache: &Path, hash: &str, allow: &mut impl FnMut(&Path) -> bool) {
-    let pool = cache.canonicalize().ok()
+fn add_previews(
+    todos: &mut [Value],
+    cache: &Path,
+    hash: &str,
+    allow: &mut impl FnMut(&Path) -> bool,
+) {
+    let pool = cache
+        .canonicalize()
+        .ok()
         .map(|p| p.join(hash).join("assets-pool"));
     for todo in todos {
         if let Some(attachments) = todo.get_mut("attachments").and_then(Value::as_array_mut) {
@@ -100,12 +119,20 @@ mod tests {
         let result = with_preview_paths(&reply.to_string(), &root, "project", |p| {
             granted.push(p.to_owned());
             true
-        }).unwrap();
+        })
+        .unwrap();
         let expected = image.canonicalize().unwrap();
         assert_eq!(granted, vec![expected.clone()]);
         let value: Value = serde_json::from_str(&result).unwrap();
-        assert_eq!(value.pointer("/result/todos/0/attachments/0/previewPath").unwrap(), &json!(expected));
-        assert!(value.pointer("/result/todos/0/attachments/1/previewPath").is_none());
+        assert_eq!(
+            value
+                .pointer("/result/todos/0/attachments/0/previewPath")
+                .unwrap(),
+            &json!(expected)
+        );
+        assert!(value
+            .pointer("/result/todos/0/attachments/1/previewPath")
+            .is_none());
         fs::remove_dir_all(root).unwrap();
     }
 }

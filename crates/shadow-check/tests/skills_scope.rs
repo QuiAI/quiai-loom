@@ -50,14 +50,23 @@ fn global_skill_commands_ignore_cwd_and_reject_conflicting_scopes() {
         assert_eq!(error["code"], "INVALID_SCOPE");
         assert_eq!(error["incomplete"], true);
     }
-    assert_eq!(json(&["--global", "install", "quiteer-shadow"])["installed"], true);
+    assert_eq!(
+        json(&["--global", "install", "quiteer-shadow"])["installed"],
+        true
+    );
     let installed = json(&["installed", "--global"]);
     let rows = installed.as_array().unwrap();
     assert_eq!(rows.len(), 3);
     assert!(rows.iter().all(|row| row["origin"] == "global"));
     let id = rows[0]["id"].as_str().unwrap();
     assert_eq!(json(&["uninstall", id, "--global"])["removed"], 1);
-    assert_eq!(json(&["--global", "installed"]).as_array().unwrap().len(), 2);
-    assert_eq!(fs::read_to_string(project_skill.join("SKILL.md")).unwrap(), "personal");
+    assert_eq!(
+        json(&["--global", "installed"]).as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(
+        fs::read_to_string(project_skill.join("SKILL.md")).unwrap(),
+        "personal"
+    );
     assert!(!home.join(".config/quiteer-loom/global-service").exists());
 }

@@ -72,12 +72,18 @@ async fn call(
 }
 
 #[tauri::command]
-pub async fn plugin_list(state: State<'_, ManagedDaemons>, project_root: String) -> Result<Value, Value> {
+pub async fn plugin_list(
+    state: State<'_, ManagedDaemons>,
+    project_root: String,
+) -> Result<Value, Value> {
     Ok(call(state, project_root, "plugin_list", json!({})).await)
 }
 
 #[tauri::command]
-pub async fn plugin_status(state: State<'_, ManagedDaemons>, project_root: String) -> Result<Value, Value> {
+pub async fn plugin_status(
+    state: State<'_, ManagedDaemons>,
+    project_root: String,
+) -> Result<Value, Value> {
     Ok(call(state, project_root, "plugin_status", json!({})).await)
 }
 
@@ -97,7 +103,13 @@ pub async fn plugin_enable(
     project_root: String,
     id: String,
 ) -> Result<Value, Value> {
-    Ok(call(state, project_root, "plugin_enable", json!({ "id": id, "switchConflicts": switch_conflicts.unwrap_or(false) })).await)
+    Ok(call(
+        state,
+        project_root,
+        "plugin_enable",
+        json!({ "id": id, "switchConflicts": switch_conflicts.unwrap_or(false) }),
+    )
+    .await)
 }
 
 #[tauri::command]
@@ -124,7 +136,13 @@ pub async fn plugin_config_get(
     project_root: String,
     id: String,
 ) -> Result<Value, Value> {
-    Ok(call(state, project_root, "plugin_config_get", json!({ "id": id })).await)
+    Ok(call(
+        state,
+        project_root,
+        "plugin_config_get",
+        json!({ "id": id }),
+    )
+    .await)
 }
 
 #[tauri::command]
@@ -133,7 +151,13 @@ pub async fn plugin_cache_clear(
     project_root: String,
     id: String,
 ) -> Result<Value, Value> {
-    Ok(call(state, project_root, "plugin_cache_clear", json!({ "id": id })).await)
+    Ok(call(
+        state,
+        project_root,
+        "plugin_cache_clear",
+        json!({ "id": id }),
+    )
+    .await)
 }
 
 #[tauri::command]
@@ -162,7 +186,13 @@ pub async fn plugin_config_set(
     key: String,
     value: Value,
 ) -> Result<Value, Value> {
-    Ok(call(state, project_root, "plugin_config_set", json!({ "id": id, "key": key, "value": value })).await)
+    Ok(call(
+        state,
+        project_root,
+        "plugin_config_set",
+        json!({ "id": id, "key": key, "value": value }),
+    )
+    .await)
 }
 
 #[tauri::command]
@@ -181,14 +211,26 @@ pub async fn plugin_logs(
 
 #[tauri::command]
 pub async fn plugin_data(
-    state: State<'_, ManagedDaemons>, project_root: String, id: String, input: Value,
+    state: State<'_, ManagedDaemons>,
+    project_root: String,
+    id: String,
+    input: Value,
 ) -> Result<Value, Value> {
-    Ok(call(state, project_root, "desktop_data", json!({ "id": id, "input": input })).await)
+    Ok(call(
+        state,
+        project_root,
+        "desktop_data",
+        json!({ "id": id, "input": input }),
+    )
+    .await)
 }
 
 #[tauri::command]
 pub async fn plugin_sentry(
-    state: State<'_, ManagedDaemons>, project_root: String, action: String, input: Option<Value>,
+    state: State<'_, ManagedDaemons>,
+    project_root: String,
+    action: String,
+    input: Option<Value>,
 ) -> Result<Value, Value> {
     Ok(call(state, project_root, "plugin_sentry", json!({
         "id": "sentry-observability", "action": action, "input": input.unwrap_or(json!({})), "caller": "desktop"
@@ -221,6 +263,9 @@ mod tests {
         let failure = decode_reply(r#"{"ok":false,"error":{"code":"METHOD_NOT_FOUND"}}"#);
         assert_eq!(failure["code"], "PLUGIN_RUNTIME_UNAVAILABLE");
         assert_eq!(failure["incomplete"], true);
-        assert!(failure["message"].as_str().unwrap().contains("plugin_command"));
+        assert!(failure["message"]
+            .as_str()
+            .unwrap()
+            .contains("plugin_command"));
     }
 }

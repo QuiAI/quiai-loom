@@ -48,10 +48,19 @@ pub(crate) fn resolve_executable(cmd: &str) -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         if let Ok(appdata) = env::var("APPDATA") {
-            candidates.push(PathBuf::from(&appdata).join("npm").join(format!("{}.cmd", cmd)));
+            candidates.push(
+                PathBuf::from(&appdata)
+                    .join("npm")
+                    .join(format!("{}.cmd", cmd)),
+            );
         }
         if let Ok(local) = env::var("LOCALAPPDATA") {
-            candidates.push(PathBuf::from(&local).join("Volta").join("bin").join(format!("{}.exe", cmd)));
+            candidates.push(
+                PathBuf::from(&local)
+                    .join("Volta")
+                    .join("bin")
+                    .join(format!("{}.exe", cmd)),
+            );
         }
         candidates.push(home.join(".cargo").join("bin").join(format!("{}.exe", cmd)));
         candidates.push(PathBuf::from(r"C:\Program Files\nodejs").join(format!("{}.exe", cmd)));
@@ -98,18 +107,30 @@ fn toolchain_node() -> Option<PathBuf> {
 /// 自动探测本机已安装的 AI Coding 工具
 pub fn detect_installed_agents() -> String {
     let home = home_dir();
-    let claude = env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".claude")).is_dir() || home.join(".claude.json").is_file();
+    let claude = env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".claude"))
+        .is_dir()
+        || home.join(".claude.json").is_file();
     // Gemini CLI alone can create ~/.gemini. Require an Antigravity profile or launcher.
     let antigravity = home.join(".gemini/antigravity").is_dir()
         || home.join(".gemini/config/mcp_config.json").is_file()
         || (home.join(".gemini").is_dir()
-            && (resolve_executable("antigravity").is_some() || resolve_executable("agy").is_some()));
-    let codex = env::var_os("CODEX_HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex")).is_dir();
+            && (resolve_executable("antigravity").is_some()
+                || resolve_executable("agy").is_some()));
+    let codex = env::var_os("CODEX_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".codex"))
+        .is_dir();
     let cursor = home.join(".cursor").is_dir();
     let workbuddy = home.join(".workbuddy").is_dir();
-    let deepseek = env::var_os("DSH_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".dsh")).is_dir();
+    let deepseek = env::var_os("DSH_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".dsh"))
+        .is_dir();
 
     format!(
         r#"{{"claude-code":{},"antigravity":{},"codex":{},"cursor":{},"deepseek":{},"workbuddy":{}}}"#,
@@ -129,21 +150,29 @@ pub fn write_agent_config_with_backup(
     }
     let claude_user = target_path == "~/.claude.json";
     let claude_hooks = target_path == "~/.claude/settings.json";
-    let custom = env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
+    let custom = env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
     let workbuddy = target_path == "~/.workbuddy/mcp.json";
     let full_path = if workbuddy {
         home_dir().join(".workbuddy").join("mcp.json")
     } else if claude_user {
         custom.unwrap_or_else(home_dir).join(".claude.json")
     } else if claude_hooks {
-        custom.unwrap_or_else(|| home_dir().join(".claude")).join("settings.json")
-    } else { expand_target_path(target_path, project_root) };
+        custom
+            .unwrap_or_else(|| home_dir().join(".claude"))
+            .join("settings.json")
+    } else {
+        expand_target_path(target_path, project_root)
+    };
     let merge_profile = claude_user || claude_hooks || workbuddy;
     if merge_profile {
         let abs = std::path::absolute(&full_path).map_err(|e| e.to_string())?;
         let dest = shadow_core::workspace::physical_destination(&abs).map_err(|e| e.to_string())?;
         let host = fs::canonicalize(project_root).map_err(|e| e.to_string())?;
-        if dest.starts_with(host) || full_path.is_symlink() { return Err("客户端配置目标必须位于宿主项目外且不是符号链接。".into()); }
+        if dest.starts_with(host) || full_path.is_symlink() {
+            return Err("客户端配置目标必须位于宿主项目外且不是符号链接。".into());
+        }
     }
     let before = match fs::read_to_string(&full_path) {
         Ok(text) => Some(text),
@@ -153,14 +182,24 @@ pub fn write_agent_config_with_backup(
     let merged;
     let content = if merge_profile {
         let original = before.as_deref().unwrap_or("");
-        merged = if claude_hooks { harness_json::merge_hooks(original, content)? }
-            else { harness_json::merge_mcp_profile(original, content)? };
+        merged = if claude_hooks {
+            harness_json::merge_hooks(original, content)?
+        } else {
+            harness_json::merge_mcp_profile(original, content)?
+        };
         &merged
-    } else { content };
-    let payload = serde_json::json!([{ "file": full_path, "before": before, "after": content }]).to_string();
+    } else {
+        content
+    };
+    let payload =
+        serde_json::json!([{ "file": full_path, "before": before, "after": content }]).to_string();
     let response = run_toolchain_args("harness-publish", &[&canonical_root], Some(&payload), None)?;
-    let receipts: Vec<serde_json::Value> = serde_json::from_str(&response).map_err(|e| e.to_string())?;
-    receipts.first().map(ToString::to_string).ok_or("AI 接入未返回写入回执".into())
+    let receipts: Vec<serde_json::Value> =
+        serde_json::from_str(&response).map_err(|e| e.to_string())?;
+    receipts
+        .first()
+        .map(ToString::to_string)
+        .ok_or("AI 接入未返回写入回执".into())
 }
 
 /// 宿主项目环境体检（Preflight）：检测框架栈、ESLint 版本与 TS 7.1 / vue-tsc 就绪情况
@@ -173,14 +212,24 @@ pub fn run_project_preflight(project_root: &str) -> String {
     let has_electron = pkg_raw.contains("\"electron\"") || pkg_raw.contains("electron-vite");
     let has_tauri = root.join("src-tauri").exists() || pkg_raw.contains("@tauri-apps");
 
-    let eslint_mode = if ["eslint.config.mjs", "eslint.config.js", "eslint.config.ts", "eslint.config.cjs"]
-        .iter()
-        .any(|f| root.join(f).exists())
+    let eslint_mode = if [
+        "eslint.config.mjs",
+        "eslint.config.js",
+        "eslint.config.ts",
+        "eslint.config.cjs",
+    ]
+    .iter()
+    .any(|f| root.join(f).exists())
     {
         "eslint-v9-flat"
-    } else if [".eslintrc.json", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.yml"]
-        .iter()
-        .any(|f| root.join(f).exists())
+    } else if [
+        ".eslintrc.json",
+        ".eslintrc.js",
+        ".eslintrc.cjs",
+        ".eslintrc.yml",
+    ]
+    .iter()
+    .any(|f| root.join(f).exists())
     {
         "eslint-v8-legacy"
     } else if root.join(".oxlintrc.json").exists() {
@@ -195,7 +244,9 @@ pub fn run_project_preflight(project_root: &str) -> String {
         || bin_dir.join("tsgo.cmd").exists()
         || pkg_raw.contains("@vue/content-mapper");
     let has_vue_tsc = bin_dir.join("vue-tsc").exists() || bin_dir.join("vue-tsc.cmd").exists();
-    let has_tsconfig = ["tsconfig.json", "tsconfig.app.json", "tsconfig.web.json"].iter().any(|name| root.join(name).is_file());
+    let has_tsconfig = ["tsconfig.json", "tsconfig.app.json", "tsconfig.web.json"]
+        .iter()
+        .any(|name| root.join(name).is_file());
 
     let recommended_typecheck = if !has_tsconfig {
         "未配置（未检测到 tsconfig）"
@@ -229,18 +280,29 @@ pub fn detect_runtime_prereqs() -> String {
     let has_npx = resolve_executable("npx").is_some();
     let has_uvx = resolve_executable("uvx").is_some();
     let external = run_toolchain_args("external-mcp", &[], None, None)
-        .ok().filter(|json| matches!(shadow_core::json::parse_json(json), Ok(shadow_core::json::JsonValue::Object(_))))
+        .ok()
+        .filter(|json| {
+            matches!(
+                shadow_core::json::parse_json(json),
+                Ok(shadow_core::json::JsonValue::Object(_))
+            )
+        })
         .unwrap_or_else(|| "{}".to_string());
     let has_bundled_sidecar = env::current_exe()
         .ok()
-        .and_then(|e| e.parent().map(|d| d.join("shadow-check").exists() || d.join("shadow-check.exe").exists()))
+        .and_then(|e| {
+            e.parent()
+                .map(|d| d.join("shadow-check").exists() || d.join("shadow-check.exe").exists())
+        })
         .unwrap_or(false);
     let mcp_server_path = crate::daemon_manager::find_daemon_cli_script().and_then(|cli_path| {
         let candidate = cli_path
             .parent()
             .and_then(|p| p.parent())
             .map(|dist| dist.join("mcp").join("server.js"));
-        candidate.filter(|p| p.is_file()).map(|p| p.to_string_lossy().to_string())
+        candidate
+            .filter(|p| p.is_file())
+            .map(|p| p.to_string_lossy().to_string())
     });
     let mcp_cmd_json = node_path
         .map(|p| escape_json_string(&p.to_string_lossy()))
@@ -256,15 +318,26 @@ pub fn detect_runtime_prereqs() -> String {
 
 pub fn configure_harness(action: &str, project: &str, disabled: &str) -> Result<String, String> {
     let exe = env::current_exe().map_err(|e| e.to_string())?;
-    let binary = exe.with_file_name(if cfg!(windows) { "shadow-check.exe" } else { "shadow-check" });
+    let binary = exe.with_file_name(if cfg!(windows) {
+        "shadow-check.exe"
+    } else {
+        "shadow-check"
+    });
     let binary = binary.to_string_lossy();
     let detected = detect_installed_agents();
-    run_toolchain_args("desktop-harness", &[action, project, &binary, disabled, &detected], None, None)
+    run_toolchain_args(
+        "desktop-harness",
+        &[action, project, &binary, disabled, &detected],
+        None,
+        None,
+    )
 }
 
 /// 每次启动桌面端自动执行的轻量自检（全部 4 项均通过才返回 ok: true，杜绝 3/4 误报通过）
 pub fn run_startup_self_check() -> String {
-    let exe_dir = env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let exe_dir = env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
     let sidecar_ok = exe_dir
         .as_ref()
         .map(|d| d.join("shadow-check").exists() || d.join("shadow-check.exe").exists())
@@ -290,18 +363,29 @@ pub fn run_startup_self_check() -> String {
         r#"{{"ok":{},"items":[{{"id":"cli","label":"Rust shadow-check","ok":{},"detail":{}}},{{"id":"toolchain","label":"内置守护进程与 Oxlint","ok":{},"detail":{}}},{{"id":"cache","label":"影子缓存可写性","ok":{},"detail":{}}},{{"id":"runners","label":"外部运行器 (npx/uvx)","ok":{},"detail":{}}}]}}"#,
         all_core_ok,
         sidecar_ok,
-        escape_json_string(if sidecar_ok { "Sidecar / CLI 就绪" } else { "未检测到 shadow-check，请先构建" }),
+        escape_json_string(if sidecar_ok {
+            "Sidecar / CLI 就绪"
+        } else {
+            "未检测到 shadow-check，请先构建"
+        }),
         bundled_tc_ok,
         escape_json_string(tc_detail),
         cache_ok,
         escape_json_string(&cache_dir.to_string_lossy()),
         npx_ok,
-        escape_json_string(&format!("npx={}, uvx={}", if npx_ok { "就绪" } else { "缺失" }, if uvx_ok { "就绪" } else { "未装" }))
+        escape_json_string(&format!(
+            "npx={}, uvx={}",
+            if npx_ok { "就绪" } else { "缺失" },
+            if uvx_ok { "就绪" } else { "未装" }
+        ))
     )
 }
 
 fn workspaces_registry_path() -> PathBuf {
-    home_dir().join(".config").join("quiteer-loom").join("workspaces.json")
+    home_dir()
+        .join(".config")
+        .join("quiteer-loom")
+        .join("workspaces.json")
 }
 
 /// 调起系统原生文件夹选择器，读取用户选中的工作区目录（不侵入宿主仓库）
@@ -329,18 +413,30 @@ pub fn pick_workspace_directory(initial_dir: Option<&str>) -> Result<String, Str
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     let output = Command::new("zenity")
         .args(["--file-selection", "--directory", "--title=选择工作区目录"])
-        .arg(format!("--filename={}/", initial_dir.map(PathBuf::from)
-            .filter(|p| p.is_dir()).unwrap_or_else(home_dir).display()))
+        .arg(format!(
+            "--filename={}/",
+            initial_dir
+                .map(PathBuf::from)
+                .filter(|p| p.is_dir())
+                .unwrap_or_else(home_dir)
+                .display()
+        ))
         .output()
         .map_err(|e| format!("无法打开目录选择器: {}", e))?;
 
     let raw = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr);
-        if output.status.code() == Some(1) && (detail.trim().is_empty() || detail.contains("(-128)")) {
+        if output.status.code() == Some(1)
+            && (detail.trim().is_empty() || detail.contains("(-128)"))
+        {
             return Ok(r#"{"cancelled":true}"#.to_string());
         }
-        return Err(format!("目录选择器失败（{}）：{}", output.status, detail.trim()));
+        return Err(format!(
+            "目录选择器失败（{}）：{}",
+            output.status,
+            detail.trim()
+        ));
     }
     let chosen = raw.trim_end_matches(['\r', '\n']);
     if chosen.is_empty() {
@@ -357,7 +453,10 @@ pub fn validate_workspace_directory(raw: &str) -> Result<String, String> {
     // Components remove trailing separators while preserving Unix, drive and UNC roots.
     let path: PathBuf = dir.components().collect();
     let cleaned = path.to_string_lossy();
-    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or(&cleaned);
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&cleaned);
     Ok(format!(
         r#"{{"cancelled":false,"path":{},"name":{}}}"#,
         escape_json_string(&cleaned),
@@ -368,24 +467,40 @@ pub fn validate_workspace_directory(raw: &str) -> Result<String, String> {
 pub fn read_workspaces_registry() -> Result<String, String> {
     if !workspaces_registry_path().exists() {
         let legacy = crate::db::load_workspaces_json()?;
-        if legacy.trim() != "[]" { write_workspaces_registry(&legacy, Some("[]"))?; }
+        if legacy.trim() != "[]" {
+            write_workspaces_registry(&legacy, Some("[]"))?;
+        }
     }
     history_request(r#"{"action":"registry-read"}"#)
 }
 
 pub fn write_workspaces_registry(json_str: &str, before: Option<&str>) -> Result<String, String> {
-    let before = before.filter(|value| !value.is_empty() && *value != "null")
+    let before = before
+        .filter(|value| !value.is_empty() && *value != "null")
         .ok_or("请先读取工作区，再保存修改。")?;
-    history_request(&format!(r#"{{"action":"registry-write","after":{},"before":{}}}"#, json_str, before))
+    history_request(&format!(
+        r#"{{"action":"registry-write","after":{},"before":{}}}"#,
+        json_str, before
+    ))
 }
 
-pub fn configure_deepseek(project: &str, disabled: &str, external_mcp: Option<&str>) -> Result<String, String> {
+pub fn configure_deepseek(
+    project: &str,
+    disabled: &str,
+    external_mcp: Option<&str>,
+) -> Result<String, String> {
     validate_workspace_directory(project)?;
     let mut args = vec!["deepseek", "--project", project, "--json"];
     let flag = format!("--disable={}", disabled);
-    if !disabled.is_empty() { args.push(&flag); }
-    let external_mcp_flag = external_mcp.filter(|value| !value.is_empty()).map(|value| format!("--external-mcp={value}"));
-    if let Some(flag) = &external_mcp_flag { args.push(flag); }
+    if !disabled.is_empty() {
+        args.push(&flag);
+    }
+    let external_mcp_flag = external_mcp
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("--external-mcp={value}"));
+    if let Some(flag) = &external_mcp_flag {
+        args.push(flag);
+    }
     run_toolchain_args("setup", &args, None, None)
 }
 
@@ -393,11 +508,18 @@ pub fn history_request(request: &str) -> Result<String, String> {
     run_toolchain_args("history", &["--input", "-"], Some(request), None)
 }
 
-pub fn plugin_resources(action: &str, id: Option<&str>, progress: Option<tauri::ipc::Channel<String>>) -> Result<String, String> {
+pub fn plugin_resources(
+    action: &str,
+    id: Option<&str>,
+    progress: Option<tauri::ipc::Channel<String>>,
+) -> Result<String, String> {
     let mut args = vec!["resources", action];
     match (action, id) {
         ("status" | "check", None) => {}
-        ("install" | "rollback" | "cancel", Some(name @ ("dbhub" | "context7" | "graphify" | "web-electron-verify"))) => args.push(name),
+        (
+            "install" | "rollback" | "cancel",
+            Some(name @ ("dbhub" | "context7" | "graphify" | "web-electron-verify")),
+        ) => args.push(name),
         _ => return Err("无效的插件资源请求".to_owned()),
     }
     args.push("--json");
@@ -416,11 +538,15 @@ fn run_feishu_args(
 }
 
 fn run_toolchain_args(
-    command: &str, args: &[&str], input: Option<&str>, progress: Option<tauri::ipc::Channel<String>>,
+    command: &str,
+    args: &[&str],
+    input: Option<&str>,
+    progress: Option<tauri::ipc::Channel<String>>,
 ) -> Result<String, String> {
     let script = crate::daemon_manager::find_daemon_cli_script()
         .ok_or_else(|| "未找到内置工作台运行时".to_string())?;
-    let node = shadow_core::bundled_node(&script).or_else(|| resolve_executable("node"))
+    let node = shadow_core::bundled_node(&script)
+        .or_else(|| resolve_executable("node"))
         .unwrap_or_else(|| PathBuf::from("node"));
     let mut cmd = Command::new(node);
     #[cfg(windows)]
@@ -433,10 +559,18 @@ fn run_toolchain_args(
     } else {
         cmd.arg(script).arg(command);
     }
-    let mut child = cmd.args(args).env("QUITEER_HISTORY_CALLER", "desktop")
-        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped()).stderr(Stdio::piped())
-        .spawn().map_err(|e| format!("启动工作台命令失败: {}", e))?;
+    let mut child = cmd
+        .args(args)
+        .env("QUITEER_HISTORY_CALLER", "desktop")
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("启动工作台命令失败: {}", e))?;
     if let (Some(data), Some(mut pipe)) = (input, child.stdin.take()) {
         pipe.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
     }
@@ -446,7 +580,10 @@ fn run_toolchain_args(
             let mut result = String::new();
             for line in BufReader::new(stdout).lines() {
                 let line = line.map_err(|e| e.to_string())?;
-                if shadow_core::json::parse_json(&line).ok().is_some_and(|v| v.get("stage").is_some()) {
+                if shadow_core::json::parse_json(&line)
+                    .ok()
+                    .is_some_and(|v| v.get("stage").is_some())
+                {
                     let _ = channel.send(line);
                 } else {
                     result = line;
@@ -458,37 +595,65 @@ fn run_toolchain_args(
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        return Err(if message.is_empty() { "操作未完成，请重试。".to_owned() } else { message });
+        return Err(if message.is_empty() {
+            "操作未完成，请重试。".to_owned()
+        } else {
+            message
+        });
     }
     if let Some(reader) = reader {
-        return reader.join().map_err(|_| "无法读取工作台操作结果".to_string())?;
+        return reader
+            .join()
+            .map_err(|_| "无法读取工作台操作结果".to_string())?;
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-pub fn feishu_table(action: String, url: String, payload: String, confirmed: bool, project: Option<String>) -> Result<String, String> {
+pub fn feishu_table(
+    action: String,
+    url: String,
+    payload: String,
+    confirmed: bool,
+    project: Option<String>,
+) -> Result<String, String> {
     if !matches!(action.as_str(), "list" | "create" | "update" | "delete") {
         return Err("未知的飞书表格操作".to_string());
     }
     let mut args = vec![action.as_str(), "--url", &url, "--input", "-"];
-    if let Some(root) = project.as_deref() { args.extend(["--project", root]); }
-    if confirmed { args.push("--yes"); }
+    if let Some(root) = project.as_deref() {
+        args.extend(["--project", root]);
+    }
+    if confirmed {
+        args.push("--yes");
+    }
     run_feishu_args(&args, Some(&payload), None)
 }
 
 pub fn feishu_tasks_read(
-    action: &str, task_guid: Option<&str>, tasklist: Option<&str>, status: Option<&str>, allow_complete: Option<bool>,
+    action: &str,
+    task_guid: Option<&str>,
+    tasklist: Option<&str>,
+    status: Option<&str>,
+    allow_complete: Option<bool>,
 ) -> Result<String, String> {
     let args = match action {
         "list" => {
             let mut args = vec!["desktop-list"];
-            if let Some(tasklist) = tasklist { args.extend(["--tasklist", tasklist]); }
-            if let Some(status) = status { args.extend(["--status", status]); }
+            if let Some(tasklist) = tasklist {
+                args.extend(["--tasklist", tasklist]);
+            }
+            if let Some(status) = status {
+                args.extend(["--status", status]);
+            }
             args
         }
         "show" => vec!["desktop-show", task_guid.ok_or("请提供 task_guid。")?],
         "settings" => match allow_complete {
-            Some(value) => vec!["settings", "--allow-complete", if value { "true" } else { "false" }],
+            Some(value) => vec![
+                "settings",
+                "--allow-complete",
+                if value { "true" } else { "false" },
+            ],
             None => vec!["settings"],
         },
         _ => return Err("未知的飞书任务操作。".into()),
@@ -505,12 +670,22 @@ pub fn get_feishu_session_status() -> Result<String, String> {
     run_feishu_args(&["status"], None, None)
 }
 
-pub fn manage_feishu_cli(action: &str, confirmed: bool, expected: Option<&str>) -> Result<String, String> {
+pub fn manage_feishu_cli(
+    action: &str,
+    confirmed: bool,
+    expected: Option<&str>,
+) -> Result<String, String> {
     match action {
         "install" => run_feishu_args(&["install"], None, None),
         "uninstall" if confirmed => {
-            let target = expected.filter(|path| !path.is_empty()).ok_or("请刷新飞书 CLI 状态后再卸载。")?;
-            run_feishu_args(&["uninstall", "--yes", "--expected-cli", target], None, None)
+            let target = expected
+                .filter(|path| !path.is_empty())
+                .ok_or("请刷新飞书 CLI 状态后再卸载。")?;
+            run_feishu_args(
+                &["uninstall", "--yes", "--expected-cli", target],
+                None,
+                None,
+            )
         }
         "uninstall" => Err("请先确认卸载飞书 CLI。".into()),
         _ => Err("未知的飞书 CLI 操作。".into()),
@@ -527,10 +702,26 @@ pub fn start_feishu_qr_login(
     let id = app_id.unwrap_or_default();
     let sec = app_secret.unwrap_or_default();
     if id.trim().is_empty() || sec.trim().is_empty() {
-        let args = if progress.is_some() { vec!["qr-login", "--progress"] } else { vec!["qr-login"] };
+        let args = if progress.is_some() {
+            vec!["qr-login", "--progress"]
+        } else {
+            vec!["qr-login"]
+        };
         return run_feishu_args(&args, None, progress);
     }
-    run_feishu_args(&["login", "--mode", &m, "--app-id", id.trim(), "--app-secret", sec.trim()], None, None)
+    run_feishu_args(
+        &[
+            "login",
+            "--mode",
+            &m,
+            "--app-id",
+            id.trim(),
+            "--app-secret",
+            sec.trim(),
+        ],
+        None,
+        None,
+    )
 }
 
 pub fn logout_feishu_session() -> Result<String, String> {
@@ -551,11 +742,17 @@ mod workspace_tests {
         assert!(report.contains("\"hasTsconfig\":false"));
         assert!(!report.contains("tsc --watch"));
         let expected = escape_json_string(root.to_str().unwrap());
-        assert!(validate_workspace_directory(&format!("{}/", root.display())).unwrap().contains(&expected));
+        assert!(
+            validate_workspace_directory(&format!("{}/", root.display()))
+                .unwrap()
+                .contains(&expected)
+        );
         assert!(validate_workspace_directory(root.join("index.js").to_str().unwrap()).is_err());
         assert!(validate_workspace_directory(".").is_err());
         #[cfg(unix)]
-        assert!(validate_workspace_directory("/").unwrap().contains("\"path\":\"/\""));
+        assert!(validate_workspace_directory("/")
+            .unwrap()
+            .contains("\"path\":\"/\""));
         fs::write(root.join("tsconfig.app.json"), "{}").unwrap();
         assert!(run_project_preflight(root.to_str().unwrap()).contains("tsc --watch"));
         fs::remove_dir_all(root).unwrap();
@@ -565,17 +762,24 @@ mod workspace_tests {
     fn finds_bundled_feishu_runtime_across_platform_layouts() {
         let tmp = env::temp_dir().join(format!("loom-feishu-locate-{}", std::process::id()));
         let win_exe_dir = tmp.join("win");
-        let win_cli = win_exe_dir.join("resources").join("toolchain/dist/cli/daemon-cli.js");
+        let win_cli = win_exe_dir
+            .join("resources")
+            .join("toolchain/dist/cli/daemon-cli.js");
         fs::create_dir_all(win_cli.parent().unwrap()).unwrap();
         fs::write(&win_cli, b"// win cli").unwrap();
         fs::write(win_cli.with_file_name("history.js"), b"").unwrap();
         let runtime = win_cli.ancestors().nth(3).unwrap().join("runtime");
         fs::create_dir_all(&runtime).unwrap();
         fs::write(runtime.join("operation-history.mjs"), b"").unwrap();
-        assert_eq!(crate::daemon_manager::bundled_daemon_cli_from_exe_dir(&win_exe_dir), Some(win_cli));
+        assert_eq!(
+            crate::daemon_manager::bundled_daemon_cli_from_exe_dir(&win_exe_dir),
+            Some(win_cli)
+        );
 
         let linux_exe_dir = tmp.join("linux/usr/bin");
-        let linux_cli = tmp.join("linux/usr/lib/Quiteer Loom/resources").join("toolchain/dist/cli/daemon-cli.js");
+        let linux_cli = tmp
+            .join("linux/usr/lib/Quiteer Loom/resources")
+            .join("toolchain/dist/cli/daemon-cli.js");
         fs::create_dir_all(&linux_exe_dir).unwrap();
         fs::create_dir_all(linux_cli.parent().unwrap()).unwrap();
         fs::write(&linux_cli, b"// linux cli").unwrap();
@@ -583,7 +787,10 @@ mod workspace_tests {
         let runtime = linux_cli.ancestors().nth(3).unwrap().join("runtime");
         fs::create_dir_all(&runtime).unwrap();
         fs::write(runtime.join("operation-history.mjs"), b"").unwrap();
-        assert_eq!(crate::daemon_manager::bundled_daemon_cli_from_exe_dir(&linux_exe_dir), Some(linux_cli));
+        assert_eq!(
+            crate::daemon_manager::bundled_daemon_cli_from_exe_dir(&linux_exe_dir),
+            Some(linux_cli)
+        );
 
         fs::remove_dir_all(&tmp).ok();
     }

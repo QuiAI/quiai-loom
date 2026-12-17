@@ -144,7 +144,10 @@ pub fn send_ndjson_request_with_timeout(
                     }
                 }
             }
-            Err(format!("IPC named pipe request timed out after {}ms", timeout_ms))
+            Err(format!(
+                "IPC named pipe request timed out after {}ms",
+                timeout_ms
+            ))
         }
     }
 }

@@ -157,8 +157,14 @@ fn score_file(rel_path: &str, focus_paths: &[String]) -> i32 {
     let mut score: i32 = 10;
 
     for f in focus_paths {
-        let nf = f.trim().trim_start_matches("./").replace('\\', "/").to_lowercase();
-        if !nf.is_empty() && (lower == nf || lower.starts_with(&format!("{}/", nf)) || lower.contains(&nf)) {
+        let nf = f
+            .trim()
+            .trim_start_matches("./")
+            .replace('\\', "/")
+            .to_lowercase();
+        if !nf.is_empty()
+            && (lower == nf || lower.starts_with(&format!("{}/", nf)) || lower.contains(&nf))
+        {
             score += 200;
         }
     }
@@ -174,7 +180,11 @@ fn score_file(rel_path: &str, focus_paths: &[String]) -> i32 {
     {
         score += 35;
     }
-    if lower.contains("/router") || lower.contains("/store") || lower.contains("/ipc") || lower.contains("/api") {
+    if lower.contains("/router")
+        || lower.contains("/store")
+        || lower.contains("/ipc")
+        || lower.contains("/api")
+    {
         score += 25;
     }
     let depth = rel_path.matches('/').count() as i32;
@@ -221,9 +231,13 @@ fn walk_collect(
             continue;
         }
 
-        if entry.file_type().is_ok_and(|kind| kind.is_symlink()) { continue; }
+        if entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+            continue;
+        }
         if path.is_dir() {
-            if skip_default_dir(Path::new(&rel), focus) { continue; }
+            if skip_default_dir(Path::new(&rel), focus) {
+                continue;
+            }
             walk_collect(root, &path, depth + 1, max_depth, ignored, focus, out);
         } else if is_source_path(&rel) {
             out.push(rel);
@@ -232,22 +246,43 @@ fn walk_collect(
 }
 
 fn is_source_path(rel: &str) -> bool {
-    Path::new(rel).extension().and_then(|s| s.to_str())
+    Path::new(rel)
+        .extension()
+        .and_then(|s| s.to_str())
         .is_some_and(|ext| SOURCE_EXTS.contains(&ext))
 }
 
-fn collect_via_git_ls_files(root: &Path, max_depth: usize, focus: &[PathBuf]) -> Option<Vec<String>> {
-    let output = Command::new("git").current_dir(root)
-        .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
-        .output().ok()?;
+fn collect_via_git_ls_files(
+    root: &Path,
+    max_depth: usize,
+    focus: &[PathBuf],
+) -> Option<Vec<String>> {
+    let output = Command::new("git")
+        .current_dir(root)
+        .args([
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ])
+        .output()
+        .ok()?;
     if !output.status.success() {
         return None;
     }
-    let paths = output.stdout.split(|&b| b == 0)
+    let paths = output
+        .stdout
+        .split(|&b| b == 0)
         .map(|bytes| String::from_utf8_lossy(bytes).replace('\\', "/"))
-        .filter(|rel| is_source_path(rel)
-            && rel.matches('/').count() <= max_depth
-            && !Path::new(rel).ancestors().skip(1).any(|dir| skip_default_dir(dir, focus)))
+        .filter(|rel| {
+            is_source_path(rel)
+                && rel.matches('/').count() <= max_depth
+                && !Path::new(rel)
+                    .ancestors()
+                    .skip(1)
+                    .any(|dir| skip_default_dir(dir, focus))
+        })
         .collect();
     Some(paths)
 }
@@ -261,16 +296,29 @@ pub fn generate_repo_map(
 ) -> Result<String, String> {
     let root = Path::new(project_root);
     if !root.is_dir() {
-        return Err(format!("[Repo Map Error] Invalid project directory: {project_root}"));
+        return Err(format!(
+            "[Repo Map Error] Invalid project directory: {project_root}"
+        ));
     }
-    let focus: Vec<PathBuf> = focus_paths.iter()
-        .map(|p| PathBuf::from(p.trim().trim_start_matches("./").replace('\\', "/"))).collect();
+    let focus: Vec<PathBuf> = focus_paths
+        .iter()
+        .map(|p| PathBuf::from(p.trim().trim_start_matches("./").replace('\\', "/")))
+        .collect();
     let paths = collect_via_git_ls_files(root, max_depth, &focus).unwrap_or_else(|| {
         let mut paths = Vec::new();
-        walk_collect(root, root, 0, max_depth, &load_gitignore_tokens(root), &focus, &mut paths);
+        walk_collect(
+            root,
+            root,
+            0,
+            max_depth,
+            &load_gitignore_tokens(root),
+            &focus,
+            &mut paths,
+        );
         paths
     });
-    let mut ranked: Vec<_> = paths.into_iter()
+    let mut ranked: Vec<_> = paths
+        .into_iter()
         .map(|rel| (std::cmp::Reverse(score_file(&rel, focus_paths)), rel))
         .collect();
     ranked.sort_unstable();
@@ -286,7 +334,9 @@ pub fn generate_repo_map(
             break;
         }
         let full_path = root.join(&rel);
-        let Ok(meta) = fs::metadata(&full_path) else { continue };
+        let Ok(meta) = fs::metadata(&full_path) else {
+            continue;
+        };
         if !meta.is_file() || meta.len() > 512 * 1024 {
             continue;
         }
@@ -311,7 +361,7 @@ pub fn generate_repo_map(
 
     let shown = lines.len();
     lines.sort();
-    let est_tokens = (used_chars + 3) / 4;
+    let est_tokens = used_chars.div_ceil(4);
     let focus_label = if focus_paths.is_empty() {
         "none".to_string()
     } else {
@@ -322,9 +372,8 @@ pub fn generate_repo_map(
         shown, total_files, est_tokens, focus_label
     );
     if shown < total_files {
-        header.push_str(&format!(
-            "\n(Truncated to budget; pass --focus <dir> or --budget <n> to drill down)"
-        ));
+        header
+            .push_str("\n(Truncated to budget; pass --focus <dir> or --budget <n> to drill down)");
     }
     Ok(if lines.is_empty() {
         format!("{}\n(No source files matched)", header)
@@ -369,7 +418,10 @@ pub fn skim_file_skeleton(project_root: &str, file_arg: &str) -> Result<String, 
                 template_lines += 1;
                 if trimmed.starts_with("</template>") {
                     in_template = false;
-                    out.push(format!("     |   /* ... template ({} lines omitted) ... */", template_lines));
+                    out.push(format!(
+                        "     |   /* ... template ({} lines omitted) ... */",
+                        template_lines
+                    ));
                     out.push(format!("{:>4} | {}", ln, line));
                 }
                 continue;
@@ -383,14 +435,18 @@ pub fn skim_file_skeleton(project_root: &str, file_arg: &str) -> Result<String, 
                 style_lines += 1;
                 if trimmed.starts_with("</style>") {
                     in_style = false;
-                    out.push(format!("     | /* <style> ({} lines omitted) */", style_lines));
+                    out.push(format!(
+                        "     | /* <style> ({} lines omitted) */",
+                        style_lines
+                    ));
                 }
                 continue;
             }
 
             let opens = line.chars().filter(|c| *c == '{').count() as i32;
             let closes = line.chars().filter(|c| *c == '}').count() as i32;
-            if brace_depth == 0 || trimmed.starts_with("<script") || trimmed.starts_with("</script") {
+            if brace_depth == 0 || trimmed.starts_with("<script") || trimmed.starts_with("</script")
+            {
                 if opens > closes && (trimmed.contains("function ") || trimmed.contains("=> {")) {
                     out.push(format!("{:>4} | {} /* ... */ }}", ln, line.trim_end()));
                 } else {
@@ -432,11 +488,9 @@ pub fn skim_file_skeleton(project_root: &str, file_arg: &str) -> Result<String, 
     }
 
     let kept_lines = out.len();
-    let ratio = if total_lines > 0 {
-        100usize.saturating_sub((kept_lines * 100) / total_lines)
-    } else {
-        0
-    };
+    let ratio = (kept_lines * 100)
+        .checked_div(total_lines)
+        .map_or(0, |kept_percent| 100usize.saturating_sub(kept_percent));
     Ok(format!(
         "[Skim: {} ({} -> {} lines, ~{}% smaller)]\n{}",
         file_arg,
@@ -464,13 +518,23 @@ mod tests {
         fs::write(root.join("target/target.ts"), "export const target = 1;").unwrap();
 
         let check = || {
-            let map = generate_repo_map(root.to_str().unwrap(), &["target".into()], 200, 6).unwrap();
-            assert!(map.lines().any(|line| line.starts_with("target/target.ts (")), "{map}");
+            let map =
+                generate_repo_map(root.to_str().unwrap(), &["target".into()], 200, 6).unwrap();
+            assert!(
+                map.lines()
+                    .any(|line| line.starts_with("target/target.ts (")),
+                "{map}"
+            );
             assert!(map.contains("/1200 files,"));
         };
         check();
         for args in [vec!["init", "--quiet"], vec!["add", "target/target.ts"]] {
-            assert!(Command::new("git").args(args).current_dir(root).status().unwrap().success());
+            assert!(Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .status()
+                .unwrap()
+                .success());
         }
         check();
     }
@@ -479,8 +543,12 @@ mod tests {
     fn git_map_excludes_ignored_generated_typescript() {
         let root = crate::test_workspace::TempDir::new("map");
         let dir = &root.0;
-        assert!(std::process::Command::new("git").args(["init", "--quiet"])
-            .current_dir(dir).status().unwrap().success());
+        assert!(std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(dir)
+            .status()
+            .unwrap()
+            .success());
         fs::write(dir.join(".gitignore"), "*.generated.ts\n").unwrap();
         fs::write(dir.join("api.generated.ts"), "export const generated = 1;").unwrap();
         fs::write(dir.join("api.ts"), "export const keep = 1;").unwrap();
