@@ -3582,6 +3582,9 @@ dependencies = [
 [[package]]
 name = "shadow-core"
 version = "0.4.5"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "shlex"

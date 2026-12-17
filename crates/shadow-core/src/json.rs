@@ -1,4 +1,4 @@
-//! 极简零依赖 JSON 解析器与字符串转义工具，用于解析 Hook stdin JSON 与 IPC NDJSON 响应。
+//! JSON 解析与字符串转义工具，基于 serde_json 统一实现，避免手写解析器漂移。
 
 use std::collections::HashMap;
 
@@ -49,218 +49,60 @@ impl JsonValue {
     }
 }
 
-pub fn escape_json_string(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() + 2);
-    out.push('"');
-    for ch in input.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                use std::fmt::Write;
-                let _ = write!(&mut out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
+fn from_serde(value: serde_json::Value) -> JsonValue {
+    match value {
+        serde_json::Value::Null => JsonValue::Null,
+        serde_json::Value::Bool(b) => JsonValue::Bool(b),
+        serde_json::Value::Number(n) => JsonValue::Number(n.as_f64().unwrap_or(0.0)),
+        serde_json::Value::String(s) => JsonValue::String(s),
+        serde_json::Value::Array(arr) => {
+            JsonValue::Array(arr.into_iter().map(from_serde).collect())
+        }
+        serde_json::Value::Object(map) => {
+            JsonValue::Object(map.into_iter().map(|(k, v)| (k, from_serde(v))).collect())
         }
     }
-    out.push('"');
-    out
+}
+
+pub fn escape_json_string(input: &str) -> String {
+    serde_json::to_string(input).unwrap_or_else(|_| "\"\"".to_string())
 }
 
 pub fn parse_json(input: &str) -> Result<JsonValue, String> {
-    let mut parser = Parser {
-        bytes: input.as_bytes(),
-        pos: 0,
-    };
-    let val = parser.parse_value()?;
-    parser.skip_ws();
-    if parser.pos != parser.bytes.len() {
-        return Err(format!("Unexpected trailing token at byte {}", parser.pos));
-    }
-    Ok(val)
-}
-
-struct Parser<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-}
-
-impl<'a> Parser<'a> {
-    fn skip_ws(&mut self) {
-        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
-            self.pos += 1;
-        }
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.pos).copied()
-    }
-
-    fn parse_value(&mut self) -> Result<JsonValue, String> {
-        self.skip_ws();
-        match self.peek() {
-            Some(b'n') => self.parse_literal(b"null", JsonValue::Null),
-            Some(b't') => self.parse_literal(b"true", JsonValue::Bool(true)),
-            Some(b'f') => self.parse_literal(b"false", JsonValue::Bool(false)),
-            Some(b'"') => self.parse_string().map(JsonValue::String),
-            Some(b'[') => self.parse_array(),
-            Some(b'{') => self.parse_object(),
-            Some(b'-') | Some(b'0'..=b'9') => self.parse_number(),
-            Some(c) => Err(format!(
-                "Unexpected character '{}' at {}",
-                c as char, self.pos
-            )),
-            None => Err("Unexpected end of JSON input".to_string()),
-        }
-    }
-
-    fn parse_literal(&mut self, lit: &[u8], val: JsonValue) -> Result<JsonValue, String> {
-        if self.bytes.get(self.pos..self.pos + lit.len()) == Some(lit) {
-            self.pos += lit.len();
-            Ok(val)
-        } else {
-            Err(format!("Invalid literal at byte {}", self.pos))
-        }
-    }
-
-    fn parse_string(&mut self) -> Result<String, String> {
-        if self.peek() != Some(b'"') {
-            return Err("Expected '\"'".to_string());
-        }
-        self.pos += 1;
-        let mut out = String::new();
-        while self.pos < self.bytes.len() {
-            let b = self.bytes[self.pos];
-            if b == b'"' {
-                self.pos += 1;
-                return Ok(out);
-            }
-            if b == b'\\' {
-                self.pos += 1;
-                let esc = *self
-                    .bytes
-                    .get(self.pos)
-                    .ok_or_else(|| "Unterminated escape".to_string())?;
-                self.pos += 1;
-                match esc {
-                    b'"' => out.push('"'),
-                    b'\\' => out.push('\\'),
-                    b'/' => out.push('/'),
-                    b'b' => out.push('\u{0008}'),
-                    b'f' => out.push('\u{000C}'),
-                    b'n' => out.push('\n'),
-                    b'r' => out.push('\r'),
-                    b't' => out.push('\t'),
-                    b'u' => {
-                        let hex = std::str::from_utf8(
-                            self.bytes
-                                .get(self.pos..self.pos + 4)
-                                .ok_or_else(|| "Truncated \\u escape".to_string())?,
-                        )
-                        .map_err(|_| "Invalid UTF-8 in \\u escape".to_string())?;
-                        let code = u32::from_str_radix(hex, 16)
-                            .map_err(|_| "Invalid hex in \\u escape".to_string())?;
-                        self.pos += 4;
-                        if let Some(ch) = char::from_u32(code) {
-                            out.push(ch);
-                        }
-                    }
-                    _ => return Err(format!("Unsupported escape \\{}", esc as char)),
-                }
-            } else {
-                // Validate just this literal span, never the entire remaining IPC response.
-                let start = self.pos;
-                while self.pos < self.bytes.len() && !matches!(self.bytes[self.pos], b'"' | b'\\') {
-                    self.pos += 1;
-                }
-                out.push_str(
-                    std::str::from_utf8(&self.bytes[start..self.pos])
-                        .map_err(|_| "Invalid UTF-8 in JSON string".to_string())?,
-                );
-            }
-        }
-        Err("Unterminated JSON string".to_string())
-    }
-
-    fn parse_number(&mut self) -> Result<JsonValue, String> {
-        let start = self.pos;
-        if self.peek() == Some(b'-') {
-            self.pos += 1;
-        }
-        while let Some(b) = self.peek() {
-            if b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-') {
-                self.pos += 1;
-            } else {
-                break;
-            }
-        }
-        let s = std::str::from_utf8(&self.bytes[start..self.pos])
-            .map_err(|_| "Invalid number".to_string())?;
-        let n = s
-            .parse::<f64>()
-            .map_err(|_| format!("Invalid number '{}'", s))?;
-        Ok(JsonValue::Number(n))
-    }
-
-    fn parse_array(&mut self) -> Result<JsonValue, String> {
-        self.pos += 1; // '['
-        let mut items = Vec::new();
-        self.skip_ws();
-        if self.peek() == Some(b']') {
-            self.pos += 1;
-            return Ok(JsonValue::Array(items));
-        }
-        loop {
-            items.push(self.parse_value()?);
-            self.skip_ws();
-            match self.peek() {
-                Some(b',') => self.pos += 1,
-                Some(b']') => {
-                    self.pos += 1;
-                    return Ok(JsonValue::Array(items));
-                }
-                _ => return Err(format!("Expected ',' or ']' at byte {}", self.pos)),
-            }
-        }
-    }
-
-    fn parse_object(&mut self) -> Result<JsonValue, String> {
-        self.pos += 1; // '{'
-        let mut map = HashMap::new();
-        self.skip_ws();
-        if self.peek() == Some(b'}') {
-            self.pos += 1;
-            return Ok(JsonValue::Object(map));
-        }
-        loop {
-            self.skip_ws();
-            let key = self.parse_string()?;
-            self.skip_ws();
-            if self.peek() != Some(b':') {
-                return Err(format!("Expected ':' at byte {}", self.pos));
-            }
-            self.pos += 1;
-            let val = self.parse_value()?;
-            map.insert(key, val);
-            self.skip_ws();
-            match self.peek() {
-                Some(b',') => self.pos += 1,
-                Some(b'}') => {
-                    self.pos += 1;
-                    return Ok(JsonValue::Object(map));
-                }
-                _ => return Err(format!("Expected ',' or '}}' at byte {}", self.pos)),
-            }
-        }
-    }
+    serde_json::from_str::<serde_json::Value>(input)
+        .map(from_serde)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_objects_arrays_and_escapes() {
+        let val = parse_json(r#"{"ok":true,"n":42,"s":"a\nb","arr":[1,"x",null]}"#).unwrap();
+        assert_eq!(val.get("ok").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(val.get("n").and_then(JsonValue::as_u64), Some(42));
+        assert_eq!(val.get("s").and_then(JsonValue::as_str), Some("a\nb"));
+        assert_eq!(
+            val.get("arr").and_then(JsonValue::as_array).map(<[_]>::len),
+            Some(3)
+        );
+        assert_eq!(escape_json_string("a\"b\nc"), r#""a\"b\nc""#);
+    }
+
+    #[test]
+    fn rejects_invalid_json() {
+        assert!(parse_json("{bad").is_err());
+    }
+
+    #[test]
+    fn decodes_json_unicode_surrogate_pairs() {
+        assert_eq!(
+            parse_json(r#""\ud83e\uddea""#).unwrap().as_str(),
+            Some("🧪")
+        );
+    }
 
     #[test]
     fn large_overlap_response_preserves_unicode_and_escapes() {

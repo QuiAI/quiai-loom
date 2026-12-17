@@ -1,6 +1,5 @@
 //! CLI error presentation and exit policies.
 
-use shadow_core::json::escape_json_string;
 use std::env;
 use std::process::ExitCode;
 
@@ -8,7 +7,13 @@ pub(crate) fn argument_error(message: String) -> ExitCode {
     if env::args().any(|arg| arg == "--json") {
         println!(
             "{}",
-            serde_json::json!({"ok":false,"code":"INVALID_ARGUMENT","incomplete":true,"message":message})
+            serde_json::json!({
+                "ok": false,
+                "status": "error",
+                "code": "INVALID_ARGUMENT",
+                "incomplete": true,
+                "message": message
+            })
         );
     } else {
         eprintln!("shadow-check: {message}");
@@ -31,7 +36,13 @@ pub(crate) fn native_failure(message: &str, json_output: bool) -> ExitCode {
     if json_output {
         println!(
             "{}",
-            serde_json::json!({"ok": false, "incomplete": true, "code": code, "error": message})
+            serde_json::json!({
+                "ok": false,
+                "status": "error",
+                "incomplete": true,
+                "code": code,
+                "error": message
+            })
         );
     }
     eprintln!("[shadow-check] {message}");
@@ -42,8 +53,16 @@ pub(crate) fn plugin_disabled(id: &str, json_output: bool) -> ExitCode {
     let message = format!("Workspace plugin {id} is disabled or its settings are unavailable");
     if json_output {
         println!(
-            r#"{{"ok":false,"error":{{"code":"PLUGIN_DISABLED","message":{},"incomplete":true}}}}"#,
-            escape_json_string(&message)
+            "{}",
+            serde_json::json!({
+                "ok": false,
+                "status": "error",
+                "error": {
+                    "code": "PLUGIN_DISABLED",
+                    "message": message,
+                    "incomplete": true
+                }
+            })
         );
     }
     eprintln!("[shadow-check] {message}");
@@ -54,7 +73,13 @@ pub(crate) fn diagnostic_failure(json: bool, code: &str, message: &str) -> ExitC
     if json {
         println!(
             "{}",
-            serde_json::json!({"ok":false,"incomplete":true,"code":code,"message":message})
+            serde_json::json!({
+                "ok": false,
+                "status": "error",
+                "incomplete": true,
+                "code": code,
+                "message": message
+            })
         );
     }
     eprintln!("[shadow-check] {message}");
