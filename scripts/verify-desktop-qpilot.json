@@ -1,0 +1,85 @@
+[
+  {
+    "action": "assertText",
+    "text": "Quiteer Loom"
+  },
+  {
+    "action": "assertText",
+    "text": "工作台"
+  },
+  {
+    "action": "click",
+    "locator": {
+      "role": "link",
+      "name": "待办"
+    }
+  },
+  {
+    "action": "assertText",
+    "text": "飞书任务"
+  },
+  {
+    "action": "click",
+    "locator": {
+      "role": "link",
+      "name": "资料"
+    }
+  },
+  {
+    "action": "assertText",
+    "text": "工作区资料源"
+  },
+  {
+    "action": "click",
+    "locator": {
+      "role": "link",
+      "name": "工具"
+    }
+  },
+  {
+    "action": "assertText",
+    "text": "Quiteer Pilot"
+  },
+  {
+    "action": "click",
+    "locator": {
+      "role": "link",
+      "name": "Quiteer Pilot (qpilot)"
+    }
+  },
+  {
+    "action": "assertText",
+    "text": "qpilot doctor --json"
+  },
+  {
+    "action": "click",
+    "locator": {
+      "role": "link",
+      "name": "监控"
+    }
+  },
+  {
+    "action": "assertText",
+    "text": "Daemon 健康与遥测"
+  },
+  {
+    "action": "click",
+    "locator": {
+      "role": "link",
+      "name": "设置"
+    }
+  },
+  {
+    "action": "assertText",
+    "text": "AI Harness 连接"
+  },
+  {
+    "action": "click",
+    "locator": {
+      "css": "button[title=\"切换主题\"]"
+    }
+  },
+  {
+    "action": "assertNoErrors"
+  }
+]

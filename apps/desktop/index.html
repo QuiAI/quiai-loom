@@ -29,7 +29,7 @@
       <p role="status">正在启动工作台…</p>
       <button type="button" hidden>重新加载</button>
       <script>
-        // Keep the recovery control independent of Vue and its module graph.
+        // Keep the recovery control independent of the frontend and its module graph.
         (() => {
           const panel = document.getElementById('desktop-startup');
           const retry = panel.querySelector('button');
@@ -60,7 +60,7 @@
         })();
       </script>
     </section>
-    <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
