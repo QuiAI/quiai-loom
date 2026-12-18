@@ -186,7 +186,7 @@ export function TodosPage() {
           <div className="space-y-2 border-t border-[var(--border)] pt-2.5 pl-6">
             {t.contentHtml ? (
               <div
-                className="ProseMirror text-xs leading-relaxed text-[var(--fg)]"
+                className="loom-rich-text text-xs text-[var(--fg)]"
                 dangerouslySetInnerHTML={{ __html: t.contentHtml }}
               />
             ) : (
