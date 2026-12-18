@@ -58,6 +58,26 @@ let todoGeneration = 0;
 let sourceGeneration = 0;
 let pluginsGeneration = 0;
 
+const daemonStartInFlight = new Map<string, Promise<void>>();
+
+async function ensureDaemonReady(root: string): Promise<AsyncState<DaemonHealth>> {
+  const initial = await bridge.queryDaemonHealth(root);
+  if (initial.status === 'ready') return initial;
+  try {
+    let pending = daemonStartInFlight.get(root);
+    if (!pending) {
+      pending = bridge.startDaemon(root).finally(() => {
+        daemonStartInFlight.delete(root);
+      });
+      daemonStartInFlight.set(root, pending);
+    }
+    await pending;
+    return await bridge.queryDaemonHealth(root);
+  } catch {
+    return initial;
+  }
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   theme: 'dark',
   workspaces: [],
@@ -191,8 +211,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       ports: { status: 'loading' },
       worktrees: { status: 'loading' },
     });
-    const [daemon, diagnostics, telemetry, plugins, ports, worktrees] = await Promise.all([
-      bridge.queryDaemonHealth(root),
+    const daemon = await ensureDaemonReady(root);
+    if (get().projectRoot !== root) return;
+    set({ daemon });
+    const [diagnostics, telemetry, plugins, ports, worktrees] = await Promise.all([
       bridge.queryDiagnostics(root),
       bridge.queryTelemetry(root),
       pluginsBridge.list(root),
