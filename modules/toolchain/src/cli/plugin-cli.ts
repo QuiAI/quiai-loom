@@ -22,7 +22,7 @@ const aliases = new Map<string, PluginCommandName>([
 export function parsePluginArgs(argv: string[]) {
   const args = [...argv];
   let action = args.shift();
-  if (action && ['graphify', 'context7', 'flutter-dart', 'web-electron-verify'].includes(action)) {
+  if (action && ['graphify', 'context7', 'flutter-dart', 'web-electron-verify', 'quiteer-pilot'].includes(action)) {
     const global = args.indexOf('--global');
     if (global >= 0) {
       if (action === 'graphify' || action === 'context7' || args.some(arg => /^--project(?:=|$)/.test(arg)) || global !== args.lastIndexOf('--global')) {

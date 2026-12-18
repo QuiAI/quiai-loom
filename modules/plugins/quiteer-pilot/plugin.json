@@ -1,0 +1,63 @@
+{
+  "manifestVersion": 1,
+  "id": "quiteer-pilot",
+  "name": "Quiteer Pilot (qpilot)",
+  "version": "0.5.0",
+  "description": "纯 Rust 单二进制原生 CDP 验收引擎：支持 repl 长连接（6.6ms/步）、Shadow DOM / 同源 iframe 穿透与 qpilot.event.v1 卫星事件总线。",
+  "category": "dev-diagnostics",
+  "tags": [
+    "qpilot",
+    "cdp",
+    "electron",
+    "web",
+    "rust",
+    "verify"
+  ],
+  "recommendedForStacks": [
+    "electron",
+    "tauri",
+    "vue",
+    "react",
+    "vite"
+  ],
+  "uiSurface": "drawer",
+  "runtimeMode": "external-cli",
+  "configSchema": [
+    {
+      "key": "binaryPath",
+      "label": "qpilot 可执行文件路径（留空自动从 PATH 查找）",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "key": "cdpEndpoint",
+      "label": "默认 CDP 调试地址（选填，如 http://127.0.0.1:9222）",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "key": "eventSink",
+      "label": "卫星事件总线地址 QPILOT_EVENT_SINK（选填）",
+      "type": "string",
+      "default": ""
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "cli",
+      "name": "quiteer-pilot doctor"
+    },
+    {
+      "kind": "cli",
+      "name": "quiteer-pilot targets"
+    },
+    {
+      "kind": "cli",
+      "name": "quiteer-pilot inspect"
+    },
+    {
+      "kind": "cli",
+      "name": "quiteer-pilot events"
+    }
+  ]
+}

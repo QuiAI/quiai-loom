@@ -85,6 +85,7 @@ pub fn plugin_is_enabled(home: &Path, canonical_root: &str, id: &str) -> bool {
             | "lanhu-design"
             | "flutter-dart"
             | "web-electron-verify"
+            | "quiteer-pilot"
             | "dbhub"
             | "sentry-observability"
     );

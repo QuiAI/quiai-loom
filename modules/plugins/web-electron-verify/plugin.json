@@ -1,9 +1,9 @@
 {
   "manifestVersion": 1,
   "id": "web-electron-verify",
-  "name": "Web / Electron 验证",
+  "name": "Playwright 验收",
   "version": "0.5.0",
-  "description": "自动连接本机 Chromium 或 Electron 调试实例，将截图、控制台、网络错误和 DOM 保存到影子缓存。",
+  "description": "基于 Playwright CLI / Chrome DevTools MCP 自动化连接本机 Web 或 Electron 实例，抓取截图、控制台报错、网络异常与 DOM。",
   "category": "dev-diagnostics",
   "tags": [
     "web",

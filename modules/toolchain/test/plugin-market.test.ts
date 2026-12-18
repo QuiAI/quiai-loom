@@ -38,14 +38,14 @@ function fixture(t: TestContext) {
   return { root, project, config, cache, cacheBase, storage, workspace };
 }
 
-test('plugin_list exposes all twelve bundled plugins with three dev-ops entries', async t => {
+test('plugin_list exposes all thirteen bundled plugins with three dev-ops entries', async t => {
   const { workspace, config, project } = fixture(t);
   fs.writeFileSync(path.join(project, 'main.ts'), 'export {};');
   const response = await new PluginMarket(workspace, config).command({ command: 'plugin_list' });
   assert.ok(response.ok && Array.isArray(response.result));
   const ids = response.result.map(entry => entry.manifest.id);
   assert.equal(new Set(ids).size, ids.length);
-  assert.equal(ids.length, 12);
+  assert.equal(ids.length, 13);
   const devOps = response.result.filter(entry => entry.category === 'dev-ops');
   assert.deepEqual(devOps.map(entry => entry.manifest.id).sort(), ['git-safety', 'port-radar', 'sentry-observability']);
   const sentry = response.result.find(entry => entry.manifest.id === 'sentry-observability');
@@ -457,12 +457,13 @@ test('catalog recommends one descriptor for both Web and Flutter without writing
   assert.deepEqual(list.result.map(item => [item.manifest.id, item.matchedStacks]), [
     ['ai-harness', []], ['context7', ['node', 'vue', 'dart', 'flutter']], ['dbhub', []], ['fixture', ['vue', 'flutter']],
     ['flutter-dart', ['flutter']], ['frontend-diagnostics', ['frontend-diagnostics']], ['git-safety', []], ['graphify', ['vue', 'flutter']],
-    ['lanhu-design', []], ['port-radar', []], [FEISHU_PLUGIN_ID, []], ['sentry-observability', []], ['web-electron-verify', ['vue']],
+    ['lanhu-design', []], ['port-radar', []], ['quiteer-pilot', ['vue']], [FEISHU_PLUGIN_ID, []], ['sentry-observability', []], ['web-electron-verify', ['vue']],
   ]);
   assert.ok(list.result.every(item => item.category === item.manifest.category));
   assert.deepEqual(list.result.map(item => item.category), [
     'ai-knowledge', 'ai-knowledge', 'dev-diagnostics', 'dev-diagnostics', 'dev-diagnostics',
-    'dev-diagnostics', 'dev-ops', 'ai-knowledge', 'collaboration', 'dev-ops', 'collaboration', 'dev-ops', 'dev-diagnostics',
+    'dev-diagnostics', 'dev-ops', 'ai-knowledge', 'collaboration', 'dev-ops', 'dev-diagnostics',
+    'collaboration', 'dev-ops', 'dev-diagnostics',
   ]);
   const doctor = await market.command({ command: 'plugin_doctor', id: 'fixture' });
   assert.ok(!doctor.ok && doctor.incomplete && doctor.doctor?.checks[0].status === 'fail');

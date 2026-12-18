@@ -258,6 +258,23 @@ export class PluginMarket {
       this.reject('web-electron-verify', error);
     }
 
+    const qpilotManifest = new URL('../../../plugins/quiteer-pilot/plugin.json', import.meta.url);
+    try {
+      const manifest = parseLoomPluginManifest(readManifest(fileURLToPath(qpilotManifest)));
+      if (manifest.id !== 'quiteer-pilot') throw new Error('Built-in plugin ID mismatch.');
+      const entry = new URL('./src/doctor.mjs', qpilotManifest);
+      this.runtime.register(manifest, {
+        doctor: async ctx => {
+          const { doctor } = await loadPluginModule<{
+            doctor(config: PluginRuntimeContext['config'], options: { cwd: string; projectRoot: string; signal: AbortSignal }): Promise<PluginDoctorCheck[]>;
+          }>(entry);
+          return doctor(ctx.config, { cwd: ctx.cachePath, projectRoot: workspace.paths.projectRoot, signal: ctx.signal });
+        },
+      });
+    } catch (error) {
+      this.reject('quiteer-pilot', error);
+    }
+
     try {
       const manifest = parseLoomPluginManifest(readManifest(fileURLToPath(AI_HARNESS_MANIFEST)));
       if (manifest.id !== AI_HARNESS_ID) throw new Error('Built-in plugin ID mismatch.');
@@ -296,7 +313,7 @@ export class PluginMarket {
     }
 
     for (const { manifest } of this.runtime.list(new Set())) {
-      if (['graphify', 'context7', 'flutter-dart', 'web-electron-verify'].includes(manifest.id)) {
+      if (['graphify', 'context7', 'flutter-dart', 'web-electron-verify', 'quiteer-pilot'].includes(manifest.id)) {
         this.cli.set(manifest.id, {
           entry: fileURLToPath(new URL('../../../plugins/' + manifest.id + '/src/cli.mjs', import.meta.url)),
           commands: (manifest.capabilities ?? []).flatMap(cap => typeof cap !== 'string' && cap.kind === 'cli'

@@ -18,6 +18,7 @@ export function globalPluginMode(id: string): GlobalPluginMode {
     case 'quiteer-plugin-feishu-tables':
     case 'lanhu-design':
     case 'web-electron-verify':
+    case 'quiteer-pilot':
     case 'flutter-dart':
     case 'sentry-observability':
     case 'dbhub':
