@@ -54,6 +54,7 @@ export function WorkbenchPage() {
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
       <header className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] p-5 shadow-[var(--card-shadow)]">
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[var(--neon)]/60 to-transparent" />
         <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-[var(--neon-soft)] blur-2xl" />
         <div className="relative flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -146,13 +147,6 @@ export function WorkbenchPage() {
             </Link>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Link
-              to="/tools/quiteer-pilot"
-              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs hover:border-[var(--fg-muted)]"
-            >
-              <PluginIcon pluginId="quiteer-pilot" framed={false} className="h-3.5 w-3.5" />
-              <span>Quiteer Pilot</span>
-            </Link>
             {enabledPlugins.map((p) => (
               <Link
                 key={p.id}

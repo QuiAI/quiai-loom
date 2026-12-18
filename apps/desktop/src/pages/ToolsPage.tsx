@@ -66,20 +66,6 @@ export function ToolsPage() {
       {!projectRoot && <StateBanner kind="empty" message="请先在左侧选择工作区" />}
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <Link to="/tools/quiteer-pilot" aria-label="Quiteer Pilot (qpilot)">
-          <Card className="flex h-full items-start gap-3 transition hover:border-[var(--fg-muted)]">
-            <PluginIcon pluginId="quiteer-pilot" />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-sm font-medium">Quiteer Pilot (qpilot)</span>
-                <Badge tone="ok">external · #260</Badge>
-              </div>
-              <p className="mt-1 text-xs text-[var(--fg-muted)]">
-                单二进制原生 CDP 验收引擎：支持 repl 长连接、同源 iframe / Shadow DOM 与 qpilot.event.v1 卫星事件流
-              </p>
-            </div>
-          </Card>
-        </Link>
 
         {filtered.map((p) => (
           <Link key={p.id} to={`/tools/${encodeURIComponent(p.id)}`}>

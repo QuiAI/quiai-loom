@@ -6,7 +6,9 @@ export function callerDisplayName(caller: string): string {
   if (key === 'cursor') return 'Cursor';
   if (key === 'deepseek') return 'DeepSeek';
   if (key === 'desktop') return '桌面端';
+  if (key === 'hook-cli') return 'Git Hook';
   if (key === 'cli') return 'CLI';
+  if (key === 'unknown') return '其他';
   return caller || '未知来源';
 }
 

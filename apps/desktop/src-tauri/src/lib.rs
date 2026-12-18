@@ -134,6 +134,20 @@ async fn ipc_call(project_root: String, req: String) -> Result<String, String> {
     .map_err(|e| format!("IPC 异步任务失败: {}", e))?
 }
 
+async fn ipc_call_with_timeout(
+    project_root: String,
+    req: String,
+    timeout_ms: u64,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = daemon_manager::existing_project(&project_root)?;
+        let ep = resolve_workspace_endpoint(root, None);
+        shadow_core::ipc::send_ndjson_request_with_timeout(&ep.socket_path, &req, timeout_ms)
+    })
+    .await
+    .map_err(|e| format!("IPC 异步任务失败: {}", e))?
+}
+
 async fn workspace_archive_call(
     state: &ManagedDaemons,
     project_root: String,
@@ -217,7 +231,7 @@ async fn query_diagnostics(project_root: String, files: Vec<String>) -> Result<S
             encode_string_array(&files)
         )
     };
-    ipc_call(project_root, req).await
+    ipc_call_with_timeout(project_root, req, 15_000).await
 }
 
 #[tauri::command]
@@ -235,7 +249,7 @@ async fn trigger_lint(project_root: String, files: Vec<String>) -> Result<String
             encode_string_array(&files)
         )
     };
-    ipc_call(project_root, req).await
+    ipc_call_with_timeout(project_root, req, 60_000).await
 }
 
 #[tauri::command]

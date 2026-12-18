@@ -67,14 +67,14 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
   // Compute caller distribution (prefer daemon snapshot.byCaller, fallback to mergedEvents)
   const callerBreakdown = useMemo(() => {
     const counts = new Map<string, number>();
-    if (snapshot?.byCaller && Object.keys(snapshot.byCaller).length > 0) {
-      for (const [k, v] of Object.entries(snapshot.byCaller)) {
-        if (v > 0) counts.set(k, v);
-      }
-    } else {
+    if (mergedEvents.length > 0) {
       for (const e of mergedEvents) {
         const key = e.caller || 'unknown';
         counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    } else if (snapshot?.byCaller) {
+      for (const [k, v] of Object.entries(snapshot.byCaller)) {
+        if (v > 0) counts.set(k, v);
       }
     }
     const entries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
@@ -109,9 +109,9 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
     setPage(1);
   }, [callerFilter, toolFilter, timeFilter]);
 
-  const totalCalls = snapshot?.totalCalls ?? callerBreakdown.total;
+  const totalCalls = Math.max(snapshot?.totalCalls ?? 0, callerBreakdown.total, mergedEvents.length);
   const avgLatency =
-    snapshot?.avgLatencyMs ??
+    snapshot?.avgLatencyMs ||
     (mergedEvents.length > 0
       ? Math.round(
           mergedEvents.reduce((acc, e) => acc + (e.durationMs ?? 0), 0) / mergedEvents.length,

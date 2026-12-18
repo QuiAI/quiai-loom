@@ -80,11 +80,11 @@ export function AppShell() {
         <aside className="relative flex w-56 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--sidebar)] p-3 select-none">
           <div className="mb-3.5 flex items-center justify-between px-1">
             <div className="flex items-center gap-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-[#00e599] to-[#0ea5e9] text-[#041c13] shadow-[0_0_16px_rgba(0,229,153,0.35)]">
-                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
-                  <path d="M4 6h16M4 12h16M4 18h16M8 4v16M16 4v16" />
-                </svg>
-              </span>
+              <img
+                src={theme === 'dark' ? '/logo-dark.svg' : '/logo-light.svg'}
+                alt="Quiteer Loom"
+                className="h-7 w-7 shrink-0 rounded-lg shadow-xs"
+              />
               <div className="leading-none">
                 <div className="text-[13px] font-semibold tracking-tight">Quiteer Loom</div>
                 <div className="mt-0.5 font-mono text-[9px] uppercase tracking-widest text-[var(--neon)]">
