@@ -4,6 +4,14 @@ import { loadPluginModule } from './adapters.js';
 
 export const FRONTEND_DIAGNOSTICS_ID = 'frontend-diagnostics';
 export const FRONTEND_DIAGNOSTICS_MANIFEST = new URL('../../../plugins/frontend-diagnostics/plugin.json', import.meta.url);
+export const FRONTEND_LINT_ID = 'frontend-lint';
+export const FRONTEND_LINT_MANIFEST = new URL('../../../plugins/frontend-lint/plugin.json', import.meta.url);
+export const FRONTEND_TYPECHECK_ID = 'frontend-typecheck';
+export const FRONTEND_TYPECHECK_MANIFEST = new URL('../../../plugins/frontend-typecheck/plugin.json', import.meta.url);
+
+export function isFrontendDiagnosticPluginId(id?: string): boolean {
+  return id === FRONTEND_LINT_ID || id === FRONTEND_TYPECHECK_ID || id === FRONTEND_DIAGNOSTICS_ID;
+}
 
 export function loadFrontendDiagnostics() {
   return loadPluginModule<typeof import('../../../plugins/frontend-diagnostics/dist/index.js')>(

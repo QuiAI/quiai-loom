@@ -20,7 +20,7 @@ import { DiagnosticsStore } from '../diagnostics/store.js';
 import { IpcServer } from '../ipc/server.js';
 import { FEISHU_PLUGIN_ID, openWorkspaceFeishuTaskRequest } from '../plugins/feishu-adapter.js';
 import { PluginMarket, pluginFailure } from '../plugins/market.js';
-import { FRONTEND_DIAGNOSTICS_ID, isFrontendConfig, loadFrontendDiagnostics } from '../plugins/frontend-diagnostics-adapter.js';
+import { FRONTEND_LINT_ID, isFrontendConfig, isFrontendDiagnosticPluginId, loadFrontendDiagnostics } from '../plugins/frontend-diagnostics-adapter.js';
 import { TelemetryTracker } from '../telemetry/tracker.js';
 import { analyzeFileImpact } from '../tools/file-impact.js';
 import { checkIpcBridge } from '../tools/ipc-bridge.js';
@@ -220,7 +220,7 @@ export class ShadowToolchainDaemon {
     try {
       const settings = this.market.frontendSettings();
       if (!settings) return;
-      await this.market.runtime.execute(FRONTEND_DIAGNOSTICS_ID, 'start', 'daemon', async ctx => {
+      await this.market.runtime.execute(settings.ownerPluginId, 'start', 'daemon', async ctx => {
         const { FrontendDiagnostics, createDiagnosticsWorkspace } = await loadFrontendDiagnostics();
         ctx.signal.throwIfAborted();
         const workspace = createDiagnosticsWorkspace(this.workspace.paths.projectRoot, ctx.cachePath);
@@ -242,11 +242,9 @@ export class ShadowToolchainDaemon {
 
   private async stopIneligibleFrontend(): Promise<void> {
     if (!this.frontendDiagnostics) return;
-    const { status } = this.market.runtime.state(FRONTEND_DIAGNOSTICS_ID, 0);
-    if (status === 'disabled' || status === 'circuit_open') {
+    if (!this.market.frontendSettings()) {
       this.frontendDiagnostics.stop();
       this.frontendDiagnostics = undefined;
-      if (status === 'circuit_open') this.frontendError = 'Frontend diagnostics circuit is open.';
       await this.syncFrontendWatcher();
     }
   }
@@ -257,7 +255,7 @@ export class ShadowToolchainDaemon {
     let incomplete: PluginError | undefined;
     if (engine) {
       try {
-        return await this.market.runtime.execute(FRONTEND_DIAGNOSTICS_ID, 'lint', params.caller ?? 'cli', async ctx => {
+        return await this.market.runtime.execute(FRONTEND_LINT_ID, 'lint', params.caller ?? 'cli', async ctx => {
           const abort = () => engine.stop();
           ctx.signal.addEventListener('abort', abort, { once: true });
           try {
@@ -335,7 +333,7 @@ export class ShadowToolchainDaemon {
       try {
         const { id, command } = (raw ?? {}) as { id?: string; command?: string };
         if (command === 'desktop_data') return this.market.desktopData(id, (raw as { input: unknown }).input);
-        if (id !== FRONTEND_DIAGNOSTICS_ID || !DIAGNOSTICS_LIFECYCLE_COMMANDS.has(command ?? '')) {
+        if (!isFrontendDiagnosticPluginId(id) || !DIAGNOSTICS_LIFECYCLE_COMMANDS.has(command ?? '')) {
           const result = await this.market.command(raw);
           await this.stopIneligibleFrontend();
           return result;

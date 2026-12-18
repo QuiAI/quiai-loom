@@ -12,7 +12,7 @@ import { doctorFeishu, FEISHU_MANIFEST, FEISHU_PLUGIN_ID, runFeishuCommand } fro
 import { runPluginProcess } from './process.js';
 import { AI_HARNESS_ID, AI_HARNESS_MANIFEST, loadAiHarness } from './ai-harness-adapter.js';
 import {
-  FRONTEND_DIAGNOSTICS_ID, FRONTEND_DIAGNOSTICS_MANIFEST, hasFrontendConfig, isFrontendConfig, loadFrontendDiagnostics,
+  FRONTEND_DIAGNOSTICS_ID, FRONTEND_LINT_ID, FRONTEND_LINT_MANIFEST, FRONTEND_TYPECHECK_ID, FRONTEND_TYPECHECK_MANIFEST, hasFrontendConfig, isFrontendConfig, loadFrontendDiagnostics,
 } from './frontend-diagnostics-adapter.js';
 import { devopsManifest, doctorGitSafety, doctorPortRadar, GIT_SAFETY_ID, PORT_RADAR_ID, loadGitSafety } from './devops-adapter.js';
 import { desktopData } from './desktop-data.js';
@@ -67,7 +67,7 @@ function projectStacks(root: string, detectDbhubStacks?: typeof import('../../..
   for (let entry = pending.pop(); entry; entry = pending.pop()) {
     const children = fs.readdirSync(entry.dir, { withFileTypes: true });
     const files = new Set(children.filter((child) => child.isFile()).map((child) => child.name));
-    if ([...files].some(isFrontendConfig)) stacks.add(FRONTEND_DIAGNOSTICS_ID);
+    if ([...files].some(isFrontendConfig)) { stacks.add(FRONTEND_LINT_ID); stacks.add(FRONTEND_TYPECHECK_ID); }
     if (files.has('Cargo.toml')) stacks.add('rust');
     if (files.has('pubspec.yaml')) stacks.add('dart');
     if (files.has('pubspec.yaml') && /^\s+sdk:\s+flutter\s*$/m.test(fs.readFileSync(path.join(entry.dir, 'pubspec.yaml'), 'utf8'))) {
@@ -285,17 +285,39 @@ export class PluginMarket {
       this.reject(AI_HARNESS_ID, error);
     }
 
+    const defaultFrontend = frontend?.forceDefault || hasFrontendConfig(workspace.paths.projectRoot);
     try {
-      const manifest = parseLoomPluginManifest(readManifest(fileURLToPath(FRONTEND_DIAGNOSTICS_MANIFEST)));
-      if (manifest.id !== FRONTEND_DIAGNOSTICS_ID) throw new Error('Built-in plugin ID mismatch.');
+      const manifest = parseLoomPluginManifest(readManifest(fileURLToPath(FRONTEND_LINT_MANIFEST)));
+      if (manifest.id !== FRONTEND_LINT_ID) throw new Error('Built-in plugin ID mismatch.');
       this.runtime.register(manifest, {
         doctor: async () => {
           await loadFrontendDiagnostics();
-          return frontend?.doctor() ?? [{ key: 'runtime', label: 'Frontend diagnostics', status: 'warn', detail: 'No diagnostic session is running.' }];
+          const all = frontend?.doctor() ?? [];
+          const lintChecks = all.filter(c => /lint|oxlint/i.test(`${c.key} ${c.label}`));
+          return lintChecks.length > 0
+            ? lintChecks
+            : [{ key: 'oxlint', label: 'Oxlint 代码检查', status: all.length ? 'pass' : 'warn', detail: all.length ? 'Oxlint 引擎已就绪。' : '当前未运行 Lint 会话。' }];
         },
-      }, frontend?.forceDefault || hasFrontendConfig(workspace.paths.projectRoot));
+      }, defaultFrontend);
     } catch (error) {
-      this.reject(FRONTEND_DIAGNOSTICS_ID, error);
+      this.reject(FRONTEND_LINT_ID, error);
+    }
+
+    try {
+      const manifest = parseLoomPluginManifest(readManifest(fileURLToPath(FRONTEND_TYPECHECK_MANIFEST)));
+      if (manifest.id !== FRONTEND_TYPECHECK_ID) throw new Error('Built-in plugin ID mismatch.');
+      this.runtime.register(manifest, {
+        doctor: async () => {
+          await loadFrontendDiagnostics();
+          const all = frontend?.doctor() ?? [];
+          const tcChecks = all.filter(c => /type|ts|vue/i.test(`${c.key} ${c.label}`));
+          return tcChecks.length > 0
+            ? tcChecks
+            : [{ key: 'typecheck', label: 'TypeScript / Vue 类型检查', status: all.length ? 'pass' : 'warn', detail: all.length ? '类型检查引擎已就绪。' : '当前未运行类型检查会话。' }];
+        },
+      }, defaultFrontend);
+    } catch (error) {
+      this.reject(FRONTEND_TYPECHECK_ID, error);
     }
 
     const devopsPlugins = [
@@ -450,11 +472,19 @@ export class PluginMarket {
   }
 
   frontendSettings() {
-    if (!this.runtime.has(FRONTEND_DIAGNOSTICS_ID)) return;
-    const { status } = this.runtime.state(FRONTEND_DIAGNOSTICS_ID, 0);
-    if (status === 'disabled' || status === 'circuit_open') return;
+    const isActive = (id: string) => {
+      if (!this.runtime.has(id)) return false;
+      const { status } = this.runtime.state(id, 0);
+      return status !== 'disabled' && status !== 'circuit_open';
+    };
+    const lintEnabled = isActive(FRONTEND_LINT_ID);
+    const typecheckEnabled = isActive(FRONTEND_TYPECHECK_ID);
+    if (!lintEnabled && !typecheckEnabled) return;
     return {
-      config: this.runtime.configGet(FRONTEND_DIAGNOSTICS_ID).values,
+      lintEnabled,
+      typecheckEnabled,
+      ownerPluginId: lintEnabled ? FRONTEND_LINT_ID : FRONTEND_TYPECHECK_ID,
+      config: { lintEnabled, typecheckEnabled },
     };
   }
 

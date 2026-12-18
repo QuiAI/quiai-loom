@@ -31,9 +31,8 @@ function inferPluginId(ev: TelemetryEventItem): string | null {
     if (detail.includes('feishu')) return 'quiteer-plugin-feishu-tables';
     return 'lanhu-design';
   }
-  if (tool === 'get_diagnostics' || tool === 'trigger_lint' || tool === 'check_ipc_bridge') {
-    return 'frontend-diagnostics';
-  }
+  if (tool === 'trigger_lint') return 'frontend-lint';
+  if (tool === 'get_diagnostics' || tool === 'check_ipc_bridge') return 'frontend-typecheck';
   if (tool === 'create_snapshot' || tool === 'list_file_locks' || tool === 'release_file_locks' || tool === 'scan_branch_overlaps') {
     return 'git-safety';
   }
