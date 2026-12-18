@@ -46,6 +46,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAppStore } from '@/stores/useAppStore';
@@ -66,6 +74,22 @@ const SCHEDULE_PRESETS = [
   { label: '1 小时', minutes: 60 },
   { label: '4 小时', minutes: 240 },
 ];
+
+function formatRelativeAge(ts?: number): string {
+  if (!ts) return '未缓存';
+  const diff = Date.now() - ts;
+  if (diff < 60_000) return '刚刚';
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 60) return `${mins}分钟前`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}小时前`;
+  const days = Math.floor(hours / 24);
+  return `${days}天前`;
+}
+
+function isOlderThan24h(ts?: number): boolean {
+  return Boolean(ts && Date.now() - ts > 24 * 3_600_000);
+}
 
 function detectKind(url: string, explicit?: string): string {
   if (explicit && explicit !== 'custom') return explicit;
@@ -112,7 +136,7 @@ export function LanhuLibraryPage() {
   const [globalSources, setGlobalSources] = useState<LibrarySourceEntry[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const [kindFilter, setKindFilter] = useState<'all' | 'lanhu' | 'feishu' | 'other'>('all');
+  const [kindFilter, setKindFilter] = useState<'all' | 'lanhu' | 'feishu' | 'api-doc' | 'other'>('all');
   const [selectedKey, setSelectedKey] = useState('');
   const [showManageSources, setShowManageSources] = useState(false);
   const [sourceSearch, setSourceSearch] = useState('');
@@ -139,6 +163,7 @@ export function LanhuLibraryPage() {
   const [previewPage, setPreviewPage] = useState<LanhuCachedPage | null>(null);
   const [docText, setDocText] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [refreshingPageUrl, setRefreshingPageUrl] = useState<string | null>(null);
   const docInFlightRef = useRef(false);
   const [previewTab, setPreviewTab] = useState<'both' | 'image' | 'text'>('both');
 
@@ -148,6 +173,8 @@ export function LanhuLibraryPage() {
   const [schedEnabled, setSchedEnabled] = useState(false);
   const [schedMinutes, setSchedMinutes] = useState(60);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const [removeConfirmAlias, setRemoveConfirmAlias] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   const allSources = useMemo<UnifiedSource[]>(
     () => [
@@ -163,7 +190,8 @@ export function LanhuLibraryPage() {
       const k = sourceKind(s);
       if (kindFilter === 'lanhu' && k !== 'lanhu') return false;
       if (kindFilter === 'feishu' && !k.includes('feishu')) return false;
-      if (kindFilter === 'other' && (k === 'lanhu' || k.includes('feishu'))) return false;
+      if (kindFilter === 'api-doc' && k !== 'api-doc') return false;
+      if (kindFilter === 'other' && (k === 'lanhu' || k.includes('feishu') || k === 'api-doc')) return false;
       if (!q) return true;
       return `${sourceTitle(s)} ${sourceUrl(s)} ${k}`.toLowerCase().includes(q);
     });
@@ -306,14 +334,19 @@ export function LanhuLibraryPage() {
     };
   }, [activeSource?.key, isLanhu]);
 
-  // Poll queue every 3s while running
+  // Poll queue every 2.5s while running, and refresh active page once done
   useEffect(() => {
     if (!queue?.running || !activeSource || !isLanhu) return;
     const timer = window.setInterval(() => {
-      void runLanhuOp('get', undefined, true);
-    }, 3000);
+      void runLanhuOp('get', undefined, true).then((res) => {
+        if (res && !res.queue?.running && activePageUrl) {
+          void runLanhuOp('page', { pageUrl: activePageUrl }, true);
+          setRefreshingPageUrl(null);
+        }
+      });
+    }, 2500);
     return () => window.clearInterval(timer);
-  }, [queue?.running, activeSource, isLanhu, runLanhuOp]);
+  }, [queue?.running, activeSource, isLanhu, activePageUrl, runLanhuOp]);
 
   const handleAddSource = async () => {
     if (!projectRoot) {
@@ -348,15 +381,23 @@ export function LanhuLibraryPage() {
     }
   };
 
-  const handleRemoveSource = async (alias: string) => {
+  const handleRemoveSource = (alias: string) => {
     if (!projectRoot) return;
-    if (!window.confirm(`确认移除资料源「${alias}」？`)) return;
+    setRemoveConfirmAlias(alias);
+  };
+
+  const confirmRemoveSource = async () => {
+    if (!projectRoot || !removeConfirmAlias || removing) return;
+    setRemoving(true);
     try {
-      await sourcesBridge.removeSource(projectRoot, alias);
-      toast.success(`已移除资料源：${alias}`);
+      await sourcesBridge.removeSource(projectRoot, removeConfirmAlias);
+      toast.success(`已移除资料源：${removeConfirmAlias}`);
+      setRemoveConfirmAlias(null);
       await loadSources();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRemoving(false);
     }
   };
 
@@ -395,6 +436,20 @@ export function LanhuLibraryPage() {
   const syncedCount = useMemo(() => (catalog?.pages ?? []).filter((p) => Boolean(p.syncedAt)).length, [catalog]);
   const failedList = catalog?.failedPages ?? queue?.failedPages ?? [];
 
+  const handleRefreshSinglePage = async (url: string) => {
+    setRefreshingPageUrl(url);
+    try {
+      const res = await runLanhuOp('enqueue-refresh', { selectedUrls: [url] });
+      if (!res?.queue?.running) {
+        await runLanhuOp('page', { pageUrl: url }, true);
+        setRefreshingPageUrl(null);
+      }
+      // If queue is running, the 2.5s queue poller will refresh activePageUrl and clear refreshingPageUrl on completion.
+    } catch {
+      setRefreshingPageUrl(null);
+    }
+  };
+
   const toggleUrl = (url: string) => {
     setCheckedUrls((prev) => (prev.includes(url) ? prev.filter((u) => u !== url) : [...prev, url]));
   };
@@ -425,6 +480,7 @@ export function LanhuLibraryPage() {
                 ['all', '全部'],
                 ['lanhu', '蓝湖'],
                 ['feishu', '飞书'],
+                ['api-doc', '接口文档'],
                 ['other', '其他'],
               ] as const
             ).map(([k, label]) => (
@@ -450,7 +506,7 @@ export function LanhuLibraryPage() {
             <SelectContent>
               {filteredSources.map((s) => (
                 <SelectItem key={s.key} value={s.key}>
-                  [{sourceKind(s) === 'lanhu' ? '蓝湖' : sourceKind(s)}] {sourceTitle(s)}
+                  [{sourceKind(s) === 'lanhu' ? '蓝湖' : sourceKind(s) === 'api-doc' ? '接口文档' : sourceKind(s).includes('feishu') ? '飞书' : sourceKind(s)}] {sourceTitle(s)}
                   {s.scope === 'global' ? ' (全局)' : ''}
                 </SelectItem>
               ))}
@@ -776,7 +832,7 @@ export function LanhuLibraryPage() {
                       : 'bg-[var(--surface)] text-[var(--fg-muted)]'
                   }`}
                 >
-                  历史 ({catalog?.history?.length ?? 0})
+                  已下线缓存 ({catalog?.history?.length ?? 0})
                 </button>
               </div>
               <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-[var(--fg-muted)]">
@@ -795,9 +851,15 @@ export function LanhuLibraryPage() {
               />
             </div>
 
-            <div className="flex items-center justify-between text-[11px] text-[var(--fg-muted)]">
-              <span>已缓存 {syncedCount}/{catalog?.pages.length ?? 0} · {pageGroups.length} 分组</span>
-              <div className="flex items-center gap-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--fg-muted)]">
+              <span
+                className={`truncate ${isOlderThan24h(catalog?.updatedAt) ? 'text-amber-600 dark:text-amber-400 font-medium' : ''}`}
+                title={catalog?.updatedAt ? `目录上次同步：${new Date(catalog.updatedAt).toLocaleString()}` : '尚未同步目录'}
+              >
+                目录同步于：{catalog?.updatedAt ? formatRelativeAge(catalog.updatedAt) : '未同步'} · 缓存 {syncedCount}/{catalog?.pages.length ?? 0}
+              </span>
+              {catalogTab === 'current' && (
+              <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setCheckedUrls(filteredPages.map((p) => p.url))}
@@ -820,6 +882,7 @@ export function LanhuLibraryPage() {
                   清空
                 </button>
               </div>
+              )}
             </div>
 
             {queue?.running && (
@@ -864,6 +927,12 @@ export function LanhuLibraryPage() {
               </div>
             )}
 
+            {catalogTab === 'history' && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/8 px-2.5 py-2 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+                以下页面在最新一次蓝湖目录同步中已移除或改链，仅保留本地旧缓存供对照，不可再次拉取。
+              </div>
+            )}
+
             {/* Collapsible Folder Tree */}
             <div className="min-h-0 flex-1 space-y-1.5 overflow-auto pr-0.5">
               {pageGroups.length === 0 ? (
@@ -883,12 +952,14 @@ export function LanhuLibraryPage() {
                         }
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                          <input
-                            type="checkbox"
-                            checked={allGroupChecked}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={() => toggleGroupSelection(group)}
-                          />
+                          {catalogTab === 'current' && (
+                            <input
+                              type="checkbox"
+                              checked={allGroupChecked}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() => toggleGroupSelection(group)}
+                            />
+                          )}
                           {collapsed ? (
                             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                           ) : (
@@ -923,20 +994,36 @@ export function LanhuLibraryPage() {
                                 }`}
                               >
                                 <div className="flex min-w-0 flex-1 items-center gap-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={checkedUrls.includes(p.url)}
-                                    onClick={(e) => e.stopPropagation()}
-                                    onChange={() => toggleUrl(p.url)}
-                                  />
+                                  {catalogTab === 'current' && (
+                                    <input
+                                      type="checkbox"
+                                      checked={checkedUrls.includes(p.url)}
+                                      onClick={(e) => e.stopPropagation()}
+                                      onChange={() => toggleUrl(p.url)}
+                                    />
+                                  )}
                                   <span className="truncate" title={p.title}>
                                     {leafTitle}
                                   </span>
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1">
                                   {p.blank && <Badge tone="warning">空白</Badge>}
-                                  {p.stale && <Badge tone="warning">旧</Badge>}
-                                  {p.syncedAt && !p.stale && <CheckCheck className="h-3.5 w-3.5 text-[var(--ok-fg)]" />}
+                                  {p.stale ? (
+                                    <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">待更新</span>
+                                  ) : p.syncedAt ? (
+                                    <span
+                                      className={`text-[10px] tabular-nums ${
+                                        isOlderThan24h(p.syncedAt)
+                                          ? 'text-amber-600 dark:text-amber-400'
+                                          : 'text-[var(--ok-fg)]'
+                                      }`}
+                                      title={`缓存于 ${new Date(p.syncedAt).toLocaleString()}`}
+                                    >
+                                      {formatRelativeAge(p.syncedAt)}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] text-[var(--fg-muted)]/60">未缓存</span>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -959,8 +1046,11 @@ export function LanhuLibraryPage() {
                     <div className="truncate text-sm font-semibold" title={previewPage.title}>
                       {previewPage.title}
                     </div>
-                    <div className="text-[11px] text-[var(--fg-muted)]">
-                      缓存时间：{new Date(previewPage.at).toLocaleString()}
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--fg-muted)]">
+                      <Badge tone={isOlderThan24h(previewPage.at) ? 'warning' : 'ok'}>
+                        {formatRelativeAge(previewPage.at)}更新
+                      </Badge>
+                      <span>{new Date(previewPage.at).toLocaleString()}</span>
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -986,6 +1076,21 @@ export function LanhuLibraryPage() {
                         </button>
                       ))}
                     </div>
+                    {catalogTab === 'current' && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        className="whitespace-nowrap"
+                        disabled={busyAction !== null || refreshingPageUrl === previewPage.url}
+                        onClick={() => void handleRefreshSinglePage(previewPage.url)}
+                        title="只强制重新拉取当前这一页的最新截图和正文"
+                      >
+                        <RotateCw
+                          className={`h-3 w-3 ${refreshingPageUrl === previewPage.url ? 'animate-spin' : ''}`}
+                        />
+                        {refreshingPageUrl === previewPage.url ? '拉取中…' : '刷新此页'}
+                      </Button>
+                    )}
                     {previewPage.screenshotPath && (
                       <Button
                         variant="outline"
@@ -1109,6 +1214,26 @@ export function LanhuLibraryPage() {
           )}
         </Card>
       )}
+
+            {/* Confirm Remove Source Dialog */}
+      <Dialog open={Boolean(removeConfirmAlias)} onOpenChange={(next) => !next && !removing && setRemoveConfirmAlias(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>确认移除资料源</DialogTitle>
+            <DialogDescription>
+              将从当前工作区移除资料源「{removeConfirmAlias}」，本地已生成的对话记录不受影响。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" size="sm" disabled={removing} onClick={() => setRemoveConfirmAlias(null)}>
+              取消
+            </Button>
+            <Button variant="destructive" size="sm" disabled={removing} onClick={() => void confirmRemoveSource()}>
+              {removing ? '移除中…' : '确认移除'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Fullscreen Lightbox */}
       {lightboxSrc && (
