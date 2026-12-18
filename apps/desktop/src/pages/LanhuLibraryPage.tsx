@@ -169,7 +169,17 @@ export function LanhuLibraryPage() {
     });
   }, [allSources, kindFilter, sourceSearch]);
 
-  const activeSource = allSources.find((s) => s.key === selectedKey) ?? null;
+  useEffect(() => {
+    if (filteredSources.length === 0) {
+      if (selectedKey !== '') setSelectedKey('');
+      return;
+    }
+    if (!filteredSources.some((s) => s.key === selectedKey)) {
+      setSelectedKey(filteredSources[0].key);
+    }
+  }, [filteredSources, selectedKey]);
+
+  const activeSource = filteredSources.find((s) => s.key === selectedKey) ?? null;
   const isLanhu = Boolean(activeSource && sourceKind(activeSource) === 'lanhu');
 
   const loadSources = useCallback(async () => {
@@ -439,14 +449,6 @@ export function LanhuLibraryPage() {
               ))}
             </SelectContent>
           </Select>
-
-          {isLanhu && (
-            <Badge tone="ok" >
-              <span className="whitespace-nowrap">
-                {syncedCount}/{catalog?.pages.length ?? 0} 已缓存
-              </span>
-            </Badge>
-          )}
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -787,7 +789,7 @@ export function LanhuLibraryPage() {
             </div>
 
             <div className="flex items-center justify-between text-[11px] text-[var(--fg-muted)]">
-              <span>共 {filteredPages.length} 页 · {pageGroups.length} 分组</span>
+              <span>已缓存 {syncedCount}/{catalog?.pages.length ?? 0} · {pageGroups.length} 分组</span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
