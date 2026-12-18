@@ -4,16 +4,18 @@ import {
   Activity,
   BookOpen,
   CheckSquare,
-  FolderOpen,
+  FolderPlus,
+  History,
   LayoutGrid,
+  MessageSquare,
   Moon,
   RefreshCw,
   Settings,
+  Sparkles,
   Sun,
   Wrench,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { bridge } from '@/bridge/tauri';
 import { Button } from '@/components/ui/primitives';
 import { cn } from '@/lib/utils';
 import { useAppStore } from '@/stores/useAppStore';
@@ -22,52 +24,82 @@ const NAV = [
   { to: '/', label: '工作台', icon: LayoutGrid },
   { to: '/todos', label: '待办', icon: CheckSquare },
   { to: '/library', label: '资料', icon: BookOpen },
+  { to: '/skills', label: '技能', icon: Sparkles },
+  { to: '/feishu', label: '飞书', icon: MessageSquare },
+  { to: '/history', label: '历史', icon: History },
   { to: '/tools', label: '工具', icon: Wrench },
   { to: '/monitor', label: '监控', icon: Activity },
 ];
 
 export function AppShell() {
-  const { theme, toggleTheme, workspaceName, projectRoot, daemon, init, refreshAll, setWorkspace } =
-    useAppStore();
+  const {
+    theme,
+    toggleTheme,
+    workspaces,
+    activeWorkspaceId,
+    daemon,
+    init,
+    refreshAll,
+    selectWorkspace,
+    addWorkspace,
+  } = useAppStore();
 
   useEffect(() => {
     document.getElementById('desktop-startup')?.dispatchEvent(new Event('startup-ready'));
     void init();
   }, [init]);
 
-  const handlePickWorkspace = async () => {
+  const handleAddWorkspace = async () => {
     try {
-      const dir = await bridge.pickWorkspaceDirectory(projectRoot);
-      if (dir) {
-        const name = dir.split(/[\/]/).filter(Boolean).pop() ?? dir;
-        setWorkspace(name, dir);
-        toast.success(`已切换工作区：${name}`);
-      }
+      const added = await addWorkspace();
+      if (added) toast.success(`已切换工作区：${added.name}`);
     } catch (err) {
-      toast.error(`切换工作区失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`添加工作区失败：${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
   return (
     <div className="flex h-screen flex-col bg-[var(--bg)] text-[var(--fg)]">
       <div className="flex min-h-0 flex-1">
-        <aside className="flex w-52 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface)] p-3">
+        <aside className="flex w-56 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface)] p-3">
           <div className="mb-3 flex items-center justify-between px-1">
-            <span className="text-sm font-semibold tracking-tight">Quiteer Loom</span>
+            <div className="flex items-center gap-2">
+              <svg className="h-4 w-4 text-[var(--fg)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M4 6h16M4 12h16M4 18h16M8 4v16M16 4v16" />
+              </svg>
+              <span className="text-sm font-semibold tracking-tight">Quiteer Loom</span>
+            </div>
             <Button variant="ghost" className="h-7 w-7 p-0" onClick={toggleTheme} title="切换主题">
               {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </Button>
           </div>
 
-          <Button
-            variant="outline"
-            className="mb-3 justify-start truncate text-xs"
-            onClick={handlePickWorkspace}
-            title={workspaceName}
-          >
-            <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{workspaceName}</span>
-          </Button>
+          <div className="mb-3 flex items-center gap-1">
+            <select
+              aria-label="切换工作区"
+              value={activeWorkspaceId ?? ''}
+              onChange={(e) => {
+                const ws = workspaces.find((w) => w.id === e.target.value);
+                if (ws) selectWorkspace(ws);
+              }}
+              className="h-8 min-w-0 flex-1 truncate rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--fg)] outline-none"
+            >
+              {workspaces.length === 0 && <option value="">未选择工作区</option>}
+              {workspaces.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+            <Button
+              variant="outline"
+              className="h-8 w-8 shrink-0 p-0"
+              onClick={() => void handleAddWorkspace()}
+              title="添加工作区目录"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+            </Button>
+          </div>
 
           <nav className="flex flex-1 flex-col gap-1">
             {NAV.map(({ to, label, icon: Icon }) => (
@@ -119,11 +151,11 @@ export function AppShell() {
               {daemon.data.online ? '在线' : '离线'} {daemon.data.version ?? ''}
             </span>
           )}
+          {daemon.status === 'empty' && <span>{daemon.message ?? '未选择工作区'}</span>}
           {daemon.status === 'error' && (
             <span className="text-[var(--danger-fg)]">读取失败（{daemon.error}）</span>
           )}
-          {daemon.status === 'idle' && <span>未选择工作区</span>}
-          {daemon.status === 'loading' && <span>检测中...</span>}
+          {(daemon.status === 'idle' || daemon.status === 'loading') && <span>检测中...</span>}
         </div>
         <button
           className="inline-flex items-center gap-1 hover:text-[var(--fg)] cursor-pointer"

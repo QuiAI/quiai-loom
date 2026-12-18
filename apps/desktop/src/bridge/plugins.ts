@@ -1,0 +1,147 @@
+import { invoke } from '@tauri-apps/api/core';
+import type { AsyncState } from './types';
+
+function errText(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (err && typeof err === 'object') {
+    const o = err as Record<string, unknown>;
+    if (typeof o.message === 'string') return o.message;
+    if (typeof o.error === 'string') return o.error;
+  }
+  return typeof err === 'string' ? err : JSON.stringify(err);
+}
+
+export interface MarketplacePlugin {
+  id: string;
+  name: string;
+  version?: string;
+  category?: string;
+  description?: string;
+  enabled: boolean;
+  recommended: boolean;
+  runtimeMode?: string;
+  status?: string;
+  matchedStacks: string[];
+}
+
+function unwrapResult(raw: unknown): Record<string, unknown> {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  if (obj.ok === false) {
+    throw new Error(errText(obj.error ?? obj.message ?? obj));
+  }
+  if (obj.result && typeof obj.result === 'object') {
+    return obj.result as Record<string, unknown>;
+  }
+  return obj;
+}
+
+export const pluginsBridge = {
+  async list(projectRoot: string): Promise<AsyncState<MarketplacePlugin[]>> {
+    try {
+      const raw = await invoke<unknown>('plugin_list', { projectRoot });
+      const res = unwrapResult(raw);
+      const items = Array.isArray(res)
+        ? res
+        : Array.isArray(res.plugins)
+          ? res.plugins
+          : Array.isArray(res.items)
+            ? res.items
+            : Array.isArray(raw)
+              ? raw
+              : null;
+      if (!items) return { status: 'error', error: '插件列表返回结构无效' };
+      if (items.length === 0) return { status: 'empty', message: '暂无可用插件' };
+      return {
+        status: 'ready',
+        data: items.map((entry, idx) => {
+          const r = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+          const m = (r.manifest && typeof r.manifest === 'object' ? r.manifest : r) as Record<
+            string,
+            unknown
+          >;
+          const st = (r.state && typeof r.state === 'object' ? r.state : {}) as Record<
+            string,
+            unknown
+          >;
+          return {
+            id: String(m.id ?? r.id ?? `plugin-${idx}`),
+            name: String(m.displayName ?? m.name ?? m.id ?? 'Unknown'),
+            version: typeof m.version === 'string' ? m.version : undefined,
+            category: typeof m.category === 'string' ? m.category : undefined,
+            description: typeof m.description === 'string' ? m.description : undefined,
+            enabled: Boolean(r.enabled ?? true),
+            recommended: Boolean(r.recommended ?? false),
+            runtimeMode: typeof m.runtimeMode === 'string' ? m.runtimeMode : undefined,
+            status: typeof st.status === 'string' ? st.status : undefined,
+            matchedStacks: Array.isArray(r.matchedStacks)
+              ? r.matchedStacks.map(String)
+              : [],
+          };
+        }),
+      };
+    } catch (err) {
+      return { status: 'error', error: errText(err) };
+    }
+  },
+
+  async setEnabled(projectRoot: string, id: string, enable: boolean): Promise<void> {
+    const cmd = enable ? 'plugin_enable' : 'plugin_disable';
+    const raw = await invoke<unknown>(cmd, { projectRoot, id });
+    unwrapResult(raw);
+  },
+
+  async doctor(projectRoot: string, id: string): Promise<Record<string, unknown>> {
+    return unwrapResult(await invoke<unknown>('plugin_doctor', { projectRoot, id }));
+  },
+
+  async configGet(projectRoot: string, id: string): Promise<Record<string, unknown>> {
+    return unwrapResult(await invoke<unknown>('plugin_config_get', { projectRoot, id }));
+  },
+
+  async configSet(
+    projectRoot: string,
+    id: string,
+    key: string,
+    value: unknown,
+  ): Promise<Record<string, unknown>> {
+    return unwrapResult(await invoke<unknown>('plugin_config_set', { projectRoot, id, key, value }));
+  },
+
+  async logs(projectRoot: string, id: string): Promise<Record<string, unknown>> {
+    return unwrapResult(await invoke<unknown>('plugin_logs', { projectRoot, id }));
+  },
+
+  async restart(projectRoot: string, id: string): Promise<void> {
+    unwrapResult(await invoke<unknown>('plugin_restart', { projectRoot, id }));
+  },
+
+  async recover(projectRoot: string, id: string): Promise<void> {
+    unwrapResult(await invoke<unknown>('plugin_recover', { projectRoot, id }));
+  },
+
+  async clearCache(projectRoot: string, id: string): Promise<void> {
+    unwrapResult(await invoke<unknown>('plugin_cache_clear', { projectRoot, id }));
+  },
+
+  async pluginData<T = Record<string, unknown>>(
+    projectRoot: string,
+    id: string,
+    input: Record<string, unknown>,
+  ): Promise<T> {
+    const raw = await invoke<unknown>('plugin_data', { projectRoot, id, input });
+    return unwrapResult(raw) as T;
+  },
+
+  async sentryAction<T = Record<string, unknown>>(
+    projectRoot: string,
+    action: string,
+    input?: Record<string, unknown>,
+  ): Promise<T> {
+    const raw = await invoke<unknown>('plugin_sentry', {
+      projectRoot,
+      action,
+      input: input ?? null,
+    });
+    return unwrapResult(raw) as T;
+  },
+};

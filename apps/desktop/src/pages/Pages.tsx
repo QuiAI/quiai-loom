@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Check, ExternalLink, Play, Plus, RefreshCw, Square, Terminal, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { bridge } from '@/bridge/tauri';
@@ -166,7 +166,7 @@ export function WorkbenchPage() {
               <Card className="h-full transition-colors hover:border-[var(--fg-muted)]">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium">{p.name}</span>
-                  <Badge tone={p.enabled ? 'ok' : 'neutral'}>{p.enabled === undefined ? '未读取状态' : p.enabled ? '已启用' : '已停用'}</Badge>
+                  <Badge tone={p.enabled ? 'ok' : 'neutral'}>{p.enabled ? '已启用' : '已停用'}</Badge>
                 </div>
                 <p className="mt-1.5 text-xs text-[var(--fg-muted)]">{p.description ?? p.id}</p>
               </Card>
@@ -444,13 +444,24 @@ export function LibraryPage() {
 }
 
 export function ToolsPage() {
-  const { plugins } = useAppStore();
+  const { plugins, projectRoot } = useAppStore();
+  const enabledCount = plugins.status === 'ready' ? plugins.data.filter((p) => p.enabled).length : 0;
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
-      <h1 className="text-lg font-semibold">工具与外部插件</h1>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-lg font-semibold">工具与插件</h1>
+          <p className="text-xs text-[var(--fg-muted)]">
+            {plugins.status === 'ready'
+              ? `${plugins.data.length} 个插件 · ${enabledCount} 个已启用`
+              : '插件市场与外部工具'}
+          </p>
+        </div>
+      </div>
+      {!projectRoot && <StateBanner kind="empty" message="请先在左侧选择工作区" />}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <Link to="/tools/quiteer-pilot" aria-label="Quiteer Pilot (qpilot)">
-          <Card className="hover:border-[var(--fg-muted)]">
+          <Card className="h-full hover:border-[var(--fg-muted)]">
             <div className="flex items-center justify-between">
               <span className="text-sm font-medium">Quiteer Pilot (qpilot)</span>
               <Badge tone="ok">external · #260</Badge>
@@ -463,48 +474,22 @@ export function ToolsPage() {
         {plugins.status === 'ready' &&
           plugins.data.map((p) => (
             <Link key={p.id} to={`/tools/${p.id}`}>
-              <Card className="hover:border-[var(--fg-muted)]">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium">{p.name}</span>
-                  <Badge>{p.tier}</Badge>
+              <Card className="h-full hover:border-[var(--fg-muted)]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-sm font-medium">{p.name}</span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {p.category && <Badge>{p.category}</Badge>}
+                    <Badge tone={p.enabled ? 'ok' : 'neutral'}>{p.enabled ? '已启用' : '已停用'}</Badge>
+                  </div>
                 </div>
                 <p className="mt-1 text-xs text-[var(--fg-muted)]">{p.description ?? p.id}</p>
               </Card>
             </Link>
           ))}
       </div>
-      {plugins.status === 'loading' && <StateBanner kind="loading" message="扫描外部插件..." />}
-      {plugins.status === 'error' && <StateBanner kind="error" message={`插件扫描失败：${plugins.error}`} />}
-    </div>
-  );
-}
-
-export function PluginDetailPage() {
-  const { id } = useParams();
-  const { plugins } = useAppStore();
-  const item = plugins.status === 'ready' ? plugins.data.find((p) => p.id === id) : undefined;
-  const isPilot = id === 'quiteer-pilot';
-
-  return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">插件详情：{isPilot ? 'Quiteer Pilot (qpilot)' : (item?.name ?? id)}</h1>
-        <Badge>{isPilot ? 'v0.4.0+' : (item?.version ?? 'external')}</Badge>
-      </div>
-      <Card className="flex flex-col gap-3 text-xs text-[var(--fg-muted)]">
-        {isPilot ? (
-          <>
-            <p>外部单二进制 CDP 验收引擎，通过标准 CLI JSON / NDJSON 协议零侵入接入 Loom（#260）：</p>
-            <pre className="rounded bg-[var(--bg)] p-3 font-mono text-[11px] text-[var(--fg)]">
-{`qpilot doctor --json
-qpilot upgrade --with-skill --json
-qpilot events   # 订阅 qpilot.event.v1 实时验收事件流`}
-            </pre>
-          </>
-        ) : (
-          <p>{item?.description ?? `通过标准路由 shadow-check plugin run ${id} <action> --json 调用。`}</p>
-        )}
-      </Card>
+      {plugins.status === 'loading' && <StateBanner kind="loading" message="读取插件市场..." />}
+      {plugins.status === 'empty' && <StateBanner kind="empty" message={plugins.message ?? '暂无可用插件'} />}
+      {plugins.status === 'error' && <StateBanner kind="error" message={`插件读取失败：${plugins.error}`} />}
     </div>
   );
 }

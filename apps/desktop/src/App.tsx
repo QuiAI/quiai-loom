@@ -1,10 +1,13 @@
 import { HashRouter, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AppShell } from '@/layout/AppShell';
+import { FeishuPage } from '@/pages/FeishuPage';
+import { HistoryPage } from '@/pages/HistoryPage';
+import { LanhuLibraryPage } from '@/pages/LanhuLibraryPage';
+import { PluginDetailPage } from '@/pages/PluginDetailPage';
+import { SkillsPage } from '@/pages/SkillsPage';
 import {
-  LibraryPage,
   MonitorPage,
-  PluginDetailPage,
   SettingsPage,
   TodosPage,
   ToolsPage,
@@ -18,7 +21,10 @@ export function App() {
         <Route element={<AppShell />}>
           <Route path="/" element={<WorkbenchPage />} />
           <Route path="/todos" element={<TodosPage />} />
-          <Route path="/library" element={<LibraryPage />} />
+          <Route path="/library" element={<LanhuLibraryPage />} />
+          <Route path="/skills" element={<SkillsPage />} />
+          <Route path="/feishu" element={<FeishuPage />} />
+          <Route path="/history" element={<HistoryPage />} />
           <Route path="/tools" element={<ToolsPage />} />
           <Route path="/tools/:id" element={<PluginDetailPage />} />
           <Route path="/monitor" element={<MonitorPage />} />
