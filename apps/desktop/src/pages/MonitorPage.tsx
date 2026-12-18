@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { LockOpen, Play, RefreshCw, Search, Sparkles, Square } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, LockOpen, Play, Radio, RefreshCw, Search, ShieldCheck, Sparkles, Square } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   monitorBridge,
@@ -11,9 +11,11 @@ import {
 import { bridge } from '@/bridge/tauri';
 import { CallerLogo } from '@/components/CallerLogo';
 import { MechanicalCharts } from '@/components/MechanicalCharts';
+import { QpilotEventsCard } from '@/components/QpilotEventsCard';
 import { inferMonitorPluginId, MechanicalLoomRig } from '@/components/MechanicalLoomRig';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { computeGateCompliance } from '@/lib/gateAudit';
 import {
   callerDisplayName,
   formatEventTime,
@@ -181,6 +183,11 @@ export function MonitorPage() {
     );
   }
 
+  const gateAudit = useMemo(
+    () => computeGateCompliance(pluginList, mergedEvents),
+    [pluginList, mergedEvents],
+  );
+
   const totalPages = Math.max(1, Math.ceil(filteredEvents.length / PAGE_SIZE));
   const visibleRows = filteredEvents.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
@@ -244,6 +251,74 @@ export function MonitorPage() {
         onSelectCaller={setSelectedCaller}
         onSelectPlugin={setSelectedPlugin}
         replayActive={replayActive}
+      />
+
+      {/* Tier 1.5: Gate Compliance Audit Strip */}
+      {gateAudit.items.length > 0 && (
+        <Card className="space-y-2.5 border-[var(--border)] bg-[var(--surface)]/90 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-[var(--neon)]" />
+              <span className="text-xs font-semibold tracking-tight">门禁履约审计</span>
+              <Badge tone="ok">已履约 {gateAudit.fulfilledCount}</Badge>
+              {gateAudit.bypassedCount > 0 && (
+                <Badge tone="warning">未过检 {gateAudit.bypassedCount}</Badge>
+              )}
+              <Badge tone="neutral">按词 / 待命 {gateAudit.standbyCount}</Badge>
+            </div>
+            <span className="font-mono text-[10px] text-[var(--fg-muted)]">
+              {gateAudit.sessionStartedAt
+                ? `最近门禁会话 ${formatEventTime(gateAudit.sessionStartedAt)} · 点击芯片过滤明细`
+                : '近 30 分钟会话窗口 · 点击芯片过滤明细'}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {gateAudit.items.map((item) => {
+              const isSelected = selectedPlugin === item.plugin.id || selectedPlugin === item.canonicalId;
+              const styleMap = {
+                fulfilled: 'border-emerald-500/35 bg-emerald-500/8 text-emerald-600 dark:text-emerald-300',
+                bypassed: 'border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+                standby: 'border-[var(--border)] bg-[var(--bg)] text-[var(--fg-muted)]',
+              } as const;
+              return (
+                <button
+                  key={item.plugin.id}
+                  type="button"
+                  title={item.reason}
+                  onClick={() =>
+                    setSelectedPlugin((prev) => (prev === item.plugin.id ? null : item.plugin.id))
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                    styleMap[item.status]
+                  } ${isSelected ? 'ring-1 ring-[var(--neon)]' : 'hover:border-[var(--border-strong)]'}`}
+                >
+                  {item.status === 'fulfilled' && <CheckCircle2 className="h-3 w-3 shrink-0" />}
+                  {item.status === 'bypassed' && (
+                    <AlertTriangle className="h-3 w-3 shrink-0 animate-pulse" />
+                  )}
+                  {item.status === 'standby' && <Radio className="h-3 w-3 shrink-0 opacity-65" />}
+                  <span>{item.plugin.name}</span>
+                  <span className="font-mono text-[10px] opacity-80">
+                    {item.status === 'fulfilled'
+                      ? `×${item.sessionCalls}`
+                      : item.status === 'bypassed'
+                        ? '未过检'
+                        : item.tier === 'datasource'
+                          ? '按词待命'
+                          : '待命'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
+      {/* Tier 1.6: Fault-Isolated Quiteer Pilot Live Verification Micro-Scene */}
+      <QpilotEventsCard
+        projectRoot={projectRoot}
+        enabled={pluginList.some((p) => p.id === 'quiteer-pilot' && p.enabled)}
       />
 
       {/* Tier 2: Precision Mechanical Charts */}

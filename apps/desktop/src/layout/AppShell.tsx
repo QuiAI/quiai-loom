@@ -10,12 +10,14 @@ import {
   RefreshCw,
   Search,
   Settings,
+  SlidersHorizontal,
   Sun,
   Wrench,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { opsBridge } from '@/bridge/ops';
 import { CommandPalette } from '@/components/CommandPalette';
+import { WorkspaceManagerDialog } from '@/components/WorkspaceManagerDialog';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
@@ -42,6 +44,7 @@ export function AppShell() {
     addWorkspace,
   } = useAppStore();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [wsManagerOpen, setWsManagerOpen] = useState(false);
 
   useEffect(() => {
     document.getElementById('desktop-startup')?.dispatchEvent(new Event('startup-ready'));
@@ -116,8 +119,11 @@ export function AppShell() {
                 ))}
               </SelectContent>
             </Select>
-            <Button variant="outline" size="icon" onClick={() => void handleAddWorkspace()} title="添加工作区目录">
+            <Button variant="outline" size="icon" onClick={() => void handleAddWorkspace()} title="添加工作区目录" className="h-8 w-8 shrink-0">
               <FolderPlus className="h-3.5 w-3.5" />
+            </Button>
+            <Button variant="outline" size="icon" onClick={() => setWsManagerOpen(true)} title="管理工作区与多仓目录" className="h-8 w-8 shrink-0">
+              <SlidersHorizontal className="h-3.5 w-3.5" />
             </Button>
           </div>
 
@@ -231,6 +237,7 @@ export function AppShell() {
       </footer>
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <WorkspaceManagerDialog open={wsManagerOpen} onOpenChange={setWsManagerOpen} />
     </div>
   );
 }

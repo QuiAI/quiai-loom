@@ -534,6 +534,39 @@ export class PluginMarket {
   }
 
   async desktopData(id: unknown, input: unknown) {
+    if (id === 'quiteer-pilot') {
+      const action =
+        input && typeof input === 'object' && typeof (input as Record<string, unknown>).action === 'string'
+          ? String((input as Record<string, unknown>).action)
+          : 'events';
+      if (!['upgrade', 'install-skill', 'events'].includes(action)) {
+        return { ok: false, message: '不支持的 quiteer-pilot 操作。' };
+      }
+      try {
+        const mod = await loadPluginModule<{
+          runQpilotAction(
+            config: PluginRuntimeContext['config'],
+            action: string,
+            options: { signal: AbortSignal },
+          ): Promise<unknown>;
+        }>(
+          new URL('../../../plugins/quiteer-pilot/src/doctor.mjs', import.meta.url),
+        );
+        const result = await this.runtime.execute(
+          'quiteer-pilot',
+          action,
+          'desktop',
+          (ctx) => mod.runQpilotAction(ctx.config, action, { signal: ctx.signal }),
+          { countFailure: () => action !== 'events' },
+        );
+        return { ok: true, result };
+      } catch (error) {
+        if (action === 'events') {
+          return { ok: true, result: { available: false, rawCount: 0, sessions: [], runs: [], failures: [] } };
+        }
+        return { ok: false, message: error instanceof Error ? error.message : 'quiteer-pilot 执行失败' };
+      }
+    }
     // Preserve only the HTTP status across the runtime's error sanitization.
     let httpStatus: number | undefined;
     const sentry = async () => {

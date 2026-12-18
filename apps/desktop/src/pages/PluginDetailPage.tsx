@@ -4,8 +4,10 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Download,
   Loader2,
   RotateCcw,
+  Sparkles,
   Save,
   SlidersHorizontal,
   Stethoscope,
@@ -242,6 +244,44 @@ export function PluginDetailPage() {
             <RotateCcw className="h-3.5 w-3.5" />
             重启
           </Button>
+          {pluginId === 'quiteer-pilot' && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy !== null}
+                onClick={() =>
+                  void runLifecycle('升级 qpilot', async () => {
+                    const res = await pluginsBridge.pluginData<{ message?: string }>(projectRoot, 'quiteer-pilot', {
+                      action: 'upgrade',
+                    });
+                    if (res?.message) toast.message(res.message);
+                    void runDoctor();
+                  })
+                }
+              >
+                <Download className="h-3.5 w-3.5" />
+                一键升级
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy !== null}
+                onClick={() =>
+                  void runLifecycle('同步 qpilot Skill', async () => {
+                    const res = await pluginsBridge.pluginData<{ message?: string }>(projectRoot, 'quiteer-pilot', {
+                      action: 'install-skill',
+                    });
+                    if (res?.message) toast.message(res.message);
+                    void runDoctor();
+                  })
+                }
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                同步 Skill
+              </Button>
+            </>
+          )}
           <Button
             variant="outline"
             size="sm"

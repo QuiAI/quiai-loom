@@ -16,39 +16,9 @@ import { PluginIcon } from '@/components/PluginIcon';
 import { PluginUsagePanel } from '@/components/PluginUsagePanel';
 import { TodoComposerModal, type TodoDraft } from '@/components/TodoComposerModal';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
-import { formatEventTime, toolDisplayName } from '@/lib/telemetryDisplay';
+import { computePluginRoi } from '@/lib/gateAudit';
+import { formatTokens } from '@/lib/telemetryDisplay';
 import { useAppStore } from '@/stores/useAppStore';
-
-/** Map a telemetry event back to the Loom plugin that delivered the work. */
-function inferPluginId(ev: TelemetryEventItem): string | null {
-  const tool = (ev.tool || '').toLowerCase();
-  const detail = `${ev.note ?? ''} ${(ev.files ?? []).join(' ')}`.toLowerCase();
-  if (tool.includes('sentry') || detail.includes('sentry')) return 'sentry-observability';
-  if (tool.includes('dbhub') || tool.includes('schema') || detail.includes('dbhub')) return 'dbhub';
-  if (tool.includes('feishu') || detail.includes('feishu')) return 'quiteer-plugin-feishu-tables';
-  if (tool.includes('lanhu') || detail.includes('lanhu')) return 'lanhu-design';
-  if (tool === 'pull_source' || tool === 'list_sources' || tool === 'report_back_source') {
-    if (detail.includes('feishu')) return 'quiteer-plugin-feishu-tables';
-    return 'lanhu-design';
-  }
-  if (tool === 'trigger_lint') return 'frontend-lint';
-  if (tool === 'get_diagnostics' || tool === 'check_ipc_bridge') return 'frontend-typecheck';
-  if (tool === 'create_snapshot' || tool === 'list_file_locks' || tool === 'release_file_locks' || tool === 'scan_branch_overlaps') {
-    return 'git-safety';
-  }
-  if (tool.includes('port')) return 'port-radar';
-  if (tool.includes('context7')) return 'context7';
-  if (tool.includes('graphify') || tool === 'get_repo_map' || tool === 'read_code_skeleton' || tool === 'get_file_impact') {
-    return 'graphify';
-  }
-  if (tool.includes('flutter') || tool.includes('dart')) return 'flutter-dart';
-  if (tool.includes('qpilot') || tool.includes('pilot')) return 'quiteer-pilot';
-  if (tool.includes('playwright') || tool.includes('verify')) return 'web-electron-verify';
-  if (tool === 'get_project_context' || tool === 'config_hot_reload' || tool === 'list_todos' || tool === 'add_todo' || tool === 'update_todo') {
-    return 'ai-harness';
-  }
-  return null;
-}
 
 export function WorkbenchPage() {
   const { todos, plugins, projectRoot, workspaceName, refreshAll, refreshTodos, refreshPlugins } = useAppStore();
@@ -139,48 +109,16 @@ export function WorkbenchPage() {
     [plugins],
   );
 
-  // Per-plugin real activity stats: call count, top actions, last used time, share %
-  const pluginStats = useMemo(() => {
-    const map = new Map<
-      string,
-      { count: number; lastAt?: string; actions: Map<string, number>; lastTarget?: string }
-    >();
-    for (const ev of events) {
-      const pid = inferPluginId(ev);
-      if (!pid) continue;
-      const cur = map.get(pid) ?? { count: 0, actions: new Map<string, number>() };
-      cur.count += 1;
-      if (!cur.lastAt) {
-        cur.lastAt = ev.timestamp;
-        cur.lastTarget = ev.note || ev.files?.[0];
-      }
-      const label = toolDisplayName(ev.tool);
-      cur.actions.set(label, (cur.actions.get(label) ?? 0) + 1);
-      map.set(pid, cur);
-    }
-    const maxCount = Math.max(1, ...Array.from(map.values()).map((v) => v.count));
-    return enabledPlugins
-      .map((p) => {
-        const st = map.get(p.id);
-        const topActions = st
-          ? Array.from(st.actions.entries())
-              .sort((a, b) => b[1] - a[1])
-              .slice(0, 2)
-              .map(([name, c]) => `${name} ×${c}`)
-          : [];
-        return {
-          plugin: p,
-          count: st?.count ?? 0,
-          pct: Math.round(((st?.count ?? 0) / maxCount) * 100),
-          lastAt: st?.lastAt,
-          lastTarget: st?.lastTarget,
-          topActions,
-        };
-      })
-      .sort((a, b) => b.count - a.count);
-  }, [enabledPlugins, events]);
+  // 14-day per-plugin ROI health: real calls, keyword gate hits, tokens saved, MVP vs zombie detection
+  const pluginStats = useMemo(
+    () => computePluginRoi(enabledPlugins, events),
+    [enabledPlugins, events],
+  );
 
-  const idleCount = useMemo(() => pluginStats.filter((s) => s.count === 0).length, [pluginStats]);
+  const zombieCount = useMemo(
+    () => pluginStats.filter((s) => s.tier === 'zombie').length,
+    [pluginStats],
+  );
   const pendingTodos = todos.status === 'ready' ? todos.data.filter((t) => !t.done).slice(0, 5) : [];
 
   return (
@@ -222,9 +160,9 @@ export function WorkbenchPage() {
         <Card className="space-y-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold">已启用插件真实产出与取舍</h2>
+              <h2 className="text-sm font-semibold">已启用插件性价比体检（近 14 天）</h2>
               <Badge tone="neutral">{pluginStats.length} 个已启用</Badge>
-              {idleCount > 0 && <Badge tone="warning">{idleCount} 个近期 0 调用（可考虑关闭）</Badge>}
+              {zombieCount > 0 && <Badge tone="warning">{zombieCount} 个 14 天 0 命中（建议关闭）</Badge>}
             </div>
             <div className="flex items-center gap-2">
               <Link
@@ -243,15 +181,18 @@ export function WorkbenchPage() {
             <StateBanner kind="empty" message="当前工作区暂无已启用插件" />
           ) : (
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-              {pluginStats.map(({ plugin, count, pct, lastAt, topActions }) => {
-                const idle = count === 0;
+              {pluginStats.map(({ plugin, calls14d, keywordHits14d, tokensSaved14d, pct, relativeAge, topActions, tier }) => {
+                const isZombie = tier === 'zombie';
+                const isMvp = tier === 'mvp';
                 return (
                   <div
                     key={plugin.id}
                     className={`flex flex-col justify-between gap-2.5 rounded-xl border p-3.5 transition ${
-                      idle
+                      isZombie
                         ? 'border-dashed border-[var(--border)] bg-[var(--surface)]/50'
-                        : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]'
+                        : isMvp
+                          ? 'border-[var(--neon-border)] bg-[var(--surface)] shadow-[var(--card-shadow)]'
+                          : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -261,12 +202,16 @@ export function WorkbenchPage() {
                       >
                         <PluginIcon pluginId={plugin.id} />
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="truncate text-xs font-semibold">{plugin.name}</span>
-                            {idle ? (
-                              <Badge tone="warning">近期未用</Badge>
+                            {isMvp && <Badge tone="ok">核心功臣</Badge>}
+                            {isZombie ? (
+                              <Badge tone="warning">14 天 0 命中 · 建议关闭</Badge>
                             ) : (
-                              <Badge tone="ok">{count} 次调用</Badge>
+                              <Badge tone="neutral">{calls14d} 次调用</Badge>
+                            )}
+                            {keywordHits14d > 0 && (
+                              <Badge tone="neutral">关键词门禁 ×{keywordHits14d}</Badge>
                             )}
                           </div>
                           <p className="mt-0.5 line-clamp-1 text-[11px] text-[var(--fg-muted)]">
@@ -275,7 +220,7 @@ export function WorkbenchPage() {
                         </div>
                       </Link>
                       <Button
-                        variant={idle ? 'outline' : 'ghost'}
+                        variant={isZombie ? 'outline' : 'ghost'}
                         size="sm"
                         disabled={togglingId !== null}
                         onClick={() => void handleDisablePlugin(plugin.id, plugin.name)}
@@ -287,19 +232,28 @@ export function WorkbenchPage() {
                       </Button>
                     </div>
 
-                    {/* Frequency bar + concrete work done */}
+                    {/* Frequency bar + ROI breakdown */}
                     <div className="space-y-1.5">
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border)]">
                         <div
-                          className={`h-full rounded-full transition-all ${idle ? 'bg-transparent' : 'bg-[var(--neon)]'}`}
-                          style={{ width: `${idle ? 0 : Math.max(pct, 6)}%` }}
+                          className={`h-full rounded-full transition-all ${isZombie ? 'bg-transparent' : 'bg-[var(--neon)]'}`}
+                          style={{ width: `${isZombie ? 0 : Math.max(pct, 6)}%` }}
                         />
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[var(--fg-muted)]">
                         <span className="truncate">
-                          {topActions.length > 0 ? `主要干活：${topActions.join(' · ')}` : '近 500 条调用记录中暂无使用'}
+                          {topActions.length > 0
+                            ? `主要干活：${topActions.join(' · ')}`
+                            : keywordHits14d > 0
+                              ? `近 14 天关键词门禁命中 ${keywordHits14d} 次`
+                              : '近 14 天暂无调用与门禁命中'}
                         </span>
-                        {lastAt && <span className="shrink-0 font-mono text-[10px]">最近 {formatEventTime(lastAt)}</span>}
+                        <div className="flex shrink-0 items-center gap-2 font-mono text-[10px]">
+                          {tokensSaved14d > 0 && (
+                            <span className="text-[var(--ok-fg)]">省 {formatTokens(tokensSaved14d)} tok</span>
+                          )}
+                          <span>{relativeAge}</span>
+                        </div>
                       </div>
                     </div>
                   </div>

@@ -14,6 +14,11 @@ import type {
 import {
   loadWorkspacesRegistry,
   pickAndAddWorkspace,
+  pickAndAddWorkspaceFolder,
+  removeWorkspaceFolderFromRegistry,
+  removeWorkspaceFromRegistry,
+  renameWorkspaceInRegistry,
+  setPrimaryWorkspaceFolderInRegistry,
   type RegisteredWorkspace,
 } from '@/bridge/workspaces';
 
@@ -38,6 +43,11 @@ interface AppState {
   toggleTheme: () => void;
   selectWorkspace: (ws: RegisteredWorkspace) => void;
   addWorkspace: () => Promise<RegisteredWorkspace | null>;
+  renameWorkspace: (id: string, nextName: string) => Promise<void>;
+  removeWorkspace: (id: string) => Promise<void>;
+  addWorkspaceFolder: (id: string) => Promise<string | null>;
+  removeWorkspaceFolder: (id: string, folderPath: string) => Promise<void>;
+  setPrimaryWorkspaceFolder: (id: string, folderPath: string) => Promise<void>;
   refreshAll: () => Promise<void>;
   refreshTodos: () => Promise<void>;
   refreshSources: () => Promise<void>;
@@ -146,6 +156,59 @@ export const useAppStore = create<AppState>((set, get) => ({
       return added;
     }
     return null;
+  },
+
+  renameWorkspace: async (id, nextName) => {
+    const list = await renameWorkspaceInRegistry(get().workspaces, id, nextName);
+    const active = list.find((w) => w.id === get().activeWorkspaceId);
+    set({
+      workspaces: list,
+      ...(active ? { workspaceName: active.name } : {}),
+    });
+  },
+
+  removeWorkspace: async (id) => {
+    const wasActive = get().activeWorkspaceId === id;
+    const list = await removeWorkspaceFromRegistry(get().workspaces, id);
+    set({ workspaces: list });
+    if (wasActive) {
+      const fallback = list[0];
+      if (fallback) {
+        get().selectWorkspace(fallback);
+      } else {
+        set({ activeWorkspaceId: null, workspaceName: '', projectRoot: '' });
+        void bridge.setSetting('activeWorkspaceId', '').catch(() => {});
+      }
+    }
+  },
+
+  addWorkspaceFolder: async (id) => {
+    const target = get().workspaces.find((w) => w.id === id);
+    const { addedFolder, list } = await pickAndAddWorkspaceFolder(
+      get().workspaces,
+      id,
+      target?.path || get().projectRoot,
+    );
+    set({ workspaces: list });
+    return addedFolder ?? null;
+  },
+
+  removeWorkspaceFolder: async (id, folderPath) => {
+    const list = await removeWorkspaceFolderFromRegistry(get().workspaces, id, folderPath);
+    const updated = list.find((w) => w.id === id);
+    set({ workspaces: list });
+    if (updated && get().activeWorkspaceId === id && updated.path !== get().projectRoot) {
+      get().selectWorkspace(updated);
+    }
+  },
+
+  setPrimaryWorkspaceFolder: async (id, folderPath) => {
+    const list = await setPrimaryWorkspaceFolderInRegistry(get().workspaces, id, folderPath);
+    const updated = list.find((w) => w.id === id);
+    set({ workspaces: list });
+    if (updated && get().activeWorkspaceId === id) {
+      get().selectWorkspace(updated);
+    }
   },
 
   refreshTodos: async () => {

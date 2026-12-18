@@ -58,6 +58,14 @@
     {
       "kind": "cli",
       "name": "quiteer-pilot events"
+    },
+    {
+      "kind": "cli",
+      "name": "quiteer-pilot upgrade"
+    },
+    {
+      "kind": "cli",
+      "name": "quiteer-pilot install-skill"
     }
   ]
 }

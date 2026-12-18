@@ -76,11 +76,36 @@ export function FeishuTasksPanel() {
     setLoading(true);
     setError('');
     try {
-      const data = await monitorBridge.listFeishuTasks(selectedList || undefined, 'all');
-      setTasks(data.tasks);
-      setTasklists(data.tasklists);
+      const listArg = selectedList || undefined;
+      const [openRes, doneRes] = await Promise.allSettled([
+        monitorBridge.listFeishuTasks(listArg, 'open'),
+        monitorBridge.listFeishuTasks(listArg, 'completed'),
+      ]);
+      if (openRes.status === 'rejected' && doneRes.status === 'rejected') {
+        throw openRes.reason;
+      }
+      const openList = openRes.status === 'fulfilled'
+        ? openRes.value.tasks.map((t) => ({ ...t, status: 'open' as const }))
+        : [];
+      const doneList = doneRes.status === 'fulfilled'
+        ? doneRes.value.tasks.map((t) => ({ ...t, status: 'completed' as const }))
+        : [];
+      const mergedMap = new Map<string, FeishuTaskSummary>();
+      for (const item of [...openList, ...doneList]) {
+        if (!mergedMap.has(item.guid)) mergedMap.set(item.guid, item);
+      }
+      const mergedTasks = Array.from(mergedMap.values());
+      const mergedTasklists =
+        (openRes.status === 'fulfilled' && openRes.value.tasklists.length > 0
+          ? openRes.value.tasklists
+          : doneRes.status === 'fulfilled'
+            ? doneRes.value.tasklists
+            : []);
+
+      setTasks(mergedTasks);
+      setTasklists(mergedTasklists);
       // Auto-expand first open task so users immediately see detail instead of a blind box
-      const firstOpen = data.tasks.find((t) => t.status !== 'completed');
+      const firstOpen = openList[0];
       if (firstOpen) {
         setExpandedGuids((prev) => (Object.keys(prev).length === 0 ? { [firstOpen.guid]: true } : prev));
       }
