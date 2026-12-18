@@ -1,18 +1,16 @@
-import { HashRouter, Route, Routes } from 'react-router-dom';
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AppShell } from '@/layout/AppShell';
+import { DevOpsPage } from '@/pages/DevOpsPage';
 import { FeishuPage } from '@/pages/FeishuPage';
+import { HarnessPage } from '@/pages/HarnessPage';
 import { HistoryPage } from '@/pages/HistoryPage';
 import { LanhuLibraryPage } from '@/pages/LanhuLibraryPage';
+import { MonitorPage } from '@/pages/MonitorPage';
+import { TodosPage, ToolsPage, WorkbenchPage } from '@/pages/Pages';
 import { PluginDetailPage } from '@/pages/PluginDetailPage';
+import { SettingsPage } from '@/pages/SettingsPage';
 import { SkillsPage } from '@/pages/SkillsPage';
-import {
-  MonitorPage,
-  SettingsPage,
-  TodosPage,
-  ToolsPage,
-  WorkbenchPage,
-} from '@/pages/Pages';
 
 export function App() {
   return (
@@ -27,11 +25,16 @@ export function App() {
           <Route path="/history" element={<HistoryPage />} />
           <Route path="/tools" element={<ToolsPage />} />
           <Route path="/tools/:id" element={<PluginDetailPage />} />
+          <Route path="/harness" element={<HarnessPage />} />
           <Route path="/monitor" element={<MonitorPage />} />
+          <Route path="/devops" element={<DevOpsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
       <Toaster position="bottom-right" richColors />
     </HashRouter>
   );
 }
+
+export default App;

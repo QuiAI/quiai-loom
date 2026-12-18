@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import {
   Activity,
@@ -9,13 +9,17 @@ import {
   LayoutGrid,
   MessageSquare,
   Moon,
+  Plug,
   RefreshCw,
+  Search,
+  Server,
   Settings,
   Sparkles,
   Sun,
   Wrench,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { CommandPalette } from '@/components/CommandPalette';
 import { Button } from '@/components/ui/primitives';
 import { cn } from '@/lib/utils';
 import { useAppStore } from '@/stores/useAppStore';
@@ -28,7 +32,9 @@ const NAV = [
   { to: '/feishu', label: '飞书', icon: MessageSquare },
   { to: '/history', label: '历史', icon: History },
   { to: '/tools', label: '工具', icon: Wrench },
+  { to: '/harness', label: '接管', icon: Plug },
   { to: '/monitor', label: '监控', icon: Activity },
+  { to: '/devops', label: '运维', icon: Server },
 ];
 
 export function AppShell() {
@@ -43,6 +49,18 @@ export function AppShell() {
     selectWorkspace,
     addWorkspace,
   } = useAppStore();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     document.getElementById('desktop-startup')?.dispatchEvent(new Event('startup-ready'));
@@ -100,6 +118,18 @@ export function AppShell() {
               <FolderPlus className="h-3.5 w-3.5" />
             </Button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="mb-2 flex h-8 items-center justify-between rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--fg-muted)] hover:bg-[var(--surface-elevated)]"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Search className="h-3.5 w-3.5" />
+              快速跳转…
+            </span>
+            <kbd className="rounded border border-[var(--border)] px-1 text-[10px]">Ctrl K</kbd>
+          </button>
 
           <nav className="flex flex-1 flex-col gap-1">
             {NAV.map(({ to, label, icon: Icon }) => (
@@ -165,6 +195,7 @@ export function AppShell() {
           <span>刷新</span>
         </button>
       </footer>
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>
   );
 }

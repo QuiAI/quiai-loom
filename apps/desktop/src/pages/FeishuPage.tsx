@@ -20,6 +20,7 @@ import {
 } from '@/bridge/feishu';
 import { sourcesBridge, type WorkspaceSourceItem } from '@/bridge/sources';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
+import { FeishuTasksPanel } from '@/components/FeishuTasksPanel';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function FeishuPage() {
@@ -463,6 +464,7 @@ export function FeishuPage() {
           </div>
         )}
       </Card>
+      <FeishuTasksPanel />
     </div>
   );
 }
