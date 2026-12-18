@@ -1,9 +1,24 @@
 use shadow_core::json::parse_json;
 use std::{
     fs,
+    path::{Path, PathBuf},
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
+
+fn bundled_cli_fixture() -> (tempfile::TempDir, PathBuf) {
+    let built_cli = Path::new(env!("CARGO_BIN_EXE_shadow-check"));
+    // Keep the bundled layout without copying an executable. On Linux, a
+    // concurrent test spawn can inherit the copy's open write descriptor
+    // before exec and cause ETXTBSY when this fixture starts.
+    let fixture = tempfile::Builder::new()
+        .prefix("shadow-check-bundle-")
+        .tempdir_in(built_cli.parent().unwrap())
+        .unwrap();
+    let executable = fixture.path().join(built_cli.file_name().unwrap());
+    fs::hard_link(built_cli, &executable).unwrap();
+    (fixture, executable)
+}
 
 #[test]
 fn version_help_offline_and_removed_commands_work_without_a_daemon() {
@@ -213,11 +228,7 @@ fn snapshot_list_orders_by_capture_time_even_when_newer_ref_points_at_older_comm
 
 #[test]
 fn feishu_tasks_preserves_json_and_nonzero_status_from_node_runtime() {
-    let fixture = tempfile::tempdir().unwrap();
-    let executable = fixture
-        .path()
-        .join(format!("shadow-check{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_shadow-check"), &executable).unwrap();
+    let (fixture, executable) = bundled_cli_fixture();
     let runtime = fixture.path().join("resources/toolchain/dist/cli");
     fs::create_dir_all(&runtime).unwrap();
     fs::write(
@@ -442,11 +453,7 @@ fn implicit_check_and_invalid_argument_envelopes_survive_clap() {
 
 #[test]
 fn canonical_plugin_run_keeps_native_and_runtime_alias_contracts() {
-    let fixture = tempfile::tempdir().unwrap();
-    let executable = fixture
-        .path()
-        .join(format!("shadow-check{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_shadow-check"), &executable).unwrap();
+    let (fixture, executable) = bundled_cli_fixture();
     let run = |args: &[&str]| {
         Command::new(&executable)
             .args(args)
