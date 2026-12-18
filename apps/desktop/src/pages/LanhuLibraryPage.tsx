@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   BookOpen,
@@ -129,6 +130,7 @@ export function LanhuLibraryPage() {
   const [previewPage, setPreviewPage] = useState<LanhuCachedPage | null>(null);
   const [docText, setDocText] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const docInFlightRef = useRef(false);
   const [previewTab, setPreviewTab] = useState<'both' | 'image' | 'text'>('both');
 
   // Popovers & Lightbox
@@ -261,13 +263,17 @@ export function LanhuLibraryPage() {
           void runLanhuOp('page', { pageUrl: firstCached.url }, true);
         }
       });
-    } else if (activeSource && activeSource.scope === 'workspace') {
+    } else if (activeSource && activeSource.scope === 'workspace' && !sourceKind(activeSource).includes('feishu')) {
+      docInFlightRef.current = true;
       void sourcesBridge
         .inspectDocument(projectRoot, activeSource.item.alias, 'read')
         .then((res) => {
           if (!cancelled) setDocText(res.compactText);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          docInFlightRef.current = false;
+        });
     }
     return () => {
       cancelled = true;
@@ -330,6 +336,11 @@ export function LanhuLibraryPage() {
 
   const handleDocAction = async (action: 'read' | 'refresh' | 'start' | 'finish' | 'forget') => {
     if (!activeSource || activeSource.scope !== 'workspace') return;
+    if (docInFlightRef.current) {
+      toast.info('上一条读取仍在进行中，请稍候…');
+      return;
+    }
+    docInFlightRef.current = true;
     setBusyAction(action);
     setShowMoreMenu(false);
     try {
@@ -339,6 +350,7 @@ export function LanhuLibraryPage() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
+      docInFlightRef.current = false;
       setBusyAction(null);
     }
   };
@@ -1055,10 +1067,18 @@ export function LanhuLibraryPage() {
               <div className="text-xs text-[var(--fg-muted)]">{sourceUrl(activeSource)}</div>
             </div>
             <div className="flex items-center gap-2">
+              {sourceKind(activeSource).includes('feishu') && (
+                <Link to="/feishu">
+                  <Button variant="outline" size="sm">
+                    <Table2 className="h-3.5 w-3.5" />
+                    在飞书页读写表格
+                  </Button>
+                </Link>
+              )}
               {activeSource.scope === 'workspace' && (
                 <Button variant="primary" size="sm" disabled={busyAction !== null} onClick={() => void handleDocAction('refresh')}>
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  刷新正文
+                  <RefreshCw className={`h-3.5 w-3.5 ${busyAction === 'refresh' ? 'animate-spin' : ''}`} />
+                  {busyAction === 'refresh' ? '拉取中…' : '刷新正文'}
                 </Button>
               )}
               {docText && (

@@ -7,7 +7,7 @@ import { HarnessPage } from '@/pages/HarnessPage';
 import { HistoryPage } from '@/pages/HistoryPage';
 import { LanhuLibraryPage } from '@/pages/LanhuLibraryPage';
 import { MonitorPage } from '@/pages/MonitorPage';
-import { WorkbenchPage } from '@/pages/Pages';
+import { WorkbenchPage } from '@/pages/WorkbenchPage';
 import { TodosPage } from '@/pages/TodosPage';
 import { ToolsPage } from '@/pages/ToolsPage';
 import { PluginDetailPage } from '@/pages/PluginDetailPage';

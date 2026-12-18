@@ -35,7 +35,10 @@ export interface TelemetryEventItem {
 
 export interface TelemetrySnapshot {
   totalCalls?: number;
+  avgLatencyMs?: number;
+  totalTokensSaved?: number;
   estimatedTokensSaved?: number;
+  byCaller?: Record<string, number>;
   events?: TelemetryEventItem[];
 }
 
@@ -132,6 +135,20 @@ export const monitorBridge = {
     const reply = JSON.parse(await invoke<string>('trigger_lint', { projectRoot, files: [] }));
     if (!reply?.ok || !reply?.result) throw new Error(reply?.error?.message ?? '未收到 Lint 结果');
     if (reply.result.lintFailure) throw new Error(String(reply.result.lintFailure));
+  },
+
+  async dbQueryTelemetryHistory(projectRoot?: string, limit = 500): Promise<TelemetryEventItem[]> {
+    if (!isTauri()) return [];
+    try {
+      const raw = await invoke<string>('db_query_telemetry_history', {
+        projectRoot: projectRoot || null,
+        limit,
+      });
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as TelemetryEventItem[]) : [];
+    } catch {
+      return [];
+    }
   },
 
   async queryTelemetry(projectRoot: string): Promise<TelemetrySnapshot> {

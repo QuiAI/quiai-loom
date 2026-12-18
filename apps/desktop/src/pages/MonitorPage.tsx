@@ -12,6 +12,7 @@ import {
   type TelemetrySnapshot,
 } from '@/bridge/monitor';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
+import { PluginUsagePanel } from '@/components/PluginUsagePanel';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function MonitorPage() {
@@ -132,6 +133,8 @@ export function MonitorPage() {
           </Button>
         </div>
       </div>
+
+      <PluginUsagePanel />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card className="p-3.5">
