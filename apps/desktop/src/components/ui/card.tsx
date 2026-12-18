@@ -5,8 +5,9 @@ export const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDi
   ({ className, ...props }, ref) => (
     <div
       ref={ref}
+      style={{ backgroundImage: 'var(--card-bg)' }}
       className={cn(
-        'rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-4 text-[var(--fg)] shadow-[var(--card-shadow)] transition-[border-color,box-shadow] duration-150',
+        'rounded-xl border border-[var(--border)] p-4 text-[var(--fg)] shadow-[var(--card-shadow)] backdrop-blur-md transition-[border-color,box-shadow,transform] duration-200 hover:border-[var(--border-strong)]',
         className,
       )}
       {...props}

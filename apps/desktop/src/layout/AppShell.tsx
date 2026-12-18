@@ -44,10 +44,12 @@ export function AppShell() {
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   useEffect(() => {
-    const label =
-      daemon.status === 'ready'
-        ? `Quiteer Loom · 在线`
-        : 'Quiteer Loom · 待命';
+    document.getElementById('desktop-startup')?.dispatchEvent(new Event('startup-ready'));
+    void init();
+  }, [init]);
+
+  useEffect(() => {
+    const label = daemon.status === 'ready' ? 'Quiteer Loom · 在线' : 'Quiteer Loom · 待命';
     void opsBridge.updateTrayStatus(label);
   }, [daemon.status]);
 
@@ -62,11 +64,6 @@ export function AppShell() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  useEffect(() => {
-    document.getElementById('desktop-startup')?.dispatchEvent(new Event('startup-ready'));
-    void init();
-  }, [init]);
-
   const handleAddWorkspace = async () => {
     try {
       const added = await addWorkspace();
@@ -79,47 +76,47 @@ export function AppShell() {
   return (
     <div className="flex h-screen flex-col bg-[var(--bg)] text-[var(--fg)]">
       <div className="flex min-h-0 flex-1">
-        <aside className="flex w-56 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--sidebar)] p-3 select-none">
-          <div className="mb-3 flex items-center justify-between px-1">
+        {/* Precision Neon Sidebar */}
+        <aside className="relative flex w-56 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--sidebar)] p-3 select-none">
+          <div className="mb-3.5 flex items-center justify-between px-1">
             <div className="flex items-center gap-2">
-              <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs">
-                <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-[#00e599] to-[#0ea5e9] text-[#041c13] shadow-[0_0_16px_rgba(0,229,153,0.35)]">
+                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
                   <path d="M4 6h16M4 12h16M4 18h16M8 4v16M16 4v16" />
                 </svg>
               </span>
-              <span className="text-[13px] font-semibold tracking-tight">Quiteer Loom</span>
-              <span className="rounded bg-[var(--border)] px-1 py-0.5 font-mono text-[9px] text-[var(--fg-muted)]">v0.5</span>
+              <div className="leading-none">
+                <div className="text-[13px] font-semibold tracking-tight">Quiteer Loom</div>
+                <div className="mt-0.5 font-mono text-[9px] uppercase tracking-widest text-[var(--neon)]">
+                  SHADOW STUDIO
+                </div>
+              </div>
             </div>
-            <Button variant="ghost" className="h-7 w-7 p-0" onClick={toggleTheme} title="切换主题">
+            <Button variant="ghost" size="icon" onClick={toggleTheme} title="切换深浅主题" className="h-7 w-7">
               {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </Button>
           </div>
 
-          <div className="mb-3 flex items-center gap-1">
+          <div className="mb-2 flex items-center gap-1.5">
             <Select
-                value={activeWorkspaceId ?? ''}
-                onValueChange={(val) => {
-                  const found = workspaces.find((w) => w.id === val);
-                  if (found) selectWorkspace(found);
-                }}
-              >
-                <SelectTrigger aria-label="切换工作区" className="min-w-0 flex-1">
-                  <SelectValue placeholder="选择工作区…" />
-                </SelectTrigger>
-                <SelectContent>
-                  {workspaces.map((w) => (
-                    <SelectItem key={w.id} value={w.id}>
-                      {w.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            <Button
-              variant="outline"
-              className="h-8 w-8 shrink-0 p-0"
-              onClick={() => void handleAddWorkspace()}
-              title="添加工作区目录"
+              value={activeWorkspaceId ?? ''}
+              onValueChange={(val) => {
+                const found = workspaces.find((w) => w.id === val);
+                if (found) selectWorkspace(found);
+              }}
             >
+              <SelectTrigger aria-label="切换工作区" className="min-w-0 flex-1">
+                <SelectValue placeholder="选择工作区…" />
+              </SelectTrigger>
+              <SelectContent>
+                {workspaces.map((w) => (
+                  <SelectItem key={w.id} value={w.id}>
+                    {w.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button variant="outline" size="icon" onClick={() => void handleAddWorkspace()} title="添加工作区目录">
               <FolderPlus className="h-3.5 w-3.5" />
             </Button>
           </div>
@@ -127,76 +124,97 @@ export function AppShell() {
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="mb-2 flex h-8 items-center justify-between rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--fg-muted)] hover:bg-[var(--surface-elevated)]"
+            className="mb-3.5 flex h-8 items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] px-2.5 text-xs text-[var(--fg-muted)] transition hover:border-[var(--neon-border)] hover:text-[var(--fg)]"
           >
             <span className="inline-flex items-center gap-1.5">
               <Search className="h-3.5 w-3.5" />
-              快速跳转…
+              命令面板…
             </span>
-            <kbd className="rounded border border-[var(--border)] px-1 text-[10px]">Ctrl K</kbd>
+            <kbd className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px]">
+              Ctrl K
+            </kbd>
           </button>
 
-          <nav className="flex flex-1 flex-col gap-1">
-            {NAV.map(({ to, label, icon: Icon }) => (
-              <NavLink
-                key={to}
-                to={to}
-                end={to === '/'}
-                className={({ isActive }) =>
-                  cn(
-                    'flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
-                    isActive
-                      ? 'bg-[var(--surface-elevated)] text-[var(--fg)] shadow-[var(--pill-shadow)] font-semibold'
-                      : 'text-[var(--fg-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)]',
-                  )
-                }
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{label}</span>
-              </NavLink>
-            ))}
+          <nav className="flex-1 space-y-1 overflow-auto">
+            {NAV.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.to === '/'}
+                  className={({ isActive }) =>
+                    cn(
+                      'group relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-all duration-150',
+                      isActive
+                        ? 'bg-[var(--surface-elevated)] text-[var(--fg)] shadow-[var(--pill-shadow)]'
+                        : 'text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]',
+                    )
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      {isActive && (
+                        <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--neon)] shadow-[0_0_10px_var(--neon)]" />
+                      )}
+                      <Icon className={cn('h-4 w-4 transition-colors', isActive && 'text-[var(--neon)]')} />
+                      <span>{item.label}</span>
+                    </>
+                  )}
+                </NavLink>
+              );
+            })}
           </nav>
 
-          <NavLink
-            to="/settings"
-            className={({ isActive }) =>
-              cn(
-                'mt-2 flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
-                isActive
-                  ? 'bg-[var(--surface-elevated)] text-[var(--fg)] shadow-[var(--pill-shadow)] font-semibold'
-                  : 'text-[var(--fg-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)]',
-              )
-            }
-          >
-            <Settings className="h-3.5 w-3.5" />
-            <span>设置</span>
-          </NavLink>
+          <div className="mt-2 border-t border-[var(--border)] pt-2">
+            <NavLink
+              to="/settings"
+              className={({ isActive }) =>
+                cn(
+                  'relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-all',
+                  isActive
+                    ? 'bg-[var(--surface-elevated)] text-[var(--fg)] shadow-[var(--pill-shadow)]'
+                    : 'text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]',
+                )
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  {isActive && (
+                    <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--neon)] shadow-[0_0_10px_var(--neon)]" />
+                  )}
+                  <Settings className={cn('h-4 w-4', isActive && 'text-[var(--neon)]')} />
+                  <span>设置</span>
+                </>
+              )}
+            </NavLink>
+          </div>
         </aside>
 
-        <main className="min-w-0 flex-1 overflow-auto p-6">
+        {/* Architectural Dot-Grid + Ambient Glow Canvas */}
+        <main className="loom-canvas min-w-0 flex-1 overflow-auto p-6">
           <Outlet />
         </main>
       </div>
 
-      <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--border)] bg-[var(--surface)] px-3 text-[11px] text-[var(--fg-muted)]">
+      {/* Luminous Status Footer */}
+      <footer className="flex h-8 shrink-0 items-center justify-between border-t border-[var(--border)] bg-[var(--sidebar)] px-4 text-[11px] text-[var(--fg-muted)]">
         <div className="flex items-center gap-2">
-          <span>Daemon:</span>
-          {daemon.status === 'ready' && (
-            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ok-fg)]">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              {daemon.data.online ? '在线' : '离线'} {daemon.data.version ?? ''}
+          {daemon.status === 'ready' ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ok-border)] bg-[var(--ok-bg)] px-2 py-0.5 font-medium text-[var(--ok-fg)]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--neon)] shadow-[0_0_8px_var(--neon)] animate-pulse" />
+              Daemon 在线 {daemon.data.version ?? ''}
             </span>
+          ) : daemon.status === 'error' ? (
+            <span className="text-[var(--danger-fg)]">Daemon 异常：{daemon.error}</span>
+          ) : (
+            <span>Daemon：{daemon.status === 'empty' ? daemon.message ?? '未选择工作区' : '检测中…'}</span>
           )}
-          {daemon.status === 'empty' && <span>{daemon.message ?? '未选择工作区'}</span>}
-          {daemon.status === 'error' && (
-            <span className="text-[var(--danger-fg)]">读取失败（{daemon.error}）</span>
-          )}
-          {(daemon.status === 'idle' || daemon.status === 'loading') && <span>检测中...</span>}
         </div>
         <div className="flex items-center gap-3">
           <button
             type="button"
-            className="inline-flex items-center gap-1 hover:text-[var(--fg)] cursor-pointer"
+            className="inline-flex items-center gap-1 transition hover:text-[var(--fg)] cursor-pointer"
             onClick={() => void refreshAll()}
           >
             <RefreshCw className="h-3 w-3" />
@@ -204,13 +222,14 @@ export function AppShell() {
           </button>
           <button
             type="button"
-            className="hover:text-[var(--fg)] cursor-pointer"
+            className="transition hover:text-[var(--fg)] cursor-pointer"
             onClick={() => void opsBridge.hideToTray()}
           >
             收到托盘
           </button>
         </div>
       </footer>
+
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>
   );

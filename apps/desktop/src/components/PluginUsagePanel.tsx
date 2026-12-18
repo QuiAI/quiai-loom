@@ -155,32 +155,38 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
-            <div className="flex items-center gap-1.5 text-[11px] text-[var(--fg-muted)]">
-              <Cpu className="h-3.5 w-3.5" />
-              累计 Agent 调用
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-[var(--fg-muted)]">累计 Agent 调用</span>
+              <span className="flex h-6 w-6 items-center justify-center rounded-md bg-sky-500/12 text-sky-500">
+                <Cpu className="h-3.5 w-3.5" />
+              </span>
             </div>
-            <div className="mt-1 text-xl font-semibold tabular-nums">
+            <div className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">
               {totalCalls.toLocaleString()} <span className="text-xs font-normal text-[var(--fg-muted)]">次</span>
             </div>
           </div>
-          <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
-            <div className="flex items-center gap-1.5 text-[11px] text-[var(--fg-muted)]">
-              <Clock className="h-3.5 w-3.5" />
-              平均响应时间
+          <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-[var(--fg-muted)]">平均响应延迟</span>
+              <span className="flex h-6 w-6 items-center justify-center rounded-md bg-amber-500/12 text-amber-500">
+                <Clock className="h-3.5 w-3.5" />
+              </span>
             </div>
-            <div className="mt-1 text-xl font-semibold tabular-nums">
+            <div className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">
               {avgLatency.toLocaleString()} <span className="text-xs font-normal text-[var(--fg-muted)]">ms</span>
             </div>
           </div>
-          <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
-            <div className="flex items-center gap-1.5 text-[11px] text-[var(--fg-muted)]">
-              <Sparkles className="h-3.5 w-3.5" />
-              累计节省上下文
+          <div className="relative overflow-hidden rounded-xl border border-[var(--neon-border)] bg-[var(--neon-soft)] p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-[var(--ok-fg)]">累计节省上下文</span>
+              <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--ok-bg)] text-[var(--neon)]">
+                <Sparkles className="h-3.5 w-3.5" />
+              </span>
             </div>
-            <div className="mt-1 text-xl font-semibold tabular-nums text-[var(--ok-fg)]">
-              {formatTokens(tokensSaved)} <span className="text-xs font-normal text-[var(--fg-muted)]">Tokens</span>
+            <div className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-[var(--ok-fg)]">
+              {formatTokens(tokensSaved)} <span className="text-xs font-normal opacity-80">Tokens</span>
             </div>
           </div>
         </div>
@@ -200,7 +206,7 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
                 </button>
               )}
             </div>
-            <div className="flex h-2 w-full overflow-hidden rounded-full bg-[var(--surface)]">
+            <div className="flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-[var(--surface)] p-0.5">
               {callerBreakdown.entries.map(([caller, count]) => {
                 const pct = callerBreakdown.total > 0 ? (count / callerBreakdown.total) * 100 : 0;
                 return (

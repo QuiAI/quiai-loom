@@ -4,25 +4,25 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 
 export const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-xs font-medium transition-all duration-150 cursor-pointer active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] disabled:pointer-events-none disabled:opacity-45',
+  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-xs font-medium transition-all duration-150 cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--neon-border)] disabled:pointer-events-none disabled:opacity-45',
   {
     variants: {
       variant: {
         default:
-          'bg-[var(--accent)] text-[var(--accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_1px_2px_rgba(0,0,0,0.12)] hover:opacity-92',
+          'bg-[var(--accent)] text-[var(--accent-fg)] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_2px_10px_rgba(0,229,153,0.18)] hover:brightness-105 hover:shadow-[var(--neon-glow)]',
         primary:
-          'bg-[var(--accent)] text-[var(--accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_1px_2px_rgba(0,0,0,0.12)] hover:opacity-92',
+          'bg-[var(--accent)] text-[var(--accent-fg)] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_2px_10px_rgba(0,229,153,0.18)] hover:brightness-105 hover:shadow-[var(--neon-glow)]',
         destructive:
-          'bg-[var(--danger-bg)] text-[var(--danger-fg)] border border-[var(--danger-border)] hover:opacity-90',
+          'bg-[var(--danger-bg)] text-[var(--danger-fg)] border border-[var(--danger-border)] hover:brightness-105',
         outline:
-          'border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--fg)] shadow-[0_1px_1px_rgba(0,0,0,0.02)] hover:border-[var(--border-strong)] hover:bg-[var(--surface)]',
+          'border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--fg)] backdrop-blur-sm hover:border-[var(--neon-border)] hover:bg-[var(--surface)]',
         secondary: 'bg-[var(--surface)] text-[var(--fg)] hover:bg-[var(--border)]',
         ghost: 'bg-transparent text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]',
-        link: 'text-[var(--fg)] underline-offset-4 hover:underline',
+        link: 'text-[var(--neon)] underline-offset-4 hover:underline',
       },
       size: {
-        default: 'h-8 px-3',
-        md: 'h-8 px-3',
+        default: 'h-8 px-3.5',
+        md: 'h-8 px-3.5',
         sm: 'h-7 rounded-md px-2.5 text-xs',
         lg: 'h-9 rounded-lg px-4 text-sm',
         icon: 'h-8 w-8 p-0',

@@ -1,45 +1,57 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #f7f7f8;
-  --sidebar: #f2f2f4;
-  --surface: #f4f4f6;
-  --surface-elevated: #ffffff;
-  --border: rgba(15, 23, 42, 0.09);
+  --bg: #f6f8fa;
+  --sidebar: #eef2f5;
+  --surface: #f1f5f9;
+  --surface-elevated: rgba(255, 255, 255, 0.92);
+  --border: rgba(15, 23, 42, 0.085);
   --border-strong: rgba(15, 23, 42, 0.16);
-  --fg: #111113;
-  --fg-muted: #64646c;
-  --accent: #141416;
+  --fg: #0b1215;
+  --fg-muted: #5b6672;
+  --accent: #0b1215;
   --accent-fg: #ffffff;
-  --danger-bg: #fef2f2;
-  --danger-border: rgba(220, 38, 38, 0.22);
+  --neon: #00b87c;
+  --neon-soft: rgba(0, 184, 124, 0.1);
+  --neon-border: rgba(0, 184, 124, 0.32);
+  --neon-glow: 0 0 20px rgba(0, 184, 124, 0.22);
+  --danger-bg: rgba(239, 68, 68, 0.08);
+  --danger-border: rgba(220, 38, 38, 0.25);
   --danger-fg: #b91c1c;
-  --ok-bg: rgba(22, 163, 74, 0.08);
-  --ok-border: rgba(22, 163, 74, 0.22);
-  --ok-fg: #15803d;
-  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(15, 23, 42, 0.05);
-  --pill-shadow: 0 1px 2px rgba(15, 23, 42, 0.07), 0 0 0 1px rgba(15, 23, 42, 0.06);
+  --ok-bg: rgba(0, 184, 124, 0.1);
+  --ok-border: rgba(0, 184, 124, 0.28);
+  --ok-fg: #047857;
+  --card-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(250, 252, 254, 0.92) 100%);
+  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.08);
+  --pill-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.05);
+  --grid-dot: rgba(15, 23, 42, 0.055);
 }
 
 .dark {
-  --bg: #09090b;
-  --sidebar: #0d0d10;
-  --surface: #141418;
-  --surface-elevated: #121215;
-  --border: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.18);
-  --fg: #f4f4f5;
-  --fg-muted: #8e8e98;
-  --accent: #f4f4f5;
-  --accent-fg: #09090b;
-  --danger-bg: rgba(239, 68, 68, 0.12);
-  --danger-border: rgba(248, 113, 113, 0.28);
-  --danger-fg: #fca5a5;
-  --ok-bg: rgba(74, 222, 128, 0.1);
-  --ok-border: rgba(74, 222, 128, 0.24);
-  --ok-fg: #4ade80;
-  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.35);
-  --pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.45);
+  --bg: #07080a;
+  --sidebar: #0b0d10;
+  --surface: #111419;
+  --surface-elevated: rgba(17, 20, 25, 0.86);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --fg: #f3f5f7;
+  --fg-muted: #8b95a5;
+  --accent: #00e599;
+  --accent-fg: #041c13;
+  --neon: #00e599;
+  --neon-soft: rgba(0, 229, 153, 0.11);
+  --neon-border: rgba(0, 229, 153, 0.34);
+  --neon-glow: 0 0 24px rgba(0, 229, 153, 0.28);
+  --danger-bg: rgba(244, 63, 94, 0.12);
+  --danger-border: rgba(244, 63, 94, 0.32);
+  --danger-fg: #fda4af;
+  --ok-bg: rgba(0, 229, 153, 0.11);
+  --ok-border: rgba(0, 229, 153, 0.3);
+  --ok-fg: #00e599;
+  --card-bg: linear-gradient(180deg, rgba(22, 26, 33, 0.88) 0%, rgba(14, 17, 22, 0.92) 100%);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 10px 30px -12px rgba(0, 0, 0, 0.65);
+  --pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 10px rgba(0, 0, 0, 0.45);
+  --grid-dot: rgba(255, 255, 255, 0.045);
 }
 
 html, body, #root {
@@ -53,16 +65,26 @@ html, body, #root {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Monochrome refined checkboxes */
+/* Signature Neon architectural dot-grid + soft ambient top-right emerald aura */
+.loom-canvas {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(640px circle at 88% -8%, var(--neon-soft), transparent 62%),
+    radial-gradient(520px circle at 12% 108%, rgba(56, 189, 248, 0.06), transparent 60%),
+    radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 22px 22px;
+}
+
+/* Neon accent checkboxes */
 input[type="checkbox"] {
-  accent-color: var(--accent);
+  accent-color: var(--neon);
   width: 14px;
   height: 14px;
   border-radius: 4px;
   cursor: pointer;
 }
 
-/* Ultra-thin macOS-style scrollbars (replaces bulky native Windows scrollbars) */
+/* Ultra-thin macOS-style scrollbars */
 * {
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
@@ -85,7 +107,7 @@ input[type="checkbox"] {
   background: var(--border-strong);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--fg-muted);
+  background: var(--neon);
 }
 
 /* TipTap / ProseMirror */
@@ -115,7 +137,7 @@ input[type="checkbox"] {
   max-width: 100%;
   max-height: 280px;
   margin: 0.5rem 0;
-  border-radius: 8px;
+  border-radius: 10px;
   border: 1px solid var(--border);
   object-fit: contain;
 }

@@ -10,7 +10,7 @@ export const badgeVariants = cva(
         neutral: 'border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)]',
         ok: 'border-[var(--ok-border)] bg-[var(--ok-bg)] text-[var(--ok-fg)]',
         success: 'border-[var(--ok-border)] bg-[var(--ok-bg)] text-[var(--ok-fg)]',
-        warning: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+        warning: 'border-amber-500/35 bg-amber-500/12 text-amber-600 dark:text-amber-300',
         danger: 'border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-fg)]',
       },
     },

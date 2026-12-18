@@ -53,24 +53,30 @@ export function WorkbenchPage() {
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight">
-            工作台{workspaceName ? ` · ${workspaceName}` : ''}
-          </h1>
-          <p className="font-mono text-[11px] text-[var(--fg-muted)]">
-            {projectRoot || '请在左侧选择或添加工作区'}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" disabled={!projectRoot} onClick={() => void handleLint()}>
-            <Terminal className="h-3.5 w-3.5" />
-            立即诊断
-          </Button>
-          <Button variant="primary" size="sm" disabled={!projectRoot} onClick={() => setComposeOpen(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            新建待办
-          </Button>
+      <header className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] p-5 shadow-[var(--card-shadow)]">
+        <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-[var(--neon-soft)] blur-2xl" />
+        <div className="relative flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--neon-border)] bg-[var(--neon-soft)] px-2.5 py-0.5 font-mono text-[10px] font-medium text-[var(--ok-fg)]">
+              ACTIVE WORKSPACE
+            </div>
+            <h1 className="mt-2 text-xl font-semibold tracking-tight">
+              {workspaceName || 'Quiteer Loom 工作台'}
+            </h1>
+            <p className="mt-0.5 font-mono text-[11px] text-[var(--fg-muted)]">
+              {projectRoot || '请在左侧选择或添加本地工作区目录'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" disabled={!projectRoot} onClick={() => void handleLint()}>
+              <Terminal className="h-3.5 w-3.5" />
+              立即诊断
+            </Button>
+            <Button variant="primary" size="sm" disabled={!projectRoot} onClick={() => setComposeOpen(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              新建待办
+            </Button>
+          </div>
         </div>
       </header>
 
