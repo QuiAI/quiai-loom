@@ -11,6 +11,15 @@ function errText(err: unknown): string {
   return typeof err === 'string' ? err : JSON.stringify(err);
 }
 
+export interface PluginConfigSchemaField {
+  key: string;
+  label?: string;
+  type?: 'string' | 'number' | 'boolean' | string;
+  secret?: boolean;
+  required?: boolean;
+  default?: unknown;
+}
+
 export interface MarketplacePlugin {
   id: string;
   name: string;
@@ -22,6 +31,7 @@ export interface MarketplacePlugin {
   runtimeMode?: string;
   status?: string;
   matchedStacks: string[];
+  configSchema?: PluginConfigSchemaField[];
 }
 
 function unwrapResult(raw: unknown): Record<string, unknown> {
@@ -73,6 +83,9 @@ export const pluginsBridge = {
             recommended: Boolean(r.recommended ?? false),
             runtimeMode: typeof m.runtimeMode === 'string' ? m.runtimeMode : undefined,
             status: typeof st.status === 'string' ? st.status : undefined,
+            configSchema: Array.isArray(m.configSchema)
+              ? (m.configSchema as PluginConfigSchemaField[])
+              : undefined,
             matchedStacks: Array.isArray(r.matchedStacks)
               ? r.matchedStacks.map(String)
               : [],

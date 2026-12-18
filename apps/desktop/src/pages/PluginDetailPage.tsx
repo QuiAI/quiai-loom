@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -47,6 +47,7 @@ export function PluginDetailPage() {
 
   const [activeTab, setActiveTab] = useState<'doctor' | 'config' | 'logs'>('doctor');
   const [busy, setBusy] = useState<string | null>(null);
+  const doctorInFlightRef = useRef(false);
 
   const [doctorChecks, setDoctorChecks] = useState<DoctorCheck[] | null>(null);
   const [doctorRaw, setDoctorRaw] = useState('');
@@ -58,6 +59,8 @@ export function PluginDetailPage() {
   const [logsText, setLogsText] = useState('');
 
   const runDoctor = useCallback(async () => {
+    if (doctorInFlightRef.current) return;
+    doctorInFlightRef.current = true;
     setBusy('doctor');
     try {
       const res = (await pluginsBridge.doctor(projectRoot, pluginId)) as {
@@ -77,6 +80,7 @@ export function PluginDetailPage() {
     } catch (err) {
       toast.error(`自检失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
+      doctorInFlightRef.current = false;
       setBusy(null);
     }
   }, [pluginId, projectRoot]);
@@ -93,6 +97,7 @@ export function PluginDetailPage() {
     } catch (err) {
       toast.error(`读取配置失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
+      doctorInFlightRef.current = false;
       setBusy(null);
     }
   }, [pluginId, projectRoot]);
@@ -126,6 +131,7 @@ export function PluginDetailPage() {
     } catch (err) {
       toast.error(`读取日志失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
+      doctorInFlightRef.current = false;
       setBusy(null);
     }
   }, [pluginId, projectRoot]);
@@ -185,7 +191,10 @@ export function PluginDetailPage() {
     );
   }
 
-  const configKeys = Object.keys(configValues);
+  const schemaMap = new Map((item?.configSchema ?? []).map((f) => [f.key, f]));
+  const configKeys = Array.from(
+    new Set([...(item?.configSchema ?? []).map((f) => f.key), ...Object.keys(configValues)]),
+  );
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
@@ -347,17 +356,22 @@ export function PluginDetailPage() {
           ) : (
             <div className="space-y-3">
               {configKeys.map((key) => {
-                const val = configValues[key];
-                if (typeof val === 'boolean') {
+                const schema = schemaMap.get(key);
+                const val = configValues[key] ?? schema?.default;
+                const isBool = schema?.type === 'boolean' || typeof val === 'boolean';
+                const isNum = schema?.type === 'number' || typeof val === 'number';
+                const isSecret = Boolean(schema?.secret);
+                const label = schema?.label ? `${schema.label} (${key})` : key;
+                if (isBool) {
                   return (
                     <label
                       key={key}
                       className="flex cursor-pointer items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-xs"
                     >
-                      <span className="font-mono font-medium">{key}</span>
+                      <span className="font-medium">{label}</span>
                       <input
                         type="checkbox"
-                        checked={val}
+                        checked={Boolean(val)}
                         onChange={(e) => setConfigValues((prev) => ({ ...prev, [key]: e.target.checked }))}
                       />
                     </label>
@@ -365,14 +379,18 @@ export function PluginDetailPage() {
                 }
                 return (
                   <label key={key} className="block space-y-1 text-xs">
-                    <span className="font-mono font-medium text-[var(--fg-muted)]">{key}</span>
+                    <span className="font-medium text-[var(--fg-muted)]">
+                      {label}
+                      {schema?.required === false ? ' · 选填' : ''}
+                    </span>
                     <Input
-                      type={typeof val === 'number' ? 'number' : 'text'}
+                      type={isSecret ? 'password' : isNum ? 'number' : 'text'}
+                      placeholder={isSecret ? '输入密钥（留空不修改）…' : ''}
                       value={val == null ? '' : String(val)}
                       onChange={(e) =>
                         setConfigValues((prev) => ({
                           ...prev,
-                          [key]: typeof val === 'number' ? Number(e.target.value) : e.target.value,
+                          [key]: isNum ? Number(e.target.value) : e.target.value,
                         }))
                       }
                     />

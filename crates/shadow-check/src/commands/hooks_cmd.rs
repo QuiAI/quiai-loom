@@ -234,6 +234,31 @@ pub(crate) fn bootstrap(opts: &CliOptions) -> ExitCode {
             }
         }
     }
+    let gate_req = format!(
+        r#"{{"id":{},"method":"graphify_gate","params":{{"caller":{}}}}}"#,
+        escape_json_string(&make_request_id("gate")),
+        escape_json_string(&opts.caller)
+    );
+    if let Ok(raw) = send_ndjson_request_with_timeout(&ep.socket_path, &gate_req, 1200) {
+        if let Ok(v) = parse_json(&raw) {
+            let enabled = v
+                .get("result")
+                .and_then(|r| r.get("enabled"))
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false);
+            if enabled {
+                if let Some(txt) = v
+                    .get("result")
+                    .and_then(|r| r.get("compactText"))
+                    .and_then(|t| t.as_str())
+                {
+                    if !txt.trim().is_empty() {
+                        lines.push(txt.trim().to_string());
+                    }
+                }
+            }
+        }
+    }
     println!(
         "{}",
         lines.join(

@@ -534,6 +534,49 @@ export class ShadowToolchainDaemon {
       });
     }
 
+    this.ipcServer.register('graphify_gate', async (rawParams) => {
+      const t0 = Date.now();
+      const params = (rawParams ?? {}) as { caller?: AgentCaller };
+      if (!this.market.runtime.has('graphify')) {
+        return { enabled: false, compactText: '' };
+      }
+      const { status } = this.market.runtime.state('graphify', 0);
+      if (status === 'disabled' || status === 'circuit_open') {
+        return { enabled: false, compactText: '' };
+      }
+      let summary = 'Graphify 图谱门禁已激活；跨模块改动前优先运行 `shadow-check plugin run graphify query <keyword>` 或 `god-nodes`。';
+      let note = 'gate-ready';
+      try {
+        const probe = Promise.race([
+          this.market.command({ id: 'graphify', command: 'plugin_cli', args: ['status'] }),
+          new Promise<null>(resolve => setTimeout(() => resolve(null), 1000)),
+        ]);
+        const reply = await probe;
+        if (reply && reply.ok && reply.result && typeof reply.result === 'object') {
+          const r = reply.result as Record<string, unknown>;
+          const nodes = r.nodeCount ?? r.nodes;
+          const communities = r.communityCount ?? r.communities;
+          if (typeof nodes === 'number') {
+            note = `${nodes} nodes` + (typeof communities === 'number' ? ` · ${communities} clusters` : '');
+            summary = `Graphify 图谱就绪（${note}）；跨模块探索优先用 \`shadow-check plugin run graphify query <keyword>\` 或 \`god-nodes\`。`;
+          }
+        }
+      } catch {
+        note = 'gate-unbuilt';
+      }
+      const compactText = `- [Graphify Gate] ${summary}`;
+      if (params.caller !== 'desktop') {
+        this.telemetry.record({
+          caller: params.caller ?? 'hook-cli',
+          tool: 'graphify_gate',
+          durationMs: Date.now() - t0,
+          compactTextLength: compactText.length,
+          note,
+        });
+      }
+      return { enabled: true, note, compactText };
+    });
+
     this.ipcServer.register('get_project_context', (rawParams) => {
       const t0 = Date.now();
       const params = (rawParams ?? {}) as { caller?: AgentCaller };

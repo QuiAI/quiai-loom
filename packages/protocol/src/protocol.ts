@@ -59,6 +59,7 @@ export type IpcMethod =
   | 'acquire_file_locks'
   | 'release_file_locks'
   | 'scan_branch_overlaps'
+  | 'graphify_gate'
   | 'shutdown';
 
 export interface IpcRequest<P = unknown> {
