@@ -8,6 +8,14 @@ import {
   type RestorePreviewResult,
 } from '@/bridge/history';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { useAppStore } from '@/stores/useAppStore';
 
 const STATUS_LABELS: Record<string, string> = {
@@ -36,6 +44,7 @@ export function HistoryPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [acting, setActing] = useState(false);
+  const [confirmRemoveRow, setConfirmRemoveRow] = useState<OperationEntry | null>(null);
   const [error, setError] = useState('');
   const [exportedPath, setExportedPath] = useState('');
 
@@ -112,12 +121,17 @@ export function HistoryPage() {
     }
   };
 
-  const handleRemove = async (row: OperationEntry) => {
-    if (!window.confirm(`确认清理操作记录「${row.action}」及对应的恢复快照？`)) return;
+  const handleRemove = (row: OperationEntry) => {
+    setConfirmRemoveRow(row);
+  };
+
+  const confirmRemoveHistory = async () => {
+    if (!confirmRemoveRow) return;
     setActing(true);
     try {
-      await historyBridge.request({ action: 'remove', id: row.id, confirmed: true });
-      toast.success('已清理记录');
+      await historyBridge.request({ action: 'remove', id: confirmRemoveRow.id, confirmed: true });
+      toast.success('已清理操作记录');
+      setConfirmRemoveRow(null);
       await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -295,6 +309,25 @@ export function HistoryPage() {
           </div>
         </div>
       )}
+    
+      <Dialog open={Boolean(confirmRemoveRow)} onOpenChange={(next) => !next && !acting && setConfirmRemoveRow(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>确认清理操作记录</DialogTitle>
+            <DialogDescription>
+              将永久删除「{confirmRemoveRow?.action}」的历史记录及对应的回滚快照。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" size="sm" disabled={acting} onClick={() => setConfirmRemoveRow(null)}>
+              取消
+            </Button>
+            <Button variant="destructive" size="sm" disabled={acting} onClick={() => void confirmRemoveHistory()}>
+              {acting ? '清理中…' : '确认清理'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

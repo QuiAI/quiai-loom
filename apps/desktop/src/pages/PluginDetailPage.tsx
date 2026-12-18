@@ -23,6 +23,13 @@ import { FeishuPage } from '@/pages/FeishuPage';
 import { SentryPage } from '@/pages/SentryPage';
 import { useAppStore } from '@/stores/useAppStore';
 
+interface PluginLogRow {
+  timestamp?: string;
+  level?: string;
+  message?: string;
+  code?: string;
+}
+
 interface DoctorCheck {
   key?: string;
   label?: string;
@@ -47,6 +54,7 @@ export function PluginDetailPage() {
   const [configValues, setConfigValues] = useState<Record<string, unknown>>({});
   const [configLoaded, setConfigLoaded] = useState(false);
 
+  const [logRows, setLogRows] = useState<PluginLogRow[] | null>(null);
   const [logsText, setLogsText] = useState('');
 
   const runDoctor = useCallback(async () => {
@@ -106,7 +114,14 @@ export function PluginDetailPage() {
     setBusy('logs');
     try {
       const res = await pluginsBridge.logs(projectRoot, pluginId);
-      setLogsText(typeof res === 'string' ? res : JSON.stringify(res, null, 2));
+      if (Array.isArray(res)) {
+        setLogRows(res as PluginLogRow[]);
+        setLogRows(null);
+    setLogsText('');
+      } else {
+        setLogRows(null);
+        setLogsText(typeof res === 'string' ? res : JSON.stringify(res, null, 2));
+      }
       setActiveTab('logs');
     } catch (err) {
       toast.error(`读取日志失败：${err instanceof Error ? err.message : String(err)}`);
@@ -134,6 +149,7 @@ export function PluginDetailPage() {
     setDoctorChecks(null);
     setDoctorRaw('');
     setConfigLoaded(false);
+    setLogRows(null);
     setLogsText('');
     void runDoctor();
   }, [pluginId, runDoctor]);
@@ -368,16 +384,38 @@ export function PluginDetailPage() {
         </Card>
       )}
 
-      {/* Tab Content: Logs */}
+      {/* Tab Content: Human-Readable Logs */}
       {activeTab === 'logs' && (
-        <Card className="space-y-2 p-4">
-          <div className="text-sm font-semibold">运行日志</div>
-          {logsText ? (
+        <Card className="space-y-2.5 p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-semibold">运行日志</span>
+            {logRows && <Badge tone="neutral">{logRows.length} 条</Badge>}
+          </div>
+          {logRows && logRows.length > 0 ? (
+            <div className="max-h-96 divide-y divide-[var(--border)]/60 overflow-auto rounded-lg border border-[var(--border)] bg-[var(--bg)]">
+              {logRows.map((row, idx) => (
+                <div key={idx} className="flex items-start gap-2.5 px-3 py-2 text-xs">
+                  <span className="shrink-0 font-mono text-[11px] text-[var(--fg-muted)]">
+                    {row.timestamp ? new Date(row.timestamp).toLocaleTimeString([], { hour12: false }) : '—'}
+                  </span>
+                  <Badge tone={row.level === 'error' ? 'danger' : 'neutral'}>
+                    {(row.level || 'info').toUpperCase()}
+                  </Badge>
+                  <div className="min-w-0 flex-1 break-words text-[var(--fg)]">
+                    {row.message || '—'}
+                    {row.code && (
+                      <span className="ml-2 font-mono text-[10px] text-[var(--fg-muted)]">[{row.code}]</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : logsText ? (
             <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-md border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-xs">
               {logsText}
             </pre>
           ) : (
-            <StateBanner kind="empty" message="暂无日志输出" />
+            <StateBanner kind="empty" message="暂无运行日志" />
           )}
         </Card>
       )}

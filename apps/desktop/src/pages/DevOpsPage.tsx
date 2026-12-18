@@ -8,6 +8,14 @@ import {
   type SafetySnapshotEntry,
 } from '@/bridge/ops';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function DevOpsPage() {
@@ -19,6 +27,7 @@ export function DevOpsPage() {
   const [snapshotLabel, setSnapshotLabel] = useState('');
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [confirmKill, setConfirmKill] = useState<ListeningPortEntry | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -54,12 +63,18 @@ export function DevOpsPage() {
     );
   }, [ports, portQuery]);
 
-  const handleKill = async (entry: ListeningPortEntry) => {
-    if (!window.confirm(`确认结束进程 ${entry.command} (PID ${entry.pid}, 端口 ${entry.port})？`)) return;
+  const handleKill = (entry: ListeningPortEntry) => {
+    setConfirmKill(entry);
+  };
+
+  const confirmKillProcess = async () => {
+    if (!confirmKill) return;
+    const entry = confirmKill;
     setBusy(`kill:${entry.pid}`);
     try {
       await opsBridge.killProcess(entry.pid, projectRoot || undefined);
       toast.success(`已结束 PID ${entry.pid}`);
+      setConfirmKill(null);
       await loadAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -220,6 +235,25 @@ export function DevOpsPage() {
           </div>
         </Card>
       </div>
+    
+      <Dialog open={Boolean(confirmKill)} onOpenChange={(next) => !next && !busy && setConfirmKill(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>确认结束监听进程</DialogTitle>
+            <DialogDescription>
+              将结束进程 {confirmKill?.command}（PID {confirmKill?.pid}，端口 {confirmKill?.port}）。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => setConfirmKill(null)}>
+              取消
+            </Button>
+            <Button variant="destructive" size="sm" disabled={busy !== null} onClick={() => void confirmKillProcess()}>
+              {busy ? '处理中…' : '确认结束'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

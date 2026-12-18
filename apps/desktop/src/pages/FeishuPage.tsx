@@ -20,6 +20,14 @@ import {
 } from '@/bridge/feishu';
 import { sourcesBridge, type WorkspaceSourceItem } from '@/bridge/sources';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { FeishuTasksPanel } from '@/components/FeishuTasksPanel';
 import { useAppStore } from '@/stores/useAppStore';
 
@@ -54,6 +62,7 @@ export function FeishuPage() {
   const [initialDraft, setInitialDraft] = useState<Record<string, string>>({});
   const [creating, setCreating] = useState(false);
   const [mutating, setMutating] = useState(false);
+  const [confirmDeleteRow, setConfirmDeleteRow] = useState<FeishuRow | null>(null);
 
   const loadSession = useCallback(async () => {
     setLoadingSession(true);
@@ -222,9 +231,14 @@ export function FeishuPage() {
     }
   };
 
-  const handleDeleteRow = async (row: FeishuRow) => {
+  const handleDeleteRow = (row: FeishuRow) => {
     if (!table) return;
-    if (!window.confirm(`确认删除飞书记录 ${row.id}？此操作会写入原表（可在操作历史中回滚）。`)) return;
+    setConfirmDeleteRow(row);
+  };
+
+  const confirmDeleteFeishuRow = async () => {
+    if (!table || !confirmDeleteRow) return;
+    const row = confirmDeleteRow;
     setMutating(true);
     try {
       await feishuBridge.mutateRow(
@@ -234,7 +248,8 @@ export function FeishuPage() {
         true,
         projectRoot || undefined,
       );
-      toast.success('已删除记录');
+      toast.success('已删除飞书记录');
+      setConfirmDeleteRow(null);
       await handleLoadTable(tableUrl);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -486,6 +501,25 @@ export function FeishuPage() {
         )}
       </Card>
       <FeishuTasksPanel />
+    
+      <Dialog open={Boolean(confirmDeleteRow)} onOpenChange={(next) => !next && !mutating && setConfirmDeleteRow(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>确认删除飞书记录</DialogTitle>
+            <DialogDescription>
+              将从飞书原表删除记录 {confirmDeleteRow?.id}（后续可在「监控 → 操作历史与回滚」恢复）。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" size="sm" disabled={mutating} onClick={() => setConfirmDeleteRow(null)}>
+              取消
+            </Button>
+            <Button variant="destructive" size="sm" disabled={mutating} onClick={() => void confirmDeleteFeishuRow()}>
+              {mutating ? '删除中…' : '确认删除'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
