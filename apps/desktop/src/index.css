@@ -150,3 +150,38 @@ input[type="checkbox"] {
   align-items: flex-start;
   gap: 0.5rem;
 }
+
+/* Mechanical Loom Dispatch animations */
+@keyframes loom-gear-cw {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes loom-gear-ccw {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+@keyframes loom-dash-flow {
+  from { stroke-dashoffset: 28; }
+  to { stroke-dashoffset: 0; }
+}
+.loom-gear-cw {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: loom-gear-cw var(--gear-dur, 18s) linear infinite;
+}
+.loom-gear-ccw {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: loom-gear-ccw var(--gear-dur, 12s) linear infinite;
+}
+.loom-conduit-flow {
+  stroke-dasharray: 6 8;
+  animation: loom-dash-flow var(--flow-dur, 1.4s) linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .loom-gear-cw,
+  .loom-gear-ccw,
+  .loom-conduit-flow {
+    animation: none !important;
+  }
+}

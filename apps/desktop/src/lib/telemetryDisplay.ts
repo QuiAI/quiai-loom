@@ -1,6 +1,6 @@
 export function callerDisplayName(caller: string): string {
   const key = caller.trim().toLowerCase();
-  if (key === 'antigravity' || key === 'gemini') return '反重力';
+  if (key === 'antigravity' || key === 'gemini') return 'Antigravity';
   if (key === 'codex') return 'Codex';
   if (key === 'claude-code' || key === 'claude') return 'Claude Code';
   if (key === 'cursor') return 'Cursor';
@@ -10,6 +10,18 @@ export function callerDisplayName(caller: string): string {
   if (key === 'cli') return 'CLI';
   if (key === 'unknown') return '其他';
   return caller || '未知来源';
+}
+
+export function callerLogoSrc(caller: string): string | null {
+  const key = caller.trim().toLowerCase();
+  if (key === 'antigravity' || key === 'gemini') return '/clients/antigravity.svg';
+  if (key === 'claude-code' || key === 'claude') return '/clients/claude-code.svg';
+  if (key === 'codex') return '/clients/codex.svg';
+  if (key === 'cursor') return '/clients/cursor.svg';
+  if (key === 'deepseek') return '/clients/deepseek.svg';
+  if (key === 'workbuddy') return '/clients/workbuddy.svg';
+  if (key === 'desktop') return '/logo-mark.svg';
+  return null;
 }
 
 export function callerDotClass(caller: string): string {

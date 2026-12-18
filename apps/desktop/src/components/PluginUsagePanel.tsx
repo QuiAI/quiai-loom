@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Activity, ArrowRight, Clock, Cpu, RefreshCw, Sparkles } from 'lucide-react';
 import { monitorBridge, type TelemetryEventItem, type TelemetrySnapshot } from '@/bridge/monitor';
+import { CallerLogo } from '@/components/CallerLogo';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import {
   callerDisplayName,
@@ -239,7 +240,7 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
                         : 'border-[var(--border)] bg-[var(--bg)] text-[var(--fg)] hover:border-[var(--fg-muted)]'
                     }`}
                   >
-                    <span className={`h-2 w-2 rounded-full ${callerDotClass(caller)}`} />
+                    <CallerLogo caller={caller} size="sm" />
                     <span className="font-medium">{callerDisplayName(caller)}</span>
                     <span className={active ? 'opacity-80' : 'text-[var(--fg-muted)]'}>
                       {count} 次 ({pct}%)
@@ -299,7 +300,7 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
         {/* Usage Activity Table */}
         {visibleRows.length === 0 ? (
           <div className="rounded-md border border-dashed border-[var(--border)] py-6 text-center text-xs text-[var(--fg-muted)]">
-            {loading ? '正在读取插件使用记录…' : '暂无插件/工具调用记录，当 Codex / 反重力 / Claude Code 调用 Loom 时会自动记录在这里。'}
+            {loading ? '正在读取插件使用记录…' : '暂无插件/工具调用记录，当 Codex / Antigravity / Claude Code 调用 Loom 时会自动记录在这里。'}
           </div>
         ) : (
           <div className="overflow-x-auto rounded-md border border-[var(--border)]">
@@ -329,7 +330,7 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
                       </td>
                       <td className="whitespace-nowrap px-3 py-2">
                         <span className="inline-flex items-center gap-1.5 font-medium">
-                          <span className={`h-2 w-2 rounded-full ${callerDotClass(ev.caller)}`} />
+                          <CallerLogo caller={ev.caller} size="sm" />
                           {callerDisplayName(ev.caller)}
                         </span>
                       </td>
