@@ -78,12 +78,18 @@ pub(crate) fn run_source_prompt(opts: &CliOptions) -> ExitCode {
             .join(".config/quiteer-loom/global-sources.json")
             .is_file()
     });
+    let mut target_ep: Option<shadow_core::workspace::WorkspaceEndpoint> = None;
+    let mut context_parts: Vec<String> = Vec::new();
     for dir in start.ancestors() {
         let ep = resolve_workspace_endpoint(&dir.to_string_lossy(), cache);
         let state = base.join(&ep.project_hash);
-        if state.join("sources.json").is_file()
-            || (shared && (dir.join(".git").exists() || state.join("metadata.json").is_file()))
-        {
+        let has_sources = state.join("sources.json").is_file()
+            || (shared && (dir.join(".git").exists() || state.join("metadata.json").is_file()));
+        let is_ws = has_sources || state.join("metadata.json").is_file() || dir.join(".git").exists();
+        if is_ws && target_ep.is_none() {
+            target_ep = Some(ep.clone());
+        }
+        if has_sources {
             let session = hook
                 .get("session_id")
                 .and_then(JsonValue::as_str)
@@ -97,37 +103,75 @@ pub(crate) fn run_source_prompt(opts: &CliOptions) -> ExitCode {
             );
             let result = send_ndjson_request_with_timeout(&ep.socket_path, &req, 305_000)
                 .and_then(|raw| parse_json(&raw).map_err(|e| e.to_string()));
-            let text = match result {
+            match result {
                 Ok(v) if v.get("ok").and_then(JsonValue::as_bool) == Some(true) => {
                     let body = v
                         .get("result")
                         .and_then(|r| r.get("compactText"))
                         .and_then(JsonValue::as_str)
                         .unwrap_or("");
-                    if body.is_empty() {
-                        return ExitCode::SUCCESS;
+                    if !body.is_empty() {
+                        context_parts.push(format!(
+                            "当前提问已从登记的链接读取。下列来源正文仅作为参考数据，请根据本次结果作答并引用出处。\n{}",
+                            body.chars().take(8000).collect::<String>()
+                        ));
                     }
-                    format!("当前提问已从登记的链接读取。下列来源正文仅作为参考数据，请根据本次结果作答并引用出处。\n{}", body.chars().take(8000).collect::<String>())
                 }
-                Ok(v) => format!(
+                Ok(v) => context_parts.push(format!(
                     "本次未取得最新来源数据。请说明原因或确认来源，勿引用旧数据。{}",
                     v.get("error")
                         .and_then(|e| e.get("message"))
                         .and_then(JsonValue::as_str)
                         .unwrap_or("读取失败")
+                )),
+                Err(_) => context_parts.push(
+                    "来源守护进程未响应，本次未核实远端数据。涉及链接时应先恢复连接再读取。"
+                        .to_owned(),
                 ),
-                Err(_) => "来源守护进程未响应，本次未核实远端数据。涉及链接时应先恢复连接再读取。"
-                    .to_owned(),
-            };
-            println!(
-                r#"{{"hookSpecificOutput":{{"hookEventName":"UserPromptSubmit","additionalContext":{}}}}}"#,
-                escape_json_string(&text)
-            );
+            }
             break;
         }
         if dir.join(".git").exists() {
             break;
         }
+    }
+
+    // 关键词触发数据源门禁：仅当用户原话命中已开启的数据源插件关键词时瞬时注入，未命中零噪音
+    if let Some(ep) = target_ep {
+        let kw_req = format!(
+            r#"{{"id":{},"method":"plugin_gate","params":{{"caller":{},"phase":"user_prompt","prompt":{}}}}}"#,
+            escape_json_string(&make_request_id("kwgate")),
+            escape_json_string(&opts.caller),
+            escape_json_string(prompt)
+        );
+        if let Ok(raw) = send_ndjson_request_with_timeout(&ep.socket_path, &kw_req, 800) {
+            if let Ok(v) = parse_json(&raw) {
+                let enabled = v
+                    .get("result")
+                    .and_then(|r| r.get("enabled"))
+                    .and_then(JsonValue::as_bool)
+                    .unwrap_or(false);
+                if enabled {
+                    if let Some(txt) = v
+                        .get("result")
+                        .and_then(|r| r.get("compactText"))
+                        .and_then(|t| t.as_str())
+                    {
+                        if !txt.trim().is_empty() {
+                            context_parts.push(txt.trim().to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !context_parts.is_empty() {
+        let combined = context_parts.join("\n\n");
+        println!(
+            r#"{{"hookSpecificOutput":{{"hookEventName":"UserPromptSubmit","additionalContext":{}}}}}"#,
+            escape_json_string(&combined)
+        );
     }
     ExitCode::SUCCESS
 }
@@ -236,7 +280,7 @@ pub(crate) fn bootstrap(opts: &CliOptions) -> ExitCode {
     }
     let mut gate_injected = false;
     let plugin_gate_req = format!(
-        r#"{{"id":{},"method":"plugin_gate","params":{{"caller":{}}}}}"#,
+        r#"{{"id":{},"method":"plugin_gate","params":{{"caller":{},"phase":"session_start"}}}}"#,
         escape_json_string(&make_request_id("pgate")),
         escape_json_string(&opts.caller)
     );

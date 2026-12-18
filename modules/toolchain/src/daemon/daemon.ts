@@ -579,7 +579,13 @@ export class ShadowToolchainDaemon {
 
     this.ipcServer.register('plugin_gate', async (rawParams) => {
       const t0 = Date.now();
-      const params = (rawParams ?? {}) as { caller?: AgentCaller };
+      const params = (rawParams ?? {}) as {
+        caller?: AgentCaller;
+        phase?: 'session_start' | 'user_prompt';
+        prompt?: string;
+      };
+      const phase = params.phase ?? 'session_start';
+      const callerKey = String(params.caller ?? 'hook-cli').trim().toLowerCase();
       const allPlugins = this.market.runtime.list(new Set());
       const active = allPlugins.filter((item) => {
         if (!item.enabled) return false;
@@ -596,9 +602,89 @@ export class ShadowToolchainDaemon {
         return { enabled: false, activePlugins: [], compactText: '' };
       }
 
-      // Probe Graphify node count quickly if Graphify is active (non-blocking 900ms cap)
+      const dataSourceKeywords: Record<string, RegExp> = {
+        'lanhu-design': /蓝湖|lanhu|原型|设计稿|切图|接口文档|样式稿|ui稿|设计图/i,
+        'feishu-tables': /飞书|feishu|多维表格|bitable|任务单|需求单|需求表|排期|缺陷表|飞书任务/i,
+        dbhub: /数据库|dbhub|mysql|postgres|sqlite|mssql|sql|表结构|schema|字段|库表|查表/i,
+        context7: /context7|官方文档|第三方库|sdk|api文档|api用法|怎么用|迁移指南|migration|版本升级/i,
+        sentry: /sentry|报错|异常|堆栈|stacktrace|线上崩溃|告警|issue/i,
+      };
+      const isDataSource = (id: string) => Object.prototype.hasOwnProperty.call(dataSourceKeywords, id);
+
+      const gateDirectives: Record<string, string> = {
+        graphify:
+          'Graphify 知识图谱门禁已开启；跨模块改动前优先运行 `shadow-check plugin run graphify query <keyword>` 或 `god-nodes`。',
+        'quiteer-pilot':
+          'Quiteer Pilot 桌面验收门禁已开启；涉及 Electron / Windows GUI 界面验收时必须调用 `qpilot` / `shadow-check plugin run quiteer-pilot`，禁止盲猜 UI 状态。',
+        'web-electron-verify':
+          'Playwright 验收门禁已开启；Web / Electron 端到端与视觉回归验收必须运行 `shadow-check plugin run web-electron-verify`。',
+        'frontend-lint':
+          'Oxlint 代码检查门禁已开启；改动前端代码后必须经由 `get_diagnostics` / `trigger_lint` 校验零错误。',
+        'frontend-typecheck':
+          'TypeScript / Vue 类型检查门禁已开启；改动代码后必须经由 `get_diagnostics` 确认零类型报错。',
+        'frontend-diagnostics':
+          '前端诊断门禁已开启；改动代码后必须通过 `get_diagnostics` / `trigger_lint` 校验零报错。',
+        context7:
+          'Context7 依赖文档门禁已命中；查询第三方库 API 必须优先走 `shadow-check plugin run context7`，禁止凭旧记忆猜写法。',
+        'lanhu-design':
+          '蓝湖设计稿门禁已命中；涉及页面样式、切图或接口文档时必须优先读取蓝湖数据源 (`pull_source` / `shadow-check sources pull lanhu`)。',
+        'feishu-tables':
+          '飞书多维表格与任务门禁已命中；涉及需求单、任务或表数据时必须先读取飞书数据源，禁止凭记忆编造字段。',
+        dbhub:
+          'DBHub 数据库门禁已命中；查表结构与只读 SQL 必须经由 `shadow-check plugin run dbhub`，禁止手猜 Schema。',
+        'flutter-dart':
+          'Flutter / Dart 诊断门禁已开启；改动 Dart 代码后必须经由 `shadow-check plugin run flutter-dart` 校验。',
+        sentry:
+          'Sentry 告警门禁已命中；排查线上报错前必须先拉取对应 Sentry Issue 堆栈上下文。',
+        'git-safety':
+          'Git 安全门禁已开启；高风险重构前必须通过 `create_snapshot` 创建安全快照并尊重文件互斥锁。',
+        'ai-harness':
+          'AI Harness 规则门禁已开启；跨端规则与 Hook 同步统一经由 Loom 管理。',
+      };
+
+      if (phase === 'user_prompt') {
+        const promptText = String(params.prompt ?? '').trim();
+        if (!promptText) {
+          return { enabled: false, activePlugins: [], compactText: '' };
+        }
+        const matched = filtered.filter((item) => {
+          const rx = dataSourceKeywords[item.manifest.id];
+          return Boolean(rx && rx.test(promptText));
+        });
+        if (matched.length === 0) {
+          return { enabled: false, activePlugins: [], compactText: '' };
+        }
+        const matchedIds = matched.map((item) => item.manifest.id);
+        const lines = [
+          `- [Loom 数据源门禁命中 · ${matchedIds.join(', ')}] 本轮提问命中已开启数据源，禁止凭旧记忆猜测：`,
+          ...matched.map((item) => `  · [${item.manifest.id}] ${gateDirectives[item.manifest.id]}`),
+        ];
+        const compactText = lines.join('\n');
+        const note = `keyword: ${matchedIds.join(', ')}`;
+        if (params.caller !== 'desktop') {
+          this.telemetry.record({
+            caller: params.caller ?? 'hook-cli',
+            tool: 'plugin_gate',
+            durationMs: Date.now() - t0,
+            compactTextLength: compactText.length,
+            note,
+          });
+        }
+        return { enabled: true, activePlugins: matchedIds, note, compactText };
+      }
+
+      // session_start phase: always inject engineering base gates; keep data-source plugins out of session_start
+      // except a 1-line fallback for Antigravity/Gemini which lacks UserPromptSubmit hooks.
+      const basePlugins = filtered.filter((item) => !isDataSource(item.manifest.id));
+      const dataPlugins = filtered.filter((item) => isDataSource(item.manifest.id));
+      const isNoPromptHookCaller = callerKey === 'antigravity' || callerKey === 'gemini';
+
+      if (basePlugins.length === 0 && !(isNoPromptHookCaller && dataPlugins.length > 0)) {
+        return { enabled: false, activePlugins: [], compactText: '' };
+      }
+
       let graphifyMeta = '';
-      if (filtered.some((item) => item.manifest.id === 'graphify')) {
+      if (basePlugins.some((item) => item.manifest.id === 'graphify')) {
         try {
           const probe = await Promise.race([
             this.market.command({ id: 'graphify', command: 'plugin_cli', args: ['status'] }),
@@ -614,56 +700,33 @@ export class ShadowToolchainDaemon {
             }
           }
         } catch {
-          // Non-fatal: still enforce the Graphify gate
+          // Non-fatal
         }
       }
+      if (graphifyMeta) {
+        gateDirectives.graphify = `Graphify 知识图谱就绪 (${graphifyMeta})；跨模块架构探索必须先走 \`shadow-check plugin run graphify query <keyword>\` 或 \`god-nodes\`。`;
+      }
 
-      const gateDirectives: Record<string, string> = {
-        graphify: graphifyMeta
-          ? `Graphify 知识图谱就绪 (${graphifyMeta})；跨模块架构探索必须先走 \`shadow-check plugin run graphify query <keyword>\` 或 \`god-nodes\`。`
-          : 'Graphify 知识图谱门禁已开启；跨模块改动前优先运行 `shadow-check plugin run graphify query <keyword>` 或 `god-nodes`。',
-        'quiteer-pilot':
-          'Quiteer Pilot 桌面验收门禁已开启；涉及 Electron / Windows GUI 界面验收时必须调用 `qpilot` / `shadow-check plugin run quiteer-pilot`，禁止盲猜 UI 状态。',
-        'web-electron-verify':
-          'Playwright 验收门禁已开启；Web / Electron 端到端与视觉回归验收必须运行 `shadow-check plugin run web-electron-verify`。',
-        'frontend-lint':
-          'Oxlint 代码检查门禁已开启；改动前端代码后必须经由 `get_diagnostics` / `trigger_lint` 校验零错误。',
-        'frontend-typecheck':
-          'TypeScript / Vue 类型检查门禁已开启；改动代码后必须经由 `get_diagnostics` 确认零类型报错。',
-        'frontend-diagnostics':
-          '前端诊断门禁已开启；改动代码后必须通过 `get_diagnostics` / `trigger_lint` 校验零报错。',
-        context7:
-          'Context7 依赖文档门禁已开启；查询第三方库 API 必须优先走 `shadow-check plugin run context7`，禁止凭旧记忆猜写法。',
-        'lanhu-design':
-          '蓝湖设计稿门禁已开启；涉及页面样式、切图或接口文档时必须优先读取蓝湖数据源 (`shadow-check sources pull lanhu`)。',
-        'feishu-tables':
-          '飞书多维表格与任务门禁已开启；涉及需求单、任务或表数据时必须先读取飞书数据源，禁止凭记忆编造字段。',
-        dbhub:
-          'DBHub 数据库门禁已开启；查表结构与只读 SQL 必须经由 `shadow-check plugin run dbhub`，禁止手猜 Schema。',
-        'flutter-dart':
-          'Flutter / Dart 诊断门禁已开启；改动 Dart 代码后必须经由 `shadow-check plugin run flutter-dart` 校验。',
-        sentry:
-          'Sentry 告警门禁已开启；排查线上报错前必须先拉取对应 Sentry Issue 堆栈上下文。',
-        'git-safety':
-          'Git 安全门禁已开启；高风险重构前必须通过 `create_snapshot` 创建安全快照并尊重文件互斥锁。',
-        'ai-harness':
-          'AI Harness 规则门禁已开启；跨端规则与 Hook 同步统一经由 Loom 管理。',
-      };
-
-      const activeIds = filtered.map((item) => item.manifest.id);
+      const activeIds = basePlugins.map((item) => item.manifest.id);
       const lines = [
-        `- [Loom 全插件门禁 · 已开启 ${activeIds.length} 项] 以下已启用的插件为本次会话的强制权威数据源与验收入口：`,
-        ...filtered.map((item) => {
+        `- [Loom 工程底座门禁 · 已开启 ${activeIds.length} 项] 以下插件为本次会话的强制工程与验收入口：`,
+        ...basePlugins.map((item) => {
           const id = item.manifest.id;
           const rule =
             gateDirectives[id] ??
-            `${item.manifest.name || id} 插件门禁已开启；相关任务必须优先调用 \`shadow-check plugin run ${id}\` 获取准确数据源。`;
+            `${item.manifest.name || id} 插件门禁已开启；相关任务必须优先调用 \`shadow-check plugin run ${id}\` 获取准确结果。`;
           return `  · [${id}] ${rule}`;
         }),
       ];
+      if (isNoPromptHookCaller && dataPlugins.length > 0) {
+        lines.push(
+          `  · [按需数据源] 已开启 ${dataPlugins.map((d) => d.manifest.id).join(' / ')}；仅当用户明确问及对应设计稿、飞书、库表、文档或报错时再调用对应工具。`,
+        );
+      }
+
       const compactText = lines.join('\n');
       const preview = activeIds.slice(0, 4).join(', ') + (activeIds.length > 4 ? ` +${activeIds.length - 4}` : '');
-      const note = `${activeIds.length} gates (${preview})`;
+      const note = `session: ${activeIds.length} gates (${preview})`;
       if (params.caller !== 'desktop') {
         this.telemetry.record({
           caller: params.caller ?? 'hook-cli',
