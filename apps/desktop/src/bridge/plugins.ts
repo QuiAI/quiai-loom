@@ -101,10 +101,14 @@ export const pluginsBridge = {
   async configSet(
     projectRoot: string,
     id: string,
-    key: string,
-    value: unknown,
+    values: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
-    return unwrapResult(await invoke<unknown>('plugin_config_set', { projectRoot, id, key, value }));
+    // The native command writes one key at a time, so apply the form's values in order.
+    let last: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(values)) {
+      last = unwrapResult(await invoke<unknown>('plugin_config_set', { projectRoot, id, key, value }));
+    }
+    return last;
   },
 
   async logs(projectRoot: string, id: string): Promise<Record<string, unknown>> {

@@ -223,7 +223,14 @@ export function LanhuLibraryPage() {
             : await sourcesBridge.manageLanhuCatalog(projectRoot, activeSource.item.alias, action, opts);
 
         if (res.catalog !== undefined) {
-          setCatalog(res.catalog);
+          setCatalog((prev) =>
+            res.catalog
+              ? {
+                  ...res.catalog,
+                  history: res.catalog.history?.length ? res.catalog.history : prev?.history,
+                }
+              : null,
+          );
           if (action !== 'page' && res.catalog?.selectedUrls) {
             setCheckedUrls(res.catalog.selectedUrls);
           }

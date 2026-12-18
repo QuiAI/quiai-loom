@@ -1,28 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Activity, FileCode2, GitCompare, LockOpen, Play, RefreshCw, Square } from 'lucide-react';
-import { bridge } from '@/bridge/tauri';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertCircle, LockOpen, Play, RefreshCw, Search, Square } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   monitorBridge,
-  type AgentTaskPacket,
-  type BranchOverlapEntry,
   type DiagnosticsResult,
   type FileLockEntry,
-  type TaskPacketListItem,
-  type TelemetrySnapshot,
 } from '@/bridge/monitor';
-import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
+import { bridge } from '@/bridge/tauri';
 import { PluginUsagePanel } from '@/components/PluginUsagePanel';
+import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function MonitorPage() {
   const { projectRoot, daemon, refreshAll } = useAppStore();
   const [diag, setDiag] = useState<DiagnosticsResult | null>(null);
-  const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
   const [locks, setLocks] = useState<FileLockEntry[]>([]);
-  const [overlaps, setOverlaps] = useState<BranchOverlapEntry[]>([]);
-  const [tasks, setTasks] = useState<TaskPacketListItem[]>([]);
-  const [activePacket, setActivePacket] = useState<AgentTaskPacket | null>(null);
+  const [diagQuery, setDiagQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [linting, setLinting] = useState(false);
 
@@ -30,18 +23,12 @@ export function MonitorPage() {
     if (!projectRoot) return;
     setLoading(true);
     try {
-      const [d, tel, lks, ov, tks] = await Promise.allSettled([
+      const [d, lks] = await Promise.allSettled([
         monitorBridge.queryDiagnostics(projectRoot),
-        monitorBridge.queryTelemetry(projectRoot),
         monitorBridge.queryFileLocks(projectRoot),
-        monitorBridge.queryBranchOverlaps(projectRoot),
-        monitorBridge.queryTasks(projectRoot),
       ]);
       if (d.status === 'fulfilled') setDiag(d.value);
-      if (tel.status === 'fulfilled') setTelemetry(tel.value);
       if (lks.status === 'fulfilled') setLocks(lks.value);
-      if (ov.status === 'fulfilled') setOverlaps(ov.value.files);
-      if (tks.status === 'fulfilled') setTasks(tks.value);
     } finally {
       setLoading(false);
     }
@@ -89,33 +76,32 @@ export function MonitorPage() {
     }
   };
 
-  const handleInspectPacket = async (taskId: string) => {
-    if (!projectRoot) return;
-    try {
-      const pkt = await monitorBridge.queryTaskPacket(projectRoot, taskId);
-      setActivePacket(pkt);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
-    }
-  };
+  const filteredDiagnostics = useMemo(() => {
+    const items = diag?.diagnostics ?? [];
+    const q = diagQuery.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((d) =>
+      `${d.file ?? ''} ${d.rule ?? ''} ${d.message}`.toLowerCase().includes(q),
+    );
+  }, [diag, diagQuery]);
 
   if (!projectRoot) {
     return (
       <StateBanner
         kind="empty"
         title="未选择工作区"
-        description="请先在左侧选择工作区以查看真实诊断、多 Agent 文件锁与遥测事件。"
+        description="请先在左侧选择工作区以查看插件使用记录、使用来源与代码诊断。"
       />
     );
   }
 
   return (
-    <div className="space-y-4">
+    <div className="mx-auto flex max-w-6xl flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight">监控 · 诊断、文件锁与遥测</h1>
+          <h1 className="text-lg font-semibold tracking-tight">监控 · 插件用量与代码诊断</h1>
           <p className="text-xs text-[var(--fg-muted)]">
-            实时观测 Oxlint / 类型诊断、多 Agent 文件锁竞争、分支文件重叠与节省 Token 遥测
+            查看各 AI 客户端插件调用记录与来源分布，按需运行增量代码诊断
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -134,149 +120,95 @@ export function MonitorPage() {
         </div>
       </div>
 
-      <PluginUsagePanel />
-
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Card className="p-3.5">
-          <div className="text-xs text-[var(--fg-muted)]">诊断错误</div>
-          <div className="mt-1 text-2xl font-semibold">{diag?.errorCount ?? diag?.diagnostics?.length ?? 0}</div>
-        </Card>
-        <Card className="p-3.5">
-          <div className="text-xs text-[var(--fg-muted)]">活跃文件锁</div>
-          <div className="mt-1 text-2xl font-semibold">{locks.length}</div>
-        </Card>
-        <Card className="p-3.5">
-          <div className="text-xs text-[var(--fg-muted)]">分支重叠文件</div>
-          <div className="mt-1 text-2xl font-semibold">{overlaps.length}</div>
-        </Card>
-        <Card className="p-3.5">
-          <div className="text-xs text-[var(--fg-muted)]">累计节省 Token</div>
-          <div className="mt-1 text-2xl font-semibold">
-            {(telemetry?.estimatedTokensSaved ?? 0).toLocaleString()}
-          </div>
-        </Card>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card className="space-y-3 p-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-sm font-semibold">
-              <LockOpen className="h-4 w-4 text-[var(--fg-muted)]" />
-              多 Agent 文件锁 ({locks.length})
-            </div>
-            {locks.length > 0 && (
-              <Button variant="outline" size="sm" onClick={() => void handleUnlock(undefined, true)}>
-                全部释放
-              </Button>
-            )}
-          </div>
-          {locks.length === 0 ? (
-            <p className="text-xs text-[var(--fg-muted)]">当前无活跃文件锁。</p>
-          ) : (
-            <div className="space-y-1.5">
-              {locks.map((l) => (
-                <div
-                  key={`${l.file}-${l.sessionId}`}
-                  className="flex items-center justify-between gap-2 rounded border border-[var(--border)] px-2.5 py-2 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="truncate font-mono">{l.file}</div>
-                    <div className="text-[11px] text-[var(--fg-muted)]">
-                      持有者：{l.caller} {l.taskHint ? `· ${l.taskHint}` : ''}
-                    </div>
-                  </div>
-                  <Button variant="outline" size="sm" onClick={() => void handleUnlock(l.file, false)}>
-                    释放
-                  </Button>
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-
-        <Card className="space-y-3 p-4">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <GitCompare className="h-4 w-4 text-[var(--fg-muted)]" />
-            并行分支重叠预警 ({overlaps.length})
-          </div>
-          {overlaps.length === 0 ? (
-            <p className="text-xs text-[var(--fg-muted)]">各 Worktree 分支修改无文件冲突。</p>
-          ) : (
-            <div className="space-y-1.5">
-              {overlaps.map((o) => (
-                <div
-                  key={o.file}
-                  className="flex items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-500/5 px-2.5 py-2 text-xs"
-                >
-                  <span className="truncate font-mono">{o.file}</span>
-                  <div className="flex flex-wrap gap-1">
-                    {o.branches.map((b) => (
-                      <Badge key={b} tone="warning">
-                        {b}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card className="space-y-2.5 p-4">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <Activity className="h-4 w-4 text-[var(--fg-muted)]" />
-            近期遥测调用 ({telemetry?.events?.length ?? 0})
-          </div>
-          <div className="max-h-64 space-y-1.5 overflow-auto">
-            {(telemetry?.events ?? []).slice(0, 20).map((ev) => (
-              <div
-                key={ev.id}
-                className="flex items-center justify-between gap-2 rounded border border-[var(--border)] px-2.5 py-1.5 text-xs"
-              >
-                <div className="min-w-0">
-                  <span className="font-mono font-medium">{ev.tool}</span>
-                  <span className="ml-2 text-[var(--fg-muted)]">{ev.caller}</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {ev.durationMs != null && <Badge tone="neutral">{ev.durationMs}ms</Badge>}
-                  {ev.estimatedTokensSaved ? <Badge tone="success">-{ev.estimatedTokensSaved} tok</Badge> : null}
-                </div>
-              </div>
+      {/* Only surface active file locks when locks actually exist (zero noise when 0) */}
+      {locks.length > 0 && (
+        <Card className="flex flex-wrap items-center justify-between gap-2 border-amber-500/40 bg-amber-500/5 px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <LockOpen className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+            <span className="font-medium">当前有 {locks.length} 个活跃文件锁：</span>
+            {locks.slice(0, 3).map((l) => (
+              <Badge key={`${l.file}-${l.sessionId}`} tone="warning">
+                {l.file} ({l.caller})
+              </Badge>
             ))}
           </div>
+          <Button variant="outline" size="sm" onClick={() => void handleUnlock(undefined, true)}>
+            全部释放
+          </Button>
         </Card>
+      )}
 
-        <Card className="space-y-2.5 p-4">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <FileCode2 className="h-4 w-4 text-[var(--fg-muted)]" />
-            Agent 任务包 ({tasks.length})
+      {/* Main Hero: Plugin Usage Records & Caller Source Breakdown */}
+      <PluginUsagePanel />
+
+      {/* Actionable Code Diagnostics Detail List */}
+      <Card className="space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <AlertCircle className="h-4 w-4 text-[var(--fg-muted)]" />
+            <h2 className="text-sm font-semibold">代码诊断明细</h2>
+            <Badge tone={(diag?.errorCount ?? 0) > 0 ? 'danger' : 'ok'}>
+              {diag?.errorCount ?? 0} 错误 · {diag?.warningCount ?? 0} 警告
+            </Badge>
+            {diag?.engineStatus?.lint && (
+              <Badge tone="neutral">Lint: {diag.engineStatus.lint.name}</Badge>
+            )}
+            {diag?.engineStatus?.typecheck && (
+              <Badge tone="neutral">Type: {diag.engineStatus.typecheck.name}</Badge>
+            )}
           </div>
-          {tasks.length === 0 ? (
-            <p className="text-xs text-[var(--fg-muted)]">暂无缓存的任务包。</p>
-          ) : (
-            <div className="max-h-40 space-y-1.5 overflow-auto">
-              {tasks.map((t) => (
-                <div
-                  key={t.taskId}
-                  className="flex items-center justify-between gap-2 rounded border border-[var(--border)] px-2.5 py-1.5 text-xs"
-                >
-                  <span className="truncate font-medium">{t.title || t.taskId}</span>
-                  <Button variant="outline" size="sm" onClick={() => void handleInspectPacket(t.taskId)}>
-                    查看
-                  </Button>
-                </div>
-              ))}
-            </div>
-          )}
-          {activePacket && (
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-[var(--surface)]/50 p-2.5 text-[11px]">
-              {activePacket.compactPrompt || activePacket.content || JSON.stringify(activePacket, null, 2)}
-            </pre>
-          )}
-        </Card>
-      </div>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--fg-muted)]" />
+            <input
+              value={diagQuery}
+              onChange={(e) => setDiagQuery(e.target.value)}
+              placeholder="过滤文件路径或报错…"
+              className="h-8 w-52 rounded-md border border-[var(--border)] bg-[var(--bg)] pl-8 pr-2 text-xs"
+            />
+          </div>
+        </div>
+
+        {filteredDiagnostics.length === 0 ? (
+          <div className="rounded-md border border-dashed border-[var(--border)] py-6 text-center text-xs text-[var(--fg-muted)]">
+            {diag ? '当前没有匹配的诊断问题' : '点击右上角「立即增量诊断」扫描项目代码'}
+          </div>
+        ) : (
+          <div className="max-h-80 overflow-auto rounded-md border border-[var(--border)]">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-[var(--border)] bg-[var(--surface)] text-[11px] text-[var(--fg-muted)]">
+                  <th className="whitespace-nowrap px-3 py-2 font-medium">级别</th>
+                  <th className="px-3 py-2 font-medium">文件位置</th>
+                  <th className="px-3 py-2 font-medium">问题描述</th>
+                  <th className="whitespace-nowrap px-3 py-2 font-medium">规则</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredDiagnostics.slice(0, 60).map((d, idx) => (
+                  <tr
+                    key={`${d.file ?? ''}-${d.line ?? 0}-${idx}`}
+                    className="border-b border-[var(--border)]/60 last:border-0 hover:bg-[var(--surface)]"
+                  >
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <Badge tone={d.severity === 'error' ? 'danger' : 'warning'}>
+                        {d.severity === 'error' ? '错误' : '警告'}
+                      </Badge>
+                    </td>
+                    <td className="max-w-[260px] truncate px-3 py-2 font-mono text-[11px]" title={d.file}>
+                      {d.file || '—'}
+                      {d.line ? `:${d.line}` : ''}
+                    </td>
+                    <td className="px-3 py-2 text-[var(--fg)]">{d.message}</td>
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-[var(--fg-muted)]">
+                      {d.rule || '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

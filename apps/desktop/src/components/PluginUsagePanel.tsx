@@ -117,10 +117,15 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
           mergedEvents.reduce((acc, e) => acc + (e.durationMs ?? 0), 0) / mergedEvents.length,
         )
       : 0);
-  const tokensSaved =
-    snapshot?.totalTokensSaved ??
-    snapshot?.estimatedTokensSaved ??
-    mergedEvents.reduce((acc, e) => acc + (e.estimatedTokensSaved ?? 0), 0);
+  const historyTokensSaved = mergedEvents.reduce(
+    (acc, e) => acc + (Number(e.estimatedTokensSaved) || 0),
+    0,
+  );
+  const tokensSaved = Math.max(
+    Number(snapshot?.totalTokensSaved) || 0,
+    Number(snapshot?.estimatedTokensSaved) || 0,
+    historyTokensSaved,
+  );
 
   const visibleRows = compact
     ? filteredEvents.slice(0, 8)

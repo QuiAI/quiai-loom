@@ -1,109 +1,385 @@
-import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Loader2,
+  RotateCcw,
+  Save,
+  SlidersHorizontal,
+  Stethoscope,
+  Terminal,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { pluginsBridge } from '@/bridge/plugins';
+import { PluginIcon } from '@/components/PluginIcon';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
+import { Input } from '@/components/ui/input';
 import { DatabasePage } from '@/pages/DatabasePage';
 import { FeishuPage } from '@/pages/FeishuPage';
 import { SentryPage } from '@/pages/SentryPage';
-import { PluginIcon } from '@/components/PluginIcon';
 import { useAppStore } from '@/stores/useAppStore';
+
+interface DoctorCheck {
+  key?: string;
+  label?: string;
+  status?: 'pass' | 'warn' | 'fail' | string;
+  version?: string;
+  detail?: string;
+  installCmd?: string;
+}
 
 export function PluginDetailPage() {
   const { id = '' } = useParams();
+  const pluginId = decodeURIComponent(id);
   const { plugins, projectRoot, refreshPlugins } = useAppStore();
-  const [output, setOutput] = useState<string>('');
-  const [busy, setBusy] = useState(false);
+  const item = plugins.status === 'ready' ? plugins.data.find((p) => p.id === pluginId) : undefined;
 
-  if (id === 'sentry-observability') return <SentryPage />;
-  if (id === 'dbhub') return <DatabasePage />;
-  if (id.includes('feishu')) return <FeishuPage />;
+  const [activeTab, setActiveTab] = useState<'doctor' | 'config' | 'logs'>('doctor');
+  const [busy, setBusy] = useState<string | null>(null);
 
-  const item = plugins.status === 'ready' ? plugins.data.find((p) => p.id === id) : undefined;
-  const isPilot = id === 'quiteer-pilot';
+  const [doctorChecks, setDoctorChecks] = useState<DoctorCheck[] | null>(null);
+  const [doctorRaw, setDoctorRaw] = useState('');
 
-  const runOp = async (label: string, fn: () => Promise<unknown>) => {
-    setBusy(true);
+  const [configValues, setConfigValues] = useState<Record<string, unknown>>({});
+  const [configLoaded, setConfigLoaded] = useState(false);
+
+  const [logsText, setLogsText] = useState('');
+
+  const runDoctor = useCallback(async () => {
+    setBusy('doctor');
     try {
-      const res = await fn();
-      setOutput(typeof res === 'string' ? res : JSON.stringify(res, null, 2));
+      const res = (await pluginsBridge.doctor(projectRoot, pluginId)) as {
+        checks?: DoctorCheck[];
+      } | DoctorCheck[];
+      if (Array.isArray(res)) {
+        setDoctorChecks(res);
+        setDoctorRaw('');
+      } else if (res && Array.isArray(res.checks)) {
+        setDoctorChecks(res.checks);
+        setDoctorRaw('');
+      } else {
+        setDoctorChecks(null);
+        setDoctorRaw(typeof res === 'string' ? res : JSON.stringify(res, null, 2));
+      }
+      setActiveTab('doctor');
+    } catch (err) {
+      toast.error(`自检失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(null);
+    }
+  }, [pluginId, projectRoot]);
+
+  const loadConfig = useCallback(async () => {
+    setBusy('config');
+    try {
+      const res = (await pluginsBridge.configGet(projectRoot, pluginId)) as {
+        values?: Record<string, unknown>;
+      };
+      setConfigValues(res?.values && typeof res.values === 'object' ? { ...res.values } : {});
+      setConfigLoaded(true);
+      setActiveTab('config');
+    } catch (err) {
+      toast.error(`读取配置失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(null);
+    }
+  }, [pluginId, projectRoot]);
+
+  const saveConfig = async () => {
+    setBusy('save-config');
+    try {
+      await pluginsBridge.configSet(projectRoot, pluginId, configValues);
+      toast.success('插件配置已保存');
+      await refreshPlugins();
+    } catch (err) {
+      toast.error(`保存配置失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const loadLogs = useCallback(async () => {
+    setBusy('logs');
+    try {
+      const res = await pluginsBridge.logs(projectRoot, pluginId);
+      setLogsText(typeof res === 'string' ? res : JSON.stringify(res, null, 2));
+      setActiveTab('logs');
+    } catch (err) {
+      toast.error(`读取日志失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(null);
+    }
+  }, [pluginId, projectRoot]);
+
+  const runLifecycle = async (label: string, fn: () => Promise<unknown>) => {
+    setBusy(label);
+    try {
+      await fn();
       toast.success(`${label}完成`);
       await refreshPlugins();
     } catch (err) {
       toast.error(`${label}失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
+  // Auto-load doctor checks when entering a plugin detail page
+  useEffect(() => {
+    if (pluginId === 'sentry-observability' || pluginId === 'dbhub' || pluginId.includes('feishu')) return;
+    setDoctorChecks(null);
+    setDoctorRaw('');
+    setConfigLoaded(false);
+    setLogsText('');
+    void runDoctor();
+  }, [pluginId, runDoctor]);
+
+  if (pluginId === 'sentry-observability') {
+    return (
+      <div className="space-y-3">
+        <Link to="/tools" className="inline-flex items-center gap-1 text-xs text-[var(--fg-muted)] hover:text-[var(--fg)]">
+          <ArrowLeft className="h-3.5 w-3.5" /> 返回插件市场
+        </Link>
+        <SentryPage />
+      </div>
+    );
+  }
+  if (pluginId === 'dbhub') {
+    return (
+      <div className="space-y-3">
+        <Link to="/tools" className="inline-flex items-center gap-1 text-xs text-[var(--fg-muted)] hover:text-[var(--fg)]">
+          <ArrowLeft className="h-3.5 w-3.5" /> 返回插件市场
+        </Link>
+        <DatabasePage />
+      </div>
+    );
+  }
+  if (pluginId.includes('feishu')) {
+    return (
+      <div className="space-y-3">
+        <Link to="/tools" className="inline-flex items-center gap-1 text-xs text-[var(--fg-muted)] hover:text-[var(--fg)]">
+          <ArrowLeft className="h-3.5 w-3.5" /> 返回插件市场
+        </Link>
+        <FeishuPage />
+      </div>
+    );
+  }
+
+  const configKeys = Object.keys(configValues);
+
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="flex items-center gap-2.5"><PluginIcon pluginId={id} /><h1 className="text-lg font-semibold">
-            {isPilot ? 'Quiteer Pilot (qpilot)' : (item?.name ?? id)}
-          </h1></div>
-          <p className="text-xs text-[var(--fg-muted)]">{item?.description ?? id}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Badge>{isPilot ? 'v0.4.0+' : (item?.version ?? 'plugin')}</Badge>
-          {item && (
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() =>
-                void runOp(item.enabled ? '停用插件' : '启用插件', () =>
-                  pluginsBridge.setEnabled(projectRoot, id, !item.enabled),
-                )
-              }
-            >
-              {item.enabled ? '停用' : '启用'}
-            </Button>
-          )}
-        </div>
+      <div className="flex items-center justify-between gap-2">
+        <Link
+          to="/tools"
+          className="inline-flex items-center gap-1.5 text-xs text-[var(--fg-muted)] transition hover:text-[var(--fg)]"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          返回插件市场
+        </Link>
       </div>
 
-      {isPilot ? (
-        <Card className="flex flex-col gap-2 text-xs text-[var(--fg-muted)]">
-          <p>外部单二进制 CDP 验收引擎，通过标准 CLI JSON / NDJSON 协议零侵入接入 Loom（#260）：</p>
-          <pre className="rounded bg-[var(--bg)] p-3 font-mono text-[11px] text-[var(--fg)]">
-{`qpilot doctor --json
-qpilot upgrade --with-skill --json
-qpilot events   # 订阅 qpilot.event.v1 实时验收事件流`}
-          </pre>
-        </Card>
-      ) : (
-        <>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" disabled={busy} onClick={() => void runOp('自检', () => pluginsBridge.doctor(projectRoot, id))}>
-              Doctor 自检
-            </Button>
-            <Button variant="outline" disabled={busy} onClick={() => void runOp('读取配置', () => pluginsBridge.configGet(projectRoot, id))}>
-              查看配置
-            </Button>
-            <Button variant="outline" disabled={busy} onClick={() => void runOp('读取日志', () => pluginsBridge.logs(projectRoot, id))}>
-              查看日志
-            </Button>
-            <Button variant="outline" disabled={busy} onClick={() => void runOp('重启', () => pluginsBridge.restart(projectRoot, id))}>
-              重启插件
-            </Button>
-            <Button variant="outline" disabled={busy} onClick={() => void runOp('恢复', () => pluginsBridge.recover(projectRoot, id))}>
-              熔断恢复
-            </Button>
-            <Button variant="outline" disabled={busy} onClick={() => void runOp('清理缓存', () => pluginsBridge.clearCache(projectRoot, id))}>
-              清理缓存
-            </Button>
+      <Card className="flex flex-wrap items-start justify-between gap-3 p-5">
+        <div className="flex items-start gap-3">
+          <PluginIcon pluginId={pluginId} className="h-10 w-10" />
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-lg font-semibold tracking-tight">{item?.name ?? pluginId}</h1>
+              {item?.version && <Badge tone="neutral">v{item.version}</Badge>}
+              <Badge tone={item?.enabled ? 'ok' : 'neutral'}>{item?.enabled ? '已启用' : '已停用'}</Badge>
+            </div>
+            <p className="mt-1 text-xs text-[var(--fg-muted)]">{item?.description ?? pluginId}</p>
           </div>
-          {output ? (
-            <Card>
-              <pre className="max-h-96 overflow-auto rounded bg-[var(--bg)] p-3 text-[11px] text-[var(--fg-muted)]">
-                {output}
-              </pre>
-            </Card>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            variant={item?.enabled ? 'outline' : 'primary'}
+            size="sm"
+            disabled={busy !== null}
+            onClick={() =>
+              void runLifecycle(item?.enabled ? '停用插件' : '启用插件', () =>
+                pluginsBridge.setEnabled(projectRoot, pluginId, !item?.enabled),
+              )
+            }
+          >
+            {item?.enabled ? '停用' : '启用'}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy !== null}
+            onClick={() => void runLifecycle('重启插件', () => pluginsBridge.restart(projectRoot, pluginId))}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            重启
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy !== null}
+            onClick={() => void runLifecycle('清理缓存', () => pluginsBridge.clearCache(projectRoot, pluginId))}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            清缓存
+          </Button>
+        </div>
+      </Card>
+
+      {/* Action Tabs */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant={activeTab === 'doctor' ? 'primary' : 'outline'}
+          size="sm"
+          disabled={busy === 'doctor'}
+          onClick={() => void runDoctor()}
+        >
+          {busy === 'doctor' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Stethoscope className="h-3.5 w-3.5" />}
+          Doctor 自检
+        </Button>
+        <Button
+          variant={activeTab === 'config' ? 'primary' : 'outline'}
+          size="sm"
+          disabled={busy === 'config'}
+          onClick={() => void loadConfig()}
+        >
+          {busy === 'config' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <SlidersHorizontal className="h-3.5 w-3.5" />}
+          插件配置
+        </Button>
+        <Button
+          variant={activeTab === 'logs' ? 'primary' : 'outline'}
+          size="sm"
+          disabled={busy === 'logs'}
+          onClick={() => void loadLogs()}
+        >
+          {busy === 'logs' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Terminal className="h-3.5 w-3.5" />}
+          运行日志
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={busy !== null}
+          onClick={() => void runLifecycle('熔断恢复', () => pluginsBridge.recover(projectRoot, pluginId))}
+        >
+          熔断恢复
+        </Button>
+      </div>
+
+      {/* Tab Content: Doctor */}
+      {activeTab === 'doctor' && (
+        <Card className="space-y-2.5 p-4">
+          <div className="text-sm font-semibold">健康自检结果</div>
+          {busy === 'doctor' && <StateBanner kind="loading" message="正在运行插件自检…" />}
+          {doctorChecks && doctorChecks.length > 0 ? (
+            <div className="space-y-2">
+              {doctorChecks.map((c, idx) => (
+                <div
+                  key={c.key ?? idx}
+                  className="flex flex-col gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-medium">
+                      {c.status === 'pass' ? (
+                        <CheckCircle2 className="h-4 w-4 text-[var(--ok-fg)]" />
+                      ) : c.status === 'warn' ? (
+                        <AlertTriangle className="h-4 w-4 text-amber-500" />
+                      ) : (
+                        <XCircle className="h-4 w-4 text-[var(--danger-fg)]" />
+                      )}
+                      <span>{c.label ?? c.key ?? '检查项'}</span>
+                    </div>
+                    {c.version && <Badge tone="ok">{c.version}</Badge>}
+                  </div>
+                  {c.detail && <div className="pl-6 text-[var(--fg-muted)]">{c.detail}</div>}
+                  {c.installCmd && (
+                    <div className="ml-6 mt-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 font-mono text-[11px]">
+                      {c.installCmd}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : doctorRaw ? (
+            <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-[var(--surface)] p-3 font-mono text-xs">
+              {doctorRaw}
+            </pre>
           ) : (
-            <StateBanner kind="empty" message="点击上方按钮执行插件自检、查看配置或实时日志" />
+            busy !== 'doctor' && <StateBanner kind="empty" message="点击「Doctor 自检」检查运行依赖与连接状态" />
           )}
-        </>
+        </Card>
+      )}
+
+      {/* Tab Content: Editable Config Form */}
+      {activeTab === 'config' && (
+        <Card className="space-y-3 p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-semibold">插件配置</span>
+            {configLoaded && configKeys.length > 0 && (
+              <Button variant="primary" size="sm" disabled={busy === 'save-config'} onClick={() => void saveConfig()}>
+                <Save className="h-3.5 w-3.5" />
+                {busy === 'save-config' ? '保存中…' : '保存配置'}
+              </Button>
+            )}
+          </div>
+          {!configLoaded ? (
+            <StateBanner kind="loading" message="读取配置中…" />
+          ) : configKeys.length === 0 ? (
+            <StateBanner kind="empty" message="该插件暂无需要手动调整的配置项。" />
+          ) : (
+            <div className="space-y-3">
+              {configKeys.map((key) => {
+                const val = configValues[key];
+                if (typeof val === 'boolean') {
+                  return (
+                    <label
+                      key={key}
+                      className="flex cursor-pointer items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-xs"
+                    >
+                      <span className="font-mono font-medium">{key}</span>
+                      <input
+                        type="checkbox"
+                        checked={val}
+                        onChange={(e) => setConfigValues((prev) => ({ ...prev, [key]: e.target.checked }))}
+                      />
+                    </label>
+                  );
+                }
+                return (
+                  <label key={key} className="block space-y-1 text-xs">
+                    <span className="font-mono font-medium text-[var(--fg-muted)]">{key}</span>
+                    <Input
+                      type={typeof val === 'number' ? 'number' : 'text'}
+                      value={val == null ? '' : String(val)}
+                      onChange={(e) =>
+                        setConfigValues((prev) => ({
+                          ...prev,
+                          [key]: typeof val === 'number' ? Number(e.target.value) : e.target.value,
+                        }))
+                      }
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {/* Tab Content: Logs */}
+      {activeTab === 'logs' && (
+        <Card className="space-y-2 p-4">
+          <div className="text-sm font-semibold">运行日志</div>
+          {logsText ? (
+            <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-md border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-xs">
+              {logsText}
+            </pre>
+          ) : (
+            <StateBanner kind="empty" message="暂无日志输出" />
+          )}
+        </Card>
       )}
     </div>
   );
