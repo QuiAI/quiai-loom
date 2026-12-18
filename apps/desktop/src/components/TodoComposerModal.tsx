@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { TodoAttachmentItem, TodoItem } from '@/bridge/types';
 import { RichTextEditor, type RichImageAttachment } from '@/components/RichTextEditor';
-import { Button } from '@/components/ui/primitives';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 export type TodoDraft = {
   creationKey: string;
@@ -62,8 +65,6 @@ export function TodoComposerModal({
     setEditorKey((k) => k + 1);
   }, [open, editingTodo]);
 
-  if (!open) return null;
-
   const handleSave = async () => {
     if (savingRef.current) return;
     const cleanTitle =
@@ -106,34 +107,33 @@ export function TodoComposerModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-2xl rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] p-4 shadow-xl">
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold">
-            {editingTodo ? '编辑待办（支持文字与图片）' : '新建待办（支持文字与图片）'}
-          </h3>
-          <Button variant="ghost" className="h-7 w-7 p-0" onClick={onClose} disabled={saving}>
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
+    <Dialog open={open} onOpenChange={(next) => !next && !saving && onClose()}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{editingTodo ? '编辑待办（支持文字与图片）' : '新建待办（支持文字与图片）'}</DialogTitle>
+        </DialogHeader>
 
-        <div className="mb-2.5 flex gap-2">
-          <input
+        <div className="flex gap-2">
+          <Input
             value={title}
             disabled={Boolean(pending.current)}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="待办标题（留空将自动取正文首行）…"
-            className="h-8 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs outline-none focus:border-[var(--fg-muted)]"
+            className="flex-1"
           />
-          <select
+          <Select
             value={priority}
             disabled={Boolean(pending.current)}
-            onChange={(e) => setPriority(e.target.value === 'high' ? 'high' : 'normal')}
-            className="h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs outline-none"
+            onValueChange={(v) => setPriority(v === 'high' ? 'high' : 'normal')}
           >
-            <option value="high">高优先级</option>
-            <option value="normal">普通优先级</option>
-          </select>
+            <SelectTrigger className="w-28">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="high">高优先级</SelectItem>
+              <SelectItem value="normal">普通优先级</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
 
         <RichTextEditor
@@ -149,7 +149,7 @@ export function TodoComposerModal({
         />
 
         {keptAttachments.length > 0 && (
-          <div className="mt-2.5 space-y-1">
+          <div className="space-y-1">
             <div className="text-[11px] text-[var(--fg-muted)]">已有附件图片（点 × 移除）</div>
             <div className="flex flex-wrap gap-2">
               {keptAttachments.map((att) => (
@@ -179,20 +179,20 @@ export function TodoComposerModal({
         )}
 
         {error && (
-          <p role="alert" className="mt-2 text-xs text-[var(--danger-fg)]">
+          <p role="alert" className="text-xs text-[var(--danger-fg)]">
             {error} · 草稿已保留，可重试同一次提交。
           </p>
         )}
 
-        <div className="mt-3 flex justify-end gap-2">
+        <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={saving}>
             取消
           </Button>
           <Button onClick={() => void handleSave()} disabled={saving}>
             {saving ? '保存中...' : editingTodo ? '保存修改' : '保存'}
           </Button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

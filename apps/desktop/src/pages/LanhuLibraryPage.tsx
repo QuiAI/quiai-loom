@@ -39,6 +39,15 @@ import {
   type WorkspaceSourceItem,
 } from '@/bridge/sources';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAppStore } from '@/stores/useAppStore';
 
 type UnifiedSource =
@@ -417,19 +426,19 @@ export function LanhuLibraryPage() {
             ))}
           </div>
 
-          <select
-            value={selectedKey}
-            onChange={(e) => setSelectedKey(e.target.value)}
-            className="h-8 min-w-[220px] max-w-[360px] flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium"
-          >
-            {filteredSources.length === 0 && <option value="">暂无资料源…</option>}
-            {filteredSources.map((s) => (
-              <option key={s.key} value={s.key}>
-                [{sourceKind(s) === 'lanhu' ? '蓝湖' : sourceKind(s)}] {sourceTitle(s)}
-                {s.scope === 'global' ? ' (全局)' : ''}
-              </option>
-            ))}
-          </select>
+          <Select value={selectedKey} onValueChange={setSelectedKey}>
+            <SelectTrigger className="min-w-[220px] max-w-[360px] flex-1 font-medium">
+              <SelectValue placeholder="暂无资料源…" />
+            </SelectTrigger>
+            <SelectContent>
+              {filteredSources.map((s) => (
+                <SelectItem key={s.key} value={s.key}>
+                  [{sourceKind(s) === 'lanhu' ? '蓝湖' : sourceKind(s)}] {sourceTitle(s)}
+                  {s.scope === 'global' ? ' (全局)' : ''}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
           {isLanhu && (
             <Badge tone="ok" >
@@ -462,18 +471,63 @@ export function LanhuLibraryPage() {
               >
                 拉取 ({checkedUrls.length})
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="whitespace-nowrap"
-                onClick={() => {
-                  setShowSchedule((v) => !v);
-                  setShowMoreMenu(false);
-                }}
-              >
-                <Clock className="h-3.5 w-3.5 shrink-0" />
-                {schedule?.enabled ? `每 ${schedule.minutes} 分` : '定时: 关'}
-              </Button>
+              <Popover open={showSchedule} onOpenChange={setShowSchedule}>
+                <PopoverTrigger asChild>
+                  <Button variant="outline" size="sm" className="whitespace-nowrap">
+                    <Clock className="h-3.5 w-3.5 shrink-0" />
+                    {schedule?.enabled ? `每 ${schedule.minutes} 分` : '定时: 关'}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold">蓝湖定时自动拉取</span>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5">
+                      <input type="checkbox" checked={schedEnabled} onChange={(e) => setSchedEnabled(e.target.checked)} />
+                      <span>{schedEnabled ? '开启' : '关闭'}</span>
+                    </label>
+                  </div>
+                  {schedEnabled && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {SCHEDULE_PRESETS.map((p) => (
+                        <button
+                          key={p.minutes}
+                          type="button"
+                          onClick={() => setSchedMinutes(p.minutes)}
+                          className={`whitespace-nowrap rounded border px-2 py-0.5 text-[11px] ${
+                            schedMinutes === p.minutes
+                              ? 'border-[var(--fg)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                              : 'border-[var(--border)]'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min={10}
+                        value={schedMinutes}
+                        onChange={(e) => setSchedMinutes(Math.max(10, Number(e.target.value) || 10))}
+                        className="h-6 w-16 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-[11px]"
+                      />
+                      <span className="text-[var(--fg-muted)]">分钟</span>
+                    </div>
+                  )}
+                  <div className="flex justify-end gap-1.5">
+                    <Button variant="ghost" size="sm" onClick={() => setShowSchedule(false)}>取消</Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={busyAction !== null}
+                      onClick={() => {
+                        void runLanhuOp('schedule', { schedule: { enabled: schedEnabled, minutes: schedMinutes } });
+                        setShowSchedule(false);
+                      }}
+                    >
+                      保存计划
+                    </Button>
+                  </div>
+                </PopoverContent>
+              </Popover>
             </>
           )}
 
@@ -581,60 +635,6 @@ export function LanhuLibraryPage() {
           </Button>
         </div>
       </div>
-
-      {/* Collapsible Schedule Panel */}
-      {isLanhu && showSchedule && (
-        <Card className="flex flex-wrap items-center justify-between gap-3 p-3 text-xs">
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium">
-              <input type="checkbox" checked={schedEnabled} onChange={(e) => setSchedEnabled(e.target.checked)} />
-              <span>开启蓝湖定时自动拉取</span>
-            </label>
-            {schedEnabled && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {SCHEDULE_PRESETS.map((p) => (
-                  <button
-                    key={p.minutes}
-                    type="button"
-                    onClick={() => setSchedMinutes(p.minutes)}
-                    className={`whitespace-nowrap rounded border px-2 py-0.5 text-[11px] ${
-                      schedMinutes === p.minutes
-                        ? 'border-[var(--fg)] bg-[var(--accent)] text-[var(--accent-fg)]'
-                        : 'border-[var(--border)]'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-                <input
-                  type="number"
-                  min={10}
-                  value={schedMinutes}
-                  onChange={(e) => setSchedMinutes(Math.max(10, Number(e.target.value) || 10))}
-                  className="h-6 w-16 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-[11px]"
-                />
-                <span className="text-[var(--fg-muted)]">分钟</span>
-              </div>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Button variant="ghost" size="sm" onClick={() => setShowSchedule(false)}>
-              取消
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={busyAction !== null}
-              onClick={() => {
-                void runLanhuOp('schedule', { schedule: { enabled: schedEnabled, minutes: schedMinutes } });
-                setShowSchedule(false);
-              }}
-            >
-              保存计划
-            </Button>
-          </div>
-        </Card>
-      )}
 
       {/* Collapsible Add Source Panel */}
       {showAdd && (

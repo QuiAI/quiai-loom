@@ -21,7 +21,8 @@ import {
 import { toast } from 'sonner';
 import { opsBridge } from '@/bridge/ops';
 import { CommandPalette } from '@/components/CommandPalette';
-import { Button } from '@/components/ui/primitives';
+import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { useAppStore } from '@/stores/useAppStore';
 
@@ -102,22 +103,24 @@ export function AppShell() {
           </div>
 
           <div className="mb-3 flex items-center gap-1">
-            <select
-              aria-label="切换工作区"
-              value={activeWorkspaceId ?? ''}
-              onChange={(e) => {
-                const ws = workspaces.find((w) => w.id === e.target.value);
-                if (ws) selectWorkspace(ws);
-              }}
-              className="h-8 min-w-0 flex-1 truncate rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--fg)] outline-none"
-            >
-              {workspaces.length === 0 && <option value="">未选择工作区</option>}
-              {workspaces.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
+            <Select
+                value={activeWorkspaceId ?? ''}
+                onValueChange={(val) => {
+                  const found = workspaces.find((w) => w.id === val);
+                  if (found) selectWorkspace(found);
+                }}
+              >
+                <SelectTrigger aria-label="切换工作区" className="min-w-0 flex-1">
+                  <SelectValue placeholder="选择工作区…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {workspaces.map((w) => (
+                    <SelectItem key={w.id} value={w.id}>
+                      {w.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             <Button
               variant="outline"
               className="h-8 w-8 shrink-0 p-0"
