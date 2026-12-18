@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search } from 'lucide-react';
+import { PluginIcon } from '@/components/PluginIcon';
 import { toast } from 'sonner';
 import { monitorBridge } from '@/bridge/monitor';
 import { useAppStore } from '@/stores/useAppStore';
@@ -10,6 +11,7 @@ interface PaletteAction {
   group: string;
   label: string;
   hint?: string;
+  pluginId?: string;
   run: () => void | Promise<void>;
 }
 
@@ -77,6 +79,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
     const pluginItems: PaletteAction[] = pluginList.map((p) => ({
       id: `plugin-${p.id}`,
+      pluginId: p.id,
       group: '插件',
       label: p.name,
       hint: p.enabled ? '已启用' : '未启用',
@@ -140,6 +143,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                   <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--fg-muted)]">
                     {item.group}
                   </span>
+                  {item.pluginId && <PluginIcon pluginId={item.pluginId} framed={false} className="h-3.5 w-3.5" />}
                   <span className="truncate font-medium">{item.label}</span>
                 </div>
                 {item.hint && (

@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import type {
   AsyncState,
   DaemonHealth,
@@ -7,6 +7,8 @@ import type {
   SourceItem,
   PluginItem,
   PortItem,
+  TodoAttachmentItem,
+  TodoGroup,
   TodoItem,
   WorktreeItem,
 } from './types';
@@ -76,6 +78,47 @@ function unwrapArray(raw: unknown, keys: string[]): unknown[] | null {
   return null;
 }
 
+
+function mapTodoItem(item: unknown): TodoItem {
+  const r = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+  const rawAtts = Array.isArray(r.attachments) ? r.attachments : [];
+  const attachments: TodoAttachmentItem[] = rawAtts
+    .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
+    .map((a, idx) => {
+      const previewPath = typeof a.previewPath === 'string' ? a.previewPath : undefined;
+      const previewUrl =
+        typeof a.previewUrl === 'string'
+          ? a.previewUrl
+          : previewPath
+            ? convertFileSrc(previewPath)
+            : undefined;
+      return {
+        id: typeof a.id === 'string' ? a.id : `att-${idx}`,
+        name: typeof a.name === 'string' ? a.name : undefined,
+        mimeType: typeof a.mimeType === 'string' ? a.mimeType : undefined,
+        path: typeof a.path === 'string' ? a.path : undefined,
+        previewPath,
+        previewUrl,
+      };
+    });
+  return {
+    id: requiredString(r.id, '待办'),
+    title: requiredString(r.title, '待办'),
+    done: Boolean(r.done ?? r.completed ?? r.status === 'done'),
+    source: typeof r.source === 'string' ? r.source : undefined,
+    priority: typeof r.priority === 'string' ? r.priority : undefined,
+    note: typeof r.note === 'string' ? r.note : undefined,
+    contentHtml: typeof r.contentHtml === 'string' ? r.contentHtml : undefined,
+    attachments: attachments.length > 0 ? attachments : undefined,
+    createdAt: typeof r.createdAt === 'string' ? r.createdAt : undefined,
+    revision:
+      typeof r.revision === 'number' && Number.isSafeInteger(r.revision) && r.revision >= 0
+        ? r.revision
+        : undefined,
+    status: typeof r.status === 'string' ? r.status : undefined,
+  };
+}
+
 export const bridge = {
   async queryDaemonHealth(projectRoot: string): Promise<AsyncState<DaemonHealth>> {
     try {
@@ -104,19 +147,7 @@ export const bridge = {
       if (list.length === 0) return { status: 'empty', message: '当前待办队列为空' };
       return {
         status: 'ready',
-        data: list.map((item) => {
-          const r = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
-          return {
-            id: requiredString(r.id, '待办'),
-            title: requiredString(r.title, '待办'),
-            done: Boolean(r.done ?? r.completed ?? r.status === 'done'),
-            source: typeof r.source === 'string' ? r.source : undefined,
-            priority: typeof r.priority === 'string' ? r.priority : undefined,
-            note: typeof r.note === 'string' ? r.note : undefined,
-            revision: typeof r.revision === 'number' && Number.isSafeInteger(r.revision) && r.revision >= 0 ? r.revision : undefined,
-            status: typeof r.status === 'string' ? r.status : undefined,
-          };
-        }),
+        data: list.map(mapTodoItem),
       };
     } catch (err) {
       return { status: 'error', error: errText(err) };
@@ -125,12 +156,63 @@ export const bridge = {
 
   async createTodo(
     projectRoot: string,
-    payload: { creationKey: string; title: string; note: string; contentHtml: string; priority: 'high' | 'normal' },
+    payload: {
+      creationKey: string;
+      title: string;
+      note: string;
+      contentHtml: string;
+      attachments?: Array<{ name: string; mimeType: string; dataBase64: string }>;
+      priority: 'high' | 'normal';
+    },
   ): Promise<void> {
     requireProject(projectRoot);
-    const result = await invokeResult('create_todo', { projectRoot, ...payload, attachmentsJson: null });
+    const { attachments, ...rest } = payload;
+    const attachmentsJson = attachments && attachments.length > 0 ? JSON.stringify(attachments) : null;
+    const result = await invokeResult('create_todo', { projectRoot, ...rest, attachmentsJson });
     requiredString(result.id, '待办创建确认');
   },
+
+  async queryAllTodos(): Promise<{ groups: TodoGroup[]; error?: string }> {
+    const result = await invokeResult('query_all_todos', {});
+    const rawGroups = Array.isArray(result.groups) ? result.groups : [];
+    const groups: TodoGroup[] = rawGroups
+      .filter((g): g is Record<string, unknown> => Boolean(g && typeof g === 'object'))
+      .map((g) => ({
+        projectRoot: typeof g.projectRoot === 'string' ? g.projectRoot : '',
+        workspace: typeof g.workspace === 'string' ? g.workspace : '未命名工作区',
+        todos: Array.isArray(g.todos) ? g.todos.map(mapTodoItem) : [],
+        error: typeof g.error === 'string' ? g.error : undefined,
+      }));
+    return { groups, error: typeof result.error === 'string' ? result.error : undefined };
+  },
+
+  async editTodo(
+    projectRoot: string,
+    payload: {
+      id: string;
+      expectedRevision?: number;
+      title: string;
+      note: string;
+      contentHtml: string;
+      attachments?: Array<{ name: string; mimeType: string; dataBase64: string }>;
+      keepAttachmentIds?: string[];
+      priority: 'high' | 'normal';
+    },
+  ): Promise<void> {
+    requireProject(projectRoot);
+    const { attachments, keepAttachmentIds, ...rest } = payload;
+    const attachmentsJson = attachments && attachments.length > 0 ? JSON.stringify(attachments) : null;
+    const keepAttachmentIdsJson =
+      keepAttachmentIds !== undefined ? JSON.stringify(keepAttachmentIds) : null;
+    const result = await invokeResult('edit_todo', {
+      projectRoot,
+      ...rest,
+      attachmentsJson,
+      keepAttachmentIdsJson,
+    });
+    if (result.id !== payload.id) throw new Error('未收到待办编辑确认');
+  },
+
 
   async toggleTodoStatus(projectRoot: string, id: string, done: boolean, revision?: number): Promise<void> {
     requireProject(projectRoot);

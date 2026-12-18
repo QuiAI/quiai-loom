@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Cpu, FileCode2, Plug, RefreshCw, Save, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Copy, Cpu, FileCode2, Plug, RefreshCw, Save, ShieldAlert, Terminal } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   opsBridge,
@@ -40,6 +40,7 @@ export function HarnessPage() {
   const [selectedTargets, setSelectedTargets] = useState<string[]>([]);
 
   const [loading, setLoading] = useState(false);
+  const [dsCmd, setDsCmd] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
@@ -115,6 +116,21 @@ export function HarnessPage() {
       const synced = await opsBridge.syncProjectRules(projectRoot, rulesContent, selectedTargets);
       toast.success(`已同步规则到 ${synced.length} 个客户端文件`);
       await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleGenDeepSeek = async () => {
+    if (!projectRoot) return;
+    setBusy('deepseek');
+    try {
+      const cmd = await opsBridge.configureDeepSeek(projectRoot);
+      setDsCmd(cmd);
+      await navigator.clipboard.writeText(cmd);
+      toast.success('已生成 DeepSeek 启动命令并复制到剪贴板');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
@@ -301,6 +317,33 @@ export function HarnessPage() {
           )}
         </Card>
       </div>
+    
+      <Card className="space-y-2.5 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold">
+            <Terminal className="h-4 w-4 text-[var(--fg-muted)]" />
+            DeepSeek 独立启动命令
+          </div>
+          <Button variant="outline" size="sm" disabled={!projectRoot || busy !== null} onClick={() => void handleGenDeepSeek()}>
+            生成并复制启动命令
+          </Button>
+        </div>
+        {dsCmd && (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-xs">
+            <span className="truncate">{dsCmd}</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                void navigator.clipboard.writeText(dsCmd);
+                toast.success('已复制');
+              }}
+            >
+              <Copy className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

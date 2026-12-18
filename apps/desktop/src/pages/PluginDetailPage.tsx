@@ -6,6 +6,7 @@ import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import { DatabasePage } from '@/pages/DatabasePage';
 import { FeishuPage } from '@/pages/FeishuPage';
 import { SentryPage } from '@/pages/SentryPage';
+import { PluginIcon } from '@/components/PluginIcon';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function PluginDetailPage() {
@@ -16,7 +17,7 @@ export function PluginDetailPage() {
 
   if (id === 'sentry-observability') return <SentryPage />;
   if (id === 'dbhub') return <DatabasePage />;
-  if (id.startsWith('feishu-')) return <FeishuPage />;
+  if (id.includes('feishu')) return <FeishuPage />;
 
   const item = plugins.status === 'ready' ? plugins.data.find((p) => p.id === id) : undefined;
   const isPilot = id === 'quiteer-pilot';
@@ -39,9 +40,9 @@ export function PluginDetailPage() {
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-lg font-semibold">
+          <div className="flex items-center gap-2.5"><PluginIcon pluginId={id} /><h1 className="text-lg font-semibold">
             {isPilot ? 'Quiteer Pilot (qpilot)' : (item?.name ?? id)}
-          </h1>
+          </h1></div>
           <p className="text-xs text-[var(--fg-muted)]">{item?.description ?? id}</p>
         </div>
         <div className="flex items-center gap-2">

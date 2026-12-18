@@ -19,6 +19,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { opsBridge } from '@/bridge/ops';
 import { CommandPalette } from '@/components/CommandPalette';
 import { Button } from '@/components/ui/primitives';
 import { cn } from '@/lib/utils';
@@ -50,6 +51,14 @@ export function AppShell() {
     addWorkspace,
   } = useAppStore();
   const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    const label =
+      daemon.status === 'ready'
+        ? `Quiteer Loom · 在线`
+        : 'Quiteer Loom · 待命';
+    void opsBridge.updateTrayStatus(label);
+  }, [daemon.status]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -187,13 +196,23 @@ export function AppShell() {
           )}
           {(daemon.status === 'idle' || daemon.status === 'loading') && <span>检测中...</span>}
         </div>
-        <button
-          className="inline-flex items-center gap-1 hover:text-[var(--fg)] cursor-pointer"
-          onClick={() => void refreshAll()}
-        >
-          <RefreshCw className="h-3 w-3" />
-          <span>刷新</span>
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 hover:text-[var(--fg)] cursor-pointer"
+            onClick={() => void refreshAll()}
+          >
+            <RefreshCw className="h-3 w-3" />
+            <span>刷新</span>
+          </button>
+          <button
+            type="button"
+            className="hover:text-[var(--fg)] cursor-pointer"
+            onClick={() => void opsBridge.hideToTray()}
+          >
+            收到托盘
+          </button>
+        </div>
       </footer>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>

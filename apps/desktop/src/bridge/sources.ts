@@ -1,13 +1,40 @@
 import { invoke } from '@tauri-apps/api/core';
 
+export type WorkspaceSourceKind = 'lanhu' | 'feishu-table' | 'mastergo' | 'api-doc' | 'scenario' | 'custom';
+
 export interface WorkspaceSourceItem {
   alias: string;
   url: string;
-  kind?: string;
+  kind?: WorkspaceSourceKind | string;
   label?: string;
+  purpose?: string;
   summary?: string;
   updatedAt?: number;
   lastPulledAt?: number;
+}
+
+export interface LibrarySourceEntry {
+  id: string;
+  revision: number;
+  alias: string;
+  label: string;
+  kind: string;
+  url: string;
+  purpose?: string;
+}
+
+export interface LanhuSchedule {
+  enabled: boolean;
+  minutes: number;
+  running?: boolean;
+  nextRunAt?: number;
+  lastRunAt?: number;
+  lastError?: string;
+}
+
+export interface LanhuScheduleInput {
+  enabled: boolean;
+  minutes: number;
 }
 
 export interface LanhuCatalogPage {
@@ -60,6 +87,7 @@ export interface LanhuQueueState {
 }
 
 export interface LanhuCatalogResponse {
+  schedule?: LanhuSchedule;
   catalog?: LanhuCatalogState | null;
   queue?: LanhuQueueState | null;
   syncBlocked?: 'disabled' | 'circuit_open' | 'unavailable';
@@ -71,6 +99,9 @@ export interface LanhuCatalogResponse {
 }
 
 export type LanhuCatalogAction =
+  | 'schedule'
+  | 'pause-schedules'
+  | 'resume-schedules'
   | 'get'
   | 'sync'
   | 'select'
@@ -95,7 +126,25 @@ export const sourcesBridge = {
     return Array.isArray(parsed?.result?.sources) ? (parsed.result.sources as WorkspaceSourceItem[]) : [];
   },
 
-  async saveSource(projectRoot: string, source: { alias: string; url: string; kind?: string; label?: string }) {
+  async listGlobalSources(): Promise<LibrarySourceEntry[]> {
+    if (!isTauri()) return [];
+    try {
+      const raw = await invoke<string>('global_sources', {
+        requestJson: JSON.stringify({ action: 'list', all: true }),
+      });
+      const reply = JSON.parse(raw);
+      return reply?.ok === true && Array.isArray(reply.result?.entries)
+        ? (reply.result.entries as LibrarySourceEntry[])
+        : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async saveSource(
+    projectRoot: string,
+    source: { alias: string; url: string; kind?: string; label?: string; purpose?: string },
+  ) {
     if (!isTauri()) throw new Error('请在桌面端管理工作区资料源。');
     const raw = await invoke<string>('save_workspace_source', {
       projectRoot,
@@ -134,7 +183,7 @@ export const sourcesBridge = {
     projectRoot: string,
     alias: string,
     action: LanhuCatalogAction,
-    opts?: { selectedUrls?: string[]; pageUrl?: string },
+    opts?: { selectedUrls?: string[]; pageUrl?: string; schedule?: LanhuScheduleInput },
   ): Promise<LanhuCatalogResponse> {
     if (!isTauri()) throw new Error('请在桌面端操作蓝湖目录。');
     const raw = await invoke<string>('manage_lanhu_catalog', {
@@ -143,13 +192,35 @@ export const sourcesBridge = {
       action,
       selectedUrls: opts?.selectedUrls ?? null,
       pageUrl: opts?.pageUrl ?? null,
-      schedule: null,
+      schedule: opts?.schedule ?? null,
     });
     const response = JSON.parse(raw);
     if (response.error || !response.result) {
       throw new Error(response.error?.message ?? '蓝湖目录操作失败');
     }
     return response.result as LanhuCatalogResponse;
+  },
+
+  async inspectGlobalLanhu(
+    entry: LibrarySourceEntry,
+    op: LanhuCatalogAction,
+    opts?: { selectedUrls?: string[]; pageUrl?: string; schedule?: LanhuScheduleInput },
+  ): Promise<LanhuCatalogResponse> {
+    if (!isTauri()) throw new Error('请在桌面端操作全局蓝湖资料源。');
+    const raw = await invoke<string>('global_sources', {
+      requestJson: JSON.stringify({
+        action: 'inspect',
+        id: entry.id,
+        revision: entry.revision,
+        op,
+        ...opts,
+      }),
+    });
+    const reply = JSON.parse(raw);
+    if (reply?.ok !== true || !reply.result) {
+      throw new Error(reply?.error?.message ?? '全局蓝湖资料操作失败');
+    }
+    return reply.result as LanhuCatalogResponse;
   },
 
   async openUrl(url: string): Promise<void> {

@@ -158,6 +158,30 @@ export const opsBridge = {
     await invoke('download_desktop_update', { version, progress });
   },
 
+  async configureDeepSeek(projectRoot: string, disabled = '', externalMcp = ''): Promise<string> {
+    ensureDesktop('DeepSeek 接入');
+    const raw = await invoke<string>('configure_deepseek', {
+      projectRoot,
+      disabled,
+      externalMcp: externalMcp || null,
+    });
+    const receipt = JSON.parse(raw) as { ok?: boolean; launchCommand?: string };
+    if (!receipt.ok || typeof receipt.launchCommand !== 'string') {
+      throw new Error('未收到 DeepSeek 启动命令');
+    }
+    return receipt.launchCommand;
+  },
+
+  async hideToTray(): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('hide_main_to_tray');
+  },
+
+  async updateTrayStatus(statusText: string): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('update_tray_status', { statusText }).catch(() => undefined);
+  },
+
   async restartDesktopUpdate(version: string): Promise<void> {
     ensureDesktop('软件更新');
     await invoke('restart_desktop_update', { version });

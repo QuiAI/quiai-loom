@@ -12,6 +12,15 @@ export interface DaemonHealth {
   raw?: unknown;
 }
 
+export interface TodoAttachmentItem {
+  id: string;
+  name?: string;
+  mimeType?: string;
+  path?: string;
+  previewPath?: string;
+  previewUrl?: string;
+}
+
 export interface TodoItem {
   id: string;
   title: string;
@@ -19,8 +28,18 @@ export interface TodoItem {
   revision?: number;
   priority?: string;
   note?: string;
+  contentHtml?: string;
+  attachments?: TodoAttachmentItem[];
+  createdAt?: string;
   source?: string;
   status?: string;
+}
+
+export interface TodoGroup {
+  projectRoot: string;
+  workspace: string;
+  todos: TodoItem[];
+  error?: string;
 }
 
 export interface SourceItem {

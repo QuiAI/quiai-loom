@@ -114,6 +114,7 @@ export const monitorBridge = {
     if (!isTauri() || !projectRoot) return { errorCount: 0, warningCount: 0, diagnostics: [] };
     const parsed = JSON.parse(await invoke<string>('query_diagnostics', { projectRoot, files: [] }));
     if (!parsed?.ok || !parsed?.result) throw new Error(parsed?.error?.message ?? '诊断查询失败');
+    // The daemon reports counts under `summary`; older builds used top-level fields.
     const raw = parsed.result as DiagnosticsResult & {
       summary?: { errorCount?: number; warningCount?: number };
     };
@@ -137,6 +138,7 @@ export const monitorBridge = {
     if (!isTauri() || !projectRoot) return { totalCalls: 0, estimatedTokensSaved: 0, events: [] };
     const parsed = JSON.parse(await invoke<string>('query_telemetry', { projectRoot }));
     if (!parsed?.ok || !parsed?.result) throw new Error(parsed?.error?.message ?? '遥测查询失败');
+    // The daemon snapshot uses `totalTokensSaved` / `recentEvents`.
     const raw = parsed.result as TelemetrySnapshot & {
       totalTokensSaved?: number;
       recentEvents?: TelemetryEventItem[];
@@ -230,18 +232,19 @@ export const monitorBridge = {
       status: status || null,
     });
     const parsed = JSON.parse(raw);
-    if (parsed?.ok === false) {
-      throw new Error(parsed?.error?.message ?? '飞书任务读取失败');
-    }
+    if (parsed?.ok === false) throw new Error(parsed?.error?.message ?? '飞书任务读取失败');
     const data = parsed?.data ?? parsed;
+    // The CLI returns `task_guid` / `title`; the desktop panel uses `guid` / `summary`.
     const rawTasks = Array.isArray(data?.tasks) ? (data.tasks as Array<Record<string, unknown>>) : [];
-    const tasks: FeishuTaskSummary[] = rawTasks.map((item) => ({
-      guid: String(item.guid ?? item.task_guid ?? ''),
-      summary: String(item.summary ?? item.title ?? ''),
-      completedAt: typeof item.completedAt === 'string' ? item.completedAt : undefined,
-      due: typeof item.due === 'string' ? item.due : undefined,
-      url: typeof item.url === 'string' ? item.url : undefined,
-    })).filter((t) => t.guid);
+    const tasks: FeishuTaskSummary[] = rawTasks
+      .map((item) => ({
+        guid: String(item.guid ?? item.task_guid ?? ''),
+        summary: String(item.summary ?? item.title ?? ''),
+        completedAt: typeof item.completedAt === 'string' ? item.completedAt : undefined,
+        due: typeof item.due === 'string' ? item.due : undefined,
+        url: typeof item.url === 'string' ? item.url : undefined,
+      }))
+      .filter((task) => task.guid);
     return {
       tasks,
       tasklists: Array.isArray(data?.tasklists) ? (data.tasklists as Array<{ guid: string; name: string }>) : [],
