@@ -23,6 +23,17 @@ import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import { FeishuTasksPanel } from '@/components/FeishuTasksPanel';
 import { useAppStore } from '@/stores/useAppStore';
 
+/** Cell display: unwrap Feishu person/link/text objects instead of dumping JSON. */
+function displayValue(value: unknown): string {
+  if (value == null) return '';
+  if (Array.isArray(value)) return value.map(displayValue).filter(Boolean).join('、');
+  if (typeof value === 'object') {
+    const v = value as Record<string, unknown>;
+    return String(v.name ?? v.en_name ?? v.text ?? v.link ?? JSON.stringify(v));
+  }
+  return String(value);
+}
+
 export function FeishuPage() {
   const { projectRoot } = useAppStore();
   const [session, setSession] = useState<FeishuSessionState>({ loggedIn: false });
@@ -40,6 +51,7 @@ export function FeishuPage() {
 
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [draftValues, setDraftValues] = useState<Record<string, string>>({});
+  const [initialDraft, setInitialDraft] = useState<Record<string, string>>({});
   const [creating, setCreating] = useState(false);
   const [mutating, setMutating] = useState(false);
 
@@ -126,11 +138,12 @@ export function FeishuPage() {
   const startEdit = (row: FeishuRow) => {
     const next: Record<string, string> = {};
     for (const f of table?.fields ?? []) {
-      const v = row.values[f.key];
-      next[f.key] = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+      if (f.type === 'readonly') continue;
+      next[f.key] = displayValue(row.values[f.key]);
     }
     setEditingRowId(row.id);
     setCreating(false);
+    setInitialDraft(next);
     setDraftValues(next);
   };
 
@@ -141,14 +154,17 @@ export function FeishuPage() {
     }
     setCreating(true);
     setEditingRowId(null);
+    setInitialDraft({});
     setDraftValues(next);
   };
 
-  const buildPayloadFields = () => {
+  const buildPayloadFields = (onlyChanged = false) => {
     const out: Record<string, unknown> = {};
     for (const f of table?.fields ?? []) {
       if (f.type === 'readonly') continue;
       const raw = draftValues[f.key] ?? '';
+      // Untouched fields (e.g. person / attachment objects) must not be rewritten as text.
+      if (onlyChanged && raw === (initialDraft[f.key] ?? '')) continue;
       if (f.type === 'number') {
         const n = Number(raw);
         out[f.key] = raw.trim() === '' || Number.isNaN(n) ? null : n;
@@ -181,10 +197,16 @@ export function FeishuPage() {
         toast.success('已新增飞书记录');
       } else if (editingRowId) {
         const existing = table.rows.find((r) => r.id === editingRowId);
+        const changedFields = buildPayloadFields(true);
+        if (Object.keys(changedFields).length === 0) {
+          toast.message('没有修改任何字段');
+          setEditingRowId(null);
+          return;
+        }
         await feishuBridge.mutateRow(
           'update',
           tableUrl,
-          { tableId: table.id, id: editingRowId, fields: buildPayloadFields(), stamp: existing?.stamp },
+          { tableId: table.id, id: editingRowId, fields: changedFields, stamp: existing?.stamp },
           true,
           projectRoot || undefined,
         );
@@ -437,8 +459,7 @@ export function FeishuPage() {
                     {table.rows.map((row) => (
                       <tr key={row.id} className="border-b border-[var(--border)] last:border-0">
                         {table.fields.map((f) => {
-                          const v = row.values[f.key];
-                          const text = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+                          const text = displayValue(row.values[f.key]);
                           return (
                             <td key={f.key} className="max-w-[220px] truncate px-2.5 py-2" title={text}>
                               {text || '—'}
