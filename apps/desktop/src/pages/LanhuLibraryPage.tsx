@@ -173,6 +173,19 @@ export function LanhuLibraryPage() {
   const [schedEnabled, setSchedEnabled] = useState(false);
   const [schedMinutes, setSchedMinutes] = useState(60);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!lightboxSrc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setLightboxSrc(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [lightboxSrc]);
   const [removeConfirmAlias, setRemoveConfirmAlias] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
 
@@ -1243,10 +1256,12 @@ export function LanhuLibraryPage() {
         >
           <button
             type="button"
-            className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
+            className="absolute right-4 top-4 flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-xs text-white hover:bg-white/20"
             onClick={() => setLightboxSrc(null)}
+            title="按 Esc 关闭预览"
           >
-            <X className="h-5 w-5" />
+            <span className="font-mono text-[10px] opacity-80">ESC</span>
+            <X className="h-4 w-4" />
           </button>
           <img
             src={lightboxSrc}

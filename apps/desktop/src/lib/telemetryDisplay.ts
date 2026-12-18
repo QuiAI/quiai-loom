@@ -82,6 +82,7 @@ const TOOL_LABELS: Record<string, string> = {
   scan_branch_overlaps: '分支文件重叠扫描',
   generate_release_notes: '生成 QA 回归清单',
   config_hot_reload: '配置热重载',
+  plugin_gate: '全插件会话门禁',
   graphify_gate: 'Graphify 会话门禁',
 };
 

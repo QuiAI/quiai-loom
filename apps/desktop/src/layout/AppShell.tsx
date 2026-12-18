@@ -23,10 +23,10 @@ import { useAppStore } from '@/stores/useAppStore';
 
 const NAV = [
   { to: '/', label: '工作台', icon: LayoutGrid },
+  { to: '/monitor', label: '监控', icon: Activity },
   { to: '/todos', label: '待办', icon: CheckSquare },
   { to: '/library', label: '资料', icon: BookOpen },
   { to: '/tools', label: '插件', icon: Wrench },
-  { to: '/monitor', label: '监控', icon: Activity },
 ];
 
 export function AppShell() {

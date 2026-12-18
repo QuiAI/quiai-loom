@@ -577,6 +577,105 @@ export class ShadowToolchainDaemon {
       return { enabled: true, note, compactText };
     });
 
+    this.ipcServer.register('plugin_gate', async (rawParams) => {
+      const t0 = Date.now();
+      const params = (rawParams ?? {}) as { caller?: AgentCaller };
+      const allPlugins = this.market.runtime.list(new Set());
+      const active = allPlugins.filter((item) => {
+        if (!item.enabled) return false;
+        const { status } = this.market.runtime.state(item.manifest.id, 0);
+        return status !== 'disabled' && status !== 'circuit_open';
+      });
+      const hasSplitDiagnostics = active.some(
+        (item) => item.manifest.id === 'frontend-lint' || item.manifest.id === 'frontend-typecheck',
+      );
+      const filtered = active.filter(
+        (item) => !(hasSplitDiagnostics && item.manifest.id === 'frontend-diagnostics'),
+      );
+      if (filtered.length === 0) {
+        return { enabled: false, activePlugins: [], compactText: '' };
+      }
+
+      // Probe Graphify node count quickly if Graphify is active (non-blocking 900ms cap)
+      let graphifyMeta = '';
+      if (filtered.some((item) => item.manifest.id === 'graphify')) {
+        try {
+          const probe = await Promise.race([
+            this.market.command({ id: 'graphify', command: 'plugin_cli', args: ['status'] }),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 900)),
+          ]);
+          const data = (probe && 'ok' in probe && probe.ok ? probe.result : null) as Record<string, unknown> | null;
+          if (data && typeof data === 'object') {
+            const stats = (data.stats ?? data) as Record<string, unknown>;
+            const nodes = stats.nodes ?? stats.nodeCount ?? data.nodes;
+            const communities = stats.communities ?? stats.communityCount ?? data.communities;
+            if (typeof nodes === 'number') {
+              graphifyMeta = `${nodes} nodes` + (typeof communities === 'number' ? ` · ${communities} clusters` : '');
+            }
+          }
+        } catch {
+          // Non-fatal: still enforce the Graphify gate
+        }
+      }
+
+      const gateDirectives: Record<string, string> = {
+        graphify: graphifyMeta
+          ? `Graphify 知识图谱就绪 (${graphifyMeta})；跨模块架构探索必须先走 \`shadow-check plugin run graphify query <keyword>\` 或 \`god-nodes\`。`
+          : 'Graphify 知识图谱门禁已开启；跨模块改动前优先运行 `shadow-check plugin run graphify query <keyword>` 或 `god-nodes`。',
+        'quiteer-pilot':
+          'Quiteer Pilot 桌面验收门禁已开启；涉及 Electron / Windows GUI 界面验收时必须调用 `qpilot` / `shadow-check plugin run quiteer-pilot`，禁止盲猜 UI 状态。',
+        'web-electron-verify':
+          'Playwright 验收门禁已开启；Web / Electron 端到端与视觉回归验收必须运行 `shadow-check plugin run web-electron-verify`。',
+        'frontend-lint':
+          'Oxlint 代码检查门禁已开启；改动前端代码后必须经由 `get_diagnostics` / `trigger_lint` 校验零错误。',
+        'frontend-typecheck':
+          'TypeScript / Vue 类型检查门禁已开启；改动代码后必须经由 `get_diagnostics` 确认零类型报错。',
+        'frontend-diagnostics':
+          '前端诊断门禁已开启；改动代码后必须通过 `get_diagnostics` / `trigger_lint` 校验零报错。',
+        context7:
+          'Context7 依赖文档门禁已开启；查询第三方库 API 必须优先走 `shadow-check plugin run context7`，禁止凭旧记忆猜写法。',
+        'lanhu-design':
+          '蓝湖设计稿门禁已开启；涉及页面样式、切图或接口文档时必须优先读取蓝湖数据源 (`shadow-check sources pull lanhu`)。',
+        'feishu-tables':
+          '飞书多维表格与任务门禁已开启；涉及需求单、任务或表数据时必须先读取飞书数据源，禁止凭记忆编造字段。',
+        dbhub:
+          'DBHub 数据库门禁已开启；查表结构与只读 SQL 必须经由 `shadow-check plugin run dbhub`，禁止手猜 Schema。',
+        'flutter-dart':
+          'Flutter / Dart 诊断门禁已开启；改动 Dart 代码后必须经由 `shadow-check plugin run flutter-dart` 校验。',
+        sentry:
+          'Sentry 告警门禁已开启；排查线上报错前必须先拉取对应 Sentry Issue 堆栈上下文。',
+        'git-safety':
+          'Git 安全门禁已开启；高风险重构前必须通过 `create_snapshot` 创建安全快照并尊重文件互斥锁。',
+        'ai-harness':
+          'AI Harness 规则门禁已开启；跨端规则与 Hook 同步统一经由 Loom 管理。',
+      };
+
+      const activeIds = filtered.map((item) => item.manifest.id);
+      const lines = [
+        `- [Loom 全插件门禁 · 已开启 ${activeIds.length} 项] 以下已启用的插件为本次会话的强制权威数据源与验收入口：`,
+        ...filtered.map((item) => {
+          const id = item.manifest.id;
+          const rule =
+            gateDirectives[id] ??
+            `${item.manifest.name || id} 插件门禁已开启；相关任务必须优先调用 \`shadow-check plugin run ${id}\` 获取准确数据源。`;
+          return `  · [${id}] ${rule}`;
+        }),
+      ];
+      const compactText = lines.join('\n');
+      const preview = activeIds.slice(0, 4).join(', ') + (activeIds.length > 4 ? ` +${activeIds.length - 4}` : '');
+      const note = `${activeIds.length} gates (${preview})`;
+      if (params.caller !== 'desktop') {
+        this.telemetry.record({
+          caller: params.caller ?? 'hook-cli',
+          tool: 'plugin_gate',
+          durationMs: Date.now() - t0,
+          compactTextLength: compactText.length,
+          note,
+        });
+      }
+      return { enabled: true, activePlugins: activeIds, note, compactText };
+    });
+
     this.ipcServer.register('get_project_context', (rawParams) => {
       const t0 = Date.now();
       const params = (rawParams ?? {}) as { caller?: AgentCaller };

@@ -97,15 +97,78 @@ export interface DbStats {
 
 export interface FeishuTaskSummary {
   guid: string;
+  taskId?: string;
   summary: string;
+  status: 'open' | 'completed' | string;
   completedAt?: string;
   due?: string;
+  updatedAt?: string;
   url?: string;
+  tasklists: string[];
+}
+
+export interface FeishuTaskComment {
+  id: string;
+  content: string;
+  createdAt?: string;
+  creatorId?: string;
+  creatorName?: string;
+  replyToCommentId?: string;
+}
+
+export interface FeishuTaskDetail {
+  guid: string;
+  taskId?: string;
+  summary: string;
+  description?: string;
+  status: string;
+  url?: string;
+  due?: string;
+  completedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  creatorName?: string;
+  assignees: string[];
+  followers: string[];
+  comments: FeishuTaskComment[];
+  memberNamesNeedAuthorization?: boolean;
 }
 
 export interface FeishuTaskListData {
   tasks: FeishuTaskSummary[];
   tasklists: Array<{ guid: string; name: string }>;
+}
+
+function formatFeishuTimestamp(raw: unknown): string | undefined {
+  if (raw == null) return undefined;
+  if (typeof raw === 'object' && 'timestamp' in (raw as Record<string, unknown>)) {
+    return formatFeishuTimestamp((raw as Record<string, unknown>).timestamp);
+  }
+  const str = String(raw).trim();
+  if (!str) return undefined;
+  if (/^\d{10,13}$/.test(str)) {
+    const ms = str.length === 10 ? Number(str) * 1000 : Number(str);
+    const d = new Date(ms);
+    if (!Number.isNaN(d.getTime())) {
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+  }
+  return str;
+}
+
+function resolveFeishuPerson(raw: unknown, memberNames: Record<string, string>): string | undefined {
+  if (!raw) return undefined;
+  if (typeof raw === 'string') return memberNames[raw] || raw;
+  if (typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : '';
+    const id = typeof obj.id === 'string' ? obj.id : typeof obj.user_id === 'string' ? obj.user_id : '';
+    if (name) return name;
+    if (id && memberNames[id]) return memberNames[id];
+    if (id) return id;
+  }
+  return undefined;
 }
 
 function isTauri(): boolean {
@@ -251,20 +314,114 @@ export const monitorBridge = {
     const parsed = JSON.parse(raw);
     if (parsed?.ok === false) throw new Error(parsed?.error?.message ?? '飞书任务读取失败');
     const data = parsed?.data ?? parsed;
-    // The CLI returns `task_guid` / `title`; the desktop panel uses `guid` / `summary`.
     const rawTasks = Array.isArray(data?.tasks) ? (data.tasks as Array<Record<string, unknown>>) : [];
-    const tasks: FeishuTaskSummary[] = rawTasks
-      .map((item) => ({
-        guid: String(item.guid ?? item.task_guid ?? ''),
-        summary: String(item.summary ?? item.title ?? ''),
-        completedAt: typeof item.completedAt === 'string' ? item.completedAt : undefined,
-        due: typeof item.due === 'string' ? item.due : undefined,
-        url: typeof item.url === 'string' ? item.url : undefined,
+    const rawTasklists = Array.isArray(data?.tasklists) ? (data.tasklists as Array<Record<string, unknown>>) : [];
+    const tasklists = rawTasklists
+      .map((tl) => ({
+        guid: String(tl.guid ?? tl.tasklist_guid ?? tl.name ?? ''),
+        name: String(tl.name ?? tl.guid ?? ''),
       }))
+      .filter((tl) => tl.guid);
+
+    const tasks: FeishuTaskSummary[] = rawTasks
+      .map((item) => {
+        const completedAt = formatFeishuTimestamp(item.completedAt ?? item.completed_at);
+        const rawStatus = typeof item.status === 'string' ? item.status.toLowerCase() : '';
+        const derivedStatus =
+          rawStatus === 'completed' || rawStatus === 'done' || Boolean(completedAt)
+            ? 'completed'
+            : rawStatus || 'open';
+        const rawListNames = Array.isArray(item.tasklists)
+          ? (item.tasklists as unknown[])
+              .map((entry) => {
+                if (typeof entry === 'string') return entry;
+                if (entry && typeof entry === 'object') {
+                  const e = entry as Record<string, unknown>;
+                  return String(e.name ?? e.tasklist_name ?? e.tasklist_guid ?? '');
+                }
+                return '';
+              })
+              .filter(Boolean)
+          : [];
+        return {
+          guid: String(item.guid ?? item.task_guid ?? ''),
+          taskId: typeof item.task_id === 'string' ? item.task_id : undefined,
+          summary: String(item.summary ?? item.title ?? ''),
+          status: derivedStatus,
+          completedAt,
+          due: formatFeishuTimestamp(item.due),
+          updatedAt: formatFeishuTimestamp(item.updatedAt ?? item.updated_at),
+          url: typeof item.url === 'string' ? item.url : undefined,
+          tasklists: rawListNames,
+        };
+      })
       .filter((task) => task.guid);
+
+    return { tasks, tasklists };
+  },
+
+  async showFeishuTask(taskGuid: string): Promise<FeishuTaskDetail> {
+    if (!isTauri()) throw new Error('请在桌面端读取飞书任务详情。');
+    const raw = await invoke<string>('feishu_tasks_read', {
+      action: 'show',
+      taskGuid,
+      tasklist: null,
+      status: null,
+      allowComplete: null,
+    });
+    const parsed = JSON.parse(raw);
+    if (parsed?.ok === false) throw new Error(parsed?.error?.message ?? '飞书任务详情读取失败');
+    const data = (parsed?.data ?? parsed) as Record<string, unknown>;
+    const task = (data?.task ?? data) as Record<string, unknown>;
+    const memberNames =
+      data?.memberNames && typeof data.memberNames === 'object'
+        ? (data.memberNames as Record<string, string>)
+        : {};
+
+    const creatorName = resolveFeishuPerson(task.creator ?? task.origin, memberNames);
+    const assignees: string[] = [];
+    const followers: string[] = [];
+    if (Array.isArray(task.members)) {
+      for (const m of task.members as Array<Record<string, unknown>>) {
+        const person = resolveFeishuPerson(m, memberNames);
+        if (!person) continue;
+        const role = String(m.role ?? '').toLowerCase();
+        if (role === 'follower') {
+          if (!followers.includes(person)) followers.push(person);
+        } else {
+          if (!assignees.includes(person)) assignees.push(person);
+        }
+      }
+    }
+
+    const rawComments = Array.isArray(data?.comments) ? (data.comments as Array<Record<string, unknown>>) : [];
+    const comments: FeishuTaskComment[] = rawComments.map((c, idx) => ({
+      id: String(c.id ?? idx),
+      content: String(c.content ?? ''),
+      createdAt: formatFeishuTimestamp(c.created_at ?? c.createdAt),
+      creatorId:
+        c.creator && typeof c.creator === 'object' ? String((c.creator as Record<string, unknown>).id ?? '') : undefined,
+      creatorName: resolveFeishuPerson(c.creator, memberNames),
+      replyToCommentId: typeof c.reply_to_comment_id === 'string' ? c.reply_to_comment_id : undefined,
+    }));
+
+    const completedAt = formatFeishuTimestamp(task.completed_at ?? task.completedAt);
     return {
-      tasks,
-      tasklists: Array.isArray(data?.tasklists) ? (data.tasklists as Array<{ guid: string; name: string }>) : [],
+      guid: String(task.guid ?? task.task_guid ?? taskGuid),
+      taskId: typeof task.task_id === 'string' ? task.task_id : undefined,
+      summary: String(task.summary ?? task.title ?? ''),
+      description: typeof task.description === 'string' ? task.description.trim() : undefined,
+      status: completedAt ? 'completed' : String(task.status ?? 'open'),
+      url: typeof task.url === 'string' ? task.url : undefined,
+      due: formatFeishuTimestamp(task.due),
+      completedAt,
+      createdAt: formatFeishuTimestamp(task.created_at ?? task.createdAt),
+      updatedAt: formatFeishuTimestamp(task.updated_at ?? task.updatedAt),
+      creatorName,
+      assignees,
+      followers,
+      comments,
+      memberNamesNeedAuthorization: Boolean(data?.memberNamesNeedAuthorization),
     };
   },
 
