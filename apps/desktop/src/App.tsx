@@ -1,18 +1,13 @@
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AppShell } from '@/layout/AppShell';
-import { DevOpsPage } from '@/pages/DevOpsPage';
-import { FeishuPage } from '@/pages/FeishuPage';
-import { HarnessPage } from '@/pages/HarnessPage';
-import { HistoryPage } from '@/pages/HistoryPage';
-import { LanhuLibraryPage } from '@/pages/LanhuLibraryPage';
-import { MonitorPage } from '@/pages/MonitorPage';
-import { WorkbenchPage } from '@/pages/WorkbenchPage';
-import { TodosPage } from '@/pages/TodosPage';
-import { ToolsPage } from '@/pages/ToolsPage';
+import { LibraryHubPage } from '@/pages/LibraryHubPage';
+import { MonitorHubPage } from '@/pages/MonitorHubPage';
 import { PluginDetailPage } from '@/pages/PluginDetailPage';
 import { SettingsPage } from '@/pages/SettingsPage';
-import { SkillsPage } from '@/pages/SkillsPage';
+import { TodosPage } from '@/pages/TodosPage';
+import { ToolsHubPage } from '@/pages/ToolsHubPage';
+import { WorkbenchPage } from '@/pages/WorkbenchPage';
 
 export function App() {
   return (
@@ -21,16 +16,18 @@ export function App() {
         <Route element={<AppShell />}>
           <Route path="/" element={<WorkbenchPage />} />
           <Route path="/todos" element={<TodosPage />} />
-          <Route path="/library" element={<LanhuLibraryPage />} />
-          <Route path="/skills" element={<SkillsPage />} />
-          <Route path="/feishu" element={<FeishuPage />} />
-          <Route path="/history" element={<HistoryPage />} />
-          <Route path="/tools" element={<ToolsPage />} />
+          <Route path="/library" element={<LibraryHubPage />} />
+          <Route path="/tools" element={<ToolsHubPage />} />
           <Route path="/tools/:id" element={<PluginDetailPage />} />
-          <Route path="/harness" element={<HarnessPage />} />
-          <Route path="/monitor" element={<MonitorPage />} />
-          <Route path="/devops" element={<DevOpsPage />} />
+          <Route path="/monitor" element={<MonitorHubPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+
+          {/* Backward-compatible deep links into the 3 unified Hubs */}
+          <Route path="/feishu" element={<Navigate to="/library?tab=feishu" replace />} />
+          <Route path="/skills" element={<Navigate to="/tools?tab=skills" replace />} />
+          <Route path="/harness" element={<Navigate to="/tools?tab=harness" replace />} />
+          <Route path="/history" element={<Navigate to="/monitor?tab=history" replace />} />
+          <Route path="/devops" element={<Navigate to="/monitor?tab=devops" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

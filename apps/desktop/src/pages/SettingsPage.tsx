@@ -3,12 +3,11 @@ import { CheckCircle2, Database, RefreshCw, ShieldCheck, XCircle } from 'lucide-
 import { toast } from 'sonner';
 import { monitorBridge, type DbStats, type StartupSelfCheckResult } from '@/bridge/monitor';
 import { DesktopUpdaterCard } from '@/components/DesktopUpdaterCard';
-import { HarnessPanel } from '@/components/HarnessPanel';
 import { Badge, Button, Card } from '@/components/ui/primitives';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function SettingsPage() {
-  const { theme, toggleTheme, projectRoot } = useAppStore();
+  const { theme, toggleTheme } = useAppStore();
   const [selfCheck, setSelfCheck] = useState<StartupSelfCheckResult | null>(null);
   const [stats, setStats] = useState<DbStats | null>(null);
   const [settings, setSettings] = useState<Record<string, string>>({});
@@ -60,7 +59,6 @@ export function SettingsPage() {
       </div>
 
       <DesktopUpdaterCard />
-      <HarnessPanel key={projectRoot} />
 
       <Card className="flex flex-wrap items-center justify-between gap-2 p-4">
         <div>

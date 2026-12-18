@@ -5,16 +5,11 @@ import {
   BookOpen,
   CheckSquare,
   FolderPlus,
-  History,
   LayoutGrid,
-  MessageSquare,
   Moon,
-  Plug,
   RefreshCw,
   Search,
-  Server,
   Settings,
-  Sparkles,
   Sun,
   Wrench,
 } from 'lucide-react';
@@ -30,13 +25,8 @@ const NAV = [
   { to: '/', label: '工作台', icon: LayoutGrid },
   { to: '/todos', label: '待办', icon: CheckSquare },
   { to: '/library', label: '资料', icon: BookOpen },
-  { to: '/skills', label: '技能', icon: Sparkles },
-  { to: '/feishu', label: '飞书', icon: MessageSquare },
-  { to: '/history', label: '历史', icon: History },
-  { to: '/tools', label: '工具', icon: Wrench },
-  { to: '/harness', label: '接管', icon: Plug },
+  { to: '/tools', label: '插件', icon: Wrench },
   { to: '/monitor', label: '监控', icon: Activity },
-  { to: '/devops', label: '运维', icon: Server },
 ];
 
 export function AppShell() {
