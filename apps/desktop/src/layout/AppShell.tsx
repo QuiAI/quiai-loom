@@ -79,13 +79,16 @@ export function AppShell() {
   return (
     <div className="flex h-screen flex-col bg-[var(--bg)] text-[var(--fg)]">
       <div className="flex min-h-0 flex-1">
-        <aside className="flex w-56 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface)] p-3">
+        <aside className="flex w-56 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--sidebar)] p-3 select-none">
           <div className="mb-3 flex items-center justify-between px-1">
             <div className="flex items-center gap-2">
-              <svg className="h-4 w-4 text-[var(--fg)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M4 6h16M4 12h16M4 18h16M8 4v16M16 4v16" />
-              </svg>
-              <span className="text-sm font-semibold tracking-tight">Quiteer Loom</span>
+              <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs">
+                <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                  <path d="M4 6h16M4 12h16M4 18h16M8 4v16M16 4v16" />
+                </svg>
+              </span>
+              <span className="text-[13px] font-semibold tracking-tight">Quiteer Loom</span>
+              <span className="rounded bg-[var(--border)] px-1 py-0.5 font-mono text-[9px] text-[var(--fg-muted)]">v0.5</span>
             </div>
             <Button variant="ghost" className="h-7 w-7 p-0" onClick={toggleTheme} title="切换主题">
               {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
@@ -143,7 +146,7 @@ export function AppShell() {
                   cn(
                     'flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
                     isActive
-                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                      ? 'bg-[var(--surface-elevated)] text-[var(--fg)] shadow-[var(--pill-shadow)] font-semibold'
                       : 'text-[var(--fg-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)]',
                   )
                 }
@@ -160,7 +163,7 @@ export function AppShell() {
               cn(
                 'mt-2 flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
                 isActive
-                  ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                  ? 'bg-[var(--surface-elevated)] text-[var(--fg)] shadow-[var(--pill-shadow)] font-semibold'
                   : 'text-[var(--fg-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)]',
               )
             }
@@ -179,7 +182,8 @@ export function AppShell() {
         <div className="flex items-center gap-2">
           <span>Daemon:</span>
           {daemon.status === 'ready' && (
-            <span className="text-[var(--ok-fg)]">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ok-fg)]">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
               {daemon.data.online ? '在线' : '离线'} {daemon.data.version ?? ''}
             </span>
           )}

@@ -1,33 +1,45 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #ffffff;
-  --surface: #fafafa;
+  --bg: #f7f7f8;
+  --sidebar: #f2f2f4;
+  --surface: #f4f4f6;
   --surface-elevated: #ffffff;
-  --border: #e5e5e5;
-  --fg: #0a0a0a;
-  --fg-muted: #525252;
-  --accent: #0a0a0a;
+  --border: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --fg: #111113;
+  --fg-muted: #64646c;
+  --accent: #141416;
   --accent-fg: #ffffff;
   --danger-bg: #fef2f2;
-  --danger-border: #fca5a5;
-  --danger-fg: #991b1b;
+  --danger-border: rgba(220, 38, 38, 0.22);
+  --danger-fg: #b91c1c;
+  --ok-bg: rgba(22, 163, 74, 0.08);
+  --ok-border: rgba(22, 163, 74, 0.22);
   --ok-fg: #15803d;
+  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(15, 23, 42, 0.05);
+  --pill-shadow: 0 1px 2px rgba(15, 23, 42, 0.07), 0 0 0 1px rgba(15, 23, 42, 0.06);
 }
 
 .dark {
-  --bg: #000000;
-  --surface: #0a0a0a;
-  --surface-elevated: #111111;
-  --border: #262626;
-  --fg: #fafafa;
-  --fg-muted: #a3a3a3;
-  --accent: #fafafa;
-  --accent-fg: #0a0a0a;
-  --danger-bg: #2a0a0a;
-  --danger-border: #7f1d1d;
+  --bg: #09090b;
+  --sidebar: #0d0d10;
+  --surface: #141418;
+  --surface-elevated: #121215;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --fg: #f4f4f5;
+  --fg-muted: #8e8e98;
+  --accent: #f4f4f5;
+  --accent-fg: #09090b;
+  --danger-bg: rgba(239, 68, 68, 0.12);
+  --danger-border: rgba(248, 113, 113, 0.28);
   --danger-fg: #fca5a5;
+  --ok-bg: rgba(74, 222, 128, 0.1);
+  --ok-border: rgba(74, 222, 128, 0.24);
   --ok-fg: #4ade80;
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.45);
 }
 
 html, body, #root {
@@ -35,10 +47,48 @@ html, body, #root {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
+/* Monochrome refined checkboxes */
+input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+/* Ultra-thin macOS-style scrollbars (replaces bulky native Windows scrollbars) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+*:hover {
+  scrollbar-color: var(--border-strong) transparent;
+}
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 9999px;
+}
+*:hover::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-muted);
+}
+
+/* TipTap / ProseMirror */
 .ProseMirror {
   outline: none;
   min-height: 120px;
@@ -59,14 +109,13 @@ html, body, #root {
   height: 0;
   pointer-events: none;
 }
-
 .ProseMirror img,
 .loom-rich-text img {
   display: block;
   max-width: 100%;
   max-height: 280px;
   margin: 0.5rem 0;
-  border-radius: 6px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   object-fit: contain;
 }
