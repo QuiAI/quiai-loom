@@ -79,7 +79,7 @@ export const pluginsBridge = {
             version: typeof m.version === 'string' ? m.version : undefined,
             category: typeof m.category === 'string' ? m.category : undefined,
             description: typeof m.description === 'string' ? m.description : undefined,
-            enabled: Boolean(r.enabled ?? true),
+            enabled: st.status !== 'disabled' && (r.enabled ?? true) === true,
             recommended: Boolean(r.recommended ?? false),
             runtimeMode: typeof m.runtimeMode === 'string' ? m.runtimeMode : undefined,
             status: typeof st.status === 'string' ? st.status : undefined,

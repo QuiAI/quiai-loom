@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   globalPluginMode, isPluginId, parseLoomPluginManifest, PluginDoctorError, PluginError, PluginRuntimeManager,
 } from '@shadow/protocol';
-import type { PluginCommandName, PluginCommandResult, PluginDoctorCheck, PluginRuntimeAdapter, PluginRuntimeContext } from '@shadow/protocol';
+import type { PluginCommandName, PluginCommandResult, PluginDoctorCheck, PluginInvocation, PluginRuntimeAdapter, PluginRuntimeContext } from '@shadow/protocol';
 import { migrateFeishuCache } from '../../runtime/task-archive-paths.mjs';
 import type { ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { doctorFeishu, FEISHU_MANIFEST, FEISHU_PLUGIN_ID, runFeishuCommand } from './feishu-adapter.js';
@@ -142,9 +142,10 @@ export class PluginMarket {
   private readonly descriptorsOnly = new Set<string>();
 
   constructor(private readonly workspace: ShadowWorkspace, private readonly configRoot = path.join(os.homedir(), '.config', 'quiteer-loom'),
-    frontend?: { forceDefault?: boolean; doctor: () => PluginDoctorCheck[] }) {
+    frontend?: { forceDefault?: boolean; doctor: () => PluginDoctorCheck[] },
+    onInvocation?: (event: PluginInvocation) => void) {
     this.storage = marketStorage(workspace, configRoot);
-    this.runtime = new PluginRuntimeManager(this.storage);
+    this.runtime = new PluginRuntimeManager(this.storage, { onInvocation });
 
     try {
       migrateFeishuCache(workspace.paths.rootDir);
@@ -610,7 +611,7 @@ export class PluginMarket {
     }
   }
 
-  async command(raw: unknown): Promise<PluginCommandResult<PluginCommandName>> {
+  async command(raw: unknown, origin: 'cli' | 'daemon' = 'cli'): Promise<PluginCommandResult<PluginCommandName>> {
     try {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) badRequest();
       const { command, id, key, value, textValue, tail, objectType, pattern, caller } = raw as Record<string, unknown>;
@@ -661,12 +662,13 @@ export class PluginMarket {
           const adapter = this.cli.get(id);
           const args = (raw as Record<string, unknown>).args;
           if (!adapter || !Array.isArray(args) || !args.every((arg): arg is string => typeof arg === 'string' &&
-            !/^--project(?:=|$)/.test(arg)) || !adapter.commands.some(cmd =>
-              cmd.split(' ').every((part, index) => args[index] === part))) badRequest();
+            !/^--project(?:=|$)/.test(arg))) badRequest();
+          const commandName = adapter.commands.find(cmd => cmd.split(' ').every((part, index) => args[index] === part));
+          if (!commandName) badRequest();
           const session = (raw as Record<string, unknown>).value;
           const fromStdin = id === 'flutter-dart' && ['session-status', 'runtime-errors'].includes(args[0]) && args.includes('--stdin');
           if (fromStdin && (typeof session !== 'string' || !session.trim() || session.length > 16384)) badRequest();
-          const result = await this.runtime.execute(id, args[0], 'cli', ctx => runPluginProcess(adapter.entry,
+          const result = await this.runtime.execute(id, commandName, origin, ctx => runPluginProcess(adapter.entry,
             [...args, '--project', this.workspace.paths.projectRoot], ctx, {
               cliId: id,
               input: fromStdin && typeof session === 'string' ? session : undefined,
@@ -683,7 +685,11 @@ export class PluginMarket {
             throw new PluginError('INVALID_PLUGIN_REQUEST', '此 MCP 操作需要先选择工作区。');
           }
           const { invokePluginMcp } = await import('./mcp-bridge.js');
-          const result = await this.runtime.execute(id, 'mcp', 'mcp', ctx => invokePluginMcp(id, server, request, ctx));
+          const name = request?.params?.name;
+          const tool = request?.method === 'tools/list' ? 'tools/list'
+            : request?.method === 'tools/call' && typeof name === 'string' && name.startsWith(id + '_') &&
+              /^[A-Za-z0-9_-]{1,128}$/.test(name) ? name : 'mcp';
+          const result = await this.runtime.execute(id, tool, 'mcp', ctx => invokePluginMcp(id, server, request, ctx));
           if (this.storage.global && request?.method === 'tools/list' && Array.isArray(result.tools)) {
             return { ok: true, result: { ...result, tools: result.tools.filter(tool => globalMcpReads.has(tool.name)) } };
           }

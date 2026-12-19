@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import type { PluginListItem, PluginRuntimeState } from '@shadow/protocol';
+import type { PluginListItem, PluginRuntimeState, TelemetrySnapshot } from '@shadow/protocol';
 import {
   acquireFileLocks, checkFileLockConflicts, releaseFileLocksDetailed,
 } from '../../../plugins/git-safety/src/file-locks.js';
@@ -129,6 +129,16 @@ test('dev-ops plugins share market activation with Git snapshot and lock IPC', a
     assert.deepEqual(await activity(), { revision: idle.revision + 2, activeCalls: [] });
     assert.deepEqual((await ipc.call<{ activeCalls: unknown[] }>('get_telemetry')).activeCalls, []);
 
+    const events = async () => (await ipc.call<TelemetrySnapshot>('get_telemetry')).recentEvents;
+    const latest = (await events())[0];
+    assert.deepEqual([latest.caller, latest.pluginId, latest.tool], ['codex', 'git-safety', 'list_file_locks']);
+    const gate = await ipc.call<{ activePlugins: string[] }>('plugin_gate', { caller: 'antigravity' });
+    const gateEvent = (await events())[0];
+    assert.deepEqual(gateEvent.gate, { phase: 'session_start', pluginIds: gate.activePlugins });
+    assert.equal(gateEvent.pluginId, undefined);
+    await ipc.call('list_sources', { caller: 'antigravity' });
+    assert.equal((await events())[0].pluginId, undefined);
+
     const before = git('for-each-ref', '--format=%(refname)', 'refs/quiteer-snapshots');
     assert.equal(before, '');
 
@@ -162,6 +172,9 @@ test('dev-ops plugins share market activation with Git snapshot and lock IPC', a
     assert.equal((await ipc.call<{ locks: unknown[] }>('release_file_locks', { sessionId: 'owner' })).locks.length, 0);
     const snapshot = await ipc.call<{ refName: string; sha: string; fullSha: string; untrackedOmitted: boolean }>('create_snapshot', { label: 'fixture' });
     assert.match(snapshot.refName, /^refs\/quiteer-snapshots\//);
+    const snapshots = (await events()).filter(event => event.tool === 'create_snapshot' && event.status === 'ok');
+    assert.equal(snapshots.length, 1);
+    assert.equal(snapshots[0].pluginId, 'git-safety');
     assert.equal(snapshot.fullSha, head);
     assert.equal(snapshot.sha, head.slice(0, 7));
     assert.equal(snapshot.untrackedOmitted, false);

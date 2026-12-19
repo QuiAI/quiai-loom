@@ -73,6 +73,8 @@ test('Antigravity pull telemetry preserves explicit, legacy and handshake identi
       assert.match(JSON.stringify(result.content), /billing reference/);
       const stats = await ipc.call<TelemetrySnapshot>('get_telemetry', {});
       assert.equal(stats.recentEvents[0].tool, 'pull_source');
+      assert.equal(stats.recentEvents[0].sourceMode, 'document');
+      assert.equal(stats.recentEvents[0].pluginId, undefined);
       assert.equal(stats.recentEvents[0].caller, entry.expected);
     } finally { await client.close(); }
   }
@@ -227,6 +229,16 @@ test('Feishu workspace tasks and tables share plugin enablement and the invocati
   assert.equal((await listTable()).ok, true);
   assert.ok(requests.some(url => url.startsWith('/open-apis/task/v2/tasks')));
   assert.ok(requests.some(url => url.includes('/bitable/')));
+  const telemetry = await ipc.call<TelemetrySnapshot>('get_telemetry');
+  assert.deepEqual(telemetry.recentEvents.map(e => [e.pluginId, e.tool, e.caller, e.status]), [
+    [id, 'list_feishu_tasks', 'codex', 'ok'],
+    [id, 'list_feishu_tasks', 'codex', 'blocked'],
+  ]);
+  const match = await ipc.call<{ activePlugins: string[] }>('plugin_gate', { phase: 'user_prompt', caller: 'codex', prompt: '飞书' });
+  assert.deepEqual(match.activePlugins, [id]);
+  const [gate] = (await ipc.call<TelemetrySnapshot>('get_telemetry')).recentEvents;
+  assert.deepEqual(gate.gate, { phase: 'user_prompt', pluginIds: [id] });
+  assert.equal(gate.pluginId, undefined);
   assert.deepEqual((await pluginCommand('plugin_status')).result.recentInvocations.map((call: any) => [call.toolName, call.status]), [
     ['list_feishu_tasks', 'blocked'], ['feishu_list', 'blocked'],
     ['list_feishu_tasks', 'success'], ['feishu_list', 'success'],

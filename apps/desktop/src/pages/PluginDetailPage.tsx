@@ -143,10 +143,11 @@ export function PluginDetailPage() {
     try {
       await fn();
       toast.success(`${label}完成`);
-      await refreshPlugins();
     } catch (err) {
       toast.error(`${label}失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
+      // The workspace toggle can succeed even if the subsequent Harness sync fails.
+      await refreshPlugins();
       setBusy(null);
     }
   };
@@ -182,12 +183,16 @@ export function PluginDetailPage() {
       </div>
     );
   }
-  if (pluginId.includes('feishu')) {
+  if (pluginId.includes('feishu') && item?.enabled) {
     return (
       <div className="space-y-3">
         <Link to="/tools" className="inline-flex items-center gap-1 text-xs text-[var(--fg-muted)] hover:text-[var(--fg)]">
           <ArrowLeft className="h-3.5 w-3.5" /> 返回插件市场
         </Link>
+        <Button variant="outline" size="sm" disabled={busy !== null}
+          onClick={() => void runLifecycle('停用插件', () => pluginsBridge.setEnabled(projectRoot, pluginId, false))}>
+          停用
+        </Button>
         <FeishuPage />
       </div>
     );

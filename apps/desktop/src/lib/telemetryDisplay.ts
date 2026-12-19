@@ -1,3 +1,21 @@
+import type { TelemetryEventItem } from '@/bridge/monitor';
+
+export const PLUGIN_FALLBACK_NAMES: Record<string, string> = {
+  'frontend-lint': 'Oxlint 代码检查',
+  'frontend-typecheck': 'TypeScript / Vue 类型',
+  'lanhu-design': '蓝湖原型',
+  'quiteer-plugin-feishu-tables': '飞书 CLI',
+  'ai-harness': 'AI 接入',
+  'git-safety': 'Git 安全',
+  'port-radar': '端口雷达',
+  'sentry-observability': 'Sentry',
+  dbhub: 'DBHub',
+  graphify: 'Graphify',
+  context7: 'Context7',
+  'web-electron-verify': 'Playwright 验收',
+  'quiteer-pilot': 'Quiteer Pilot',
+};
+
 export function callerDisplayName(caller: string): string {
   const key = caller.trim().toLowerCase();
   if (key === 'antigravity' || key === 'gemini') return 'Antigravity';
@@ -7,6 +25,7 @@ export function callerDisplayName(caller: string): string {
   if (key === 'deepseek') return 'DeepSeek';
   if (key === 'desktop') return '桌面端';
   if (key === 'hook-cli') return 'Git Hook';
+  if (key === 'mcp') return 'MCP';
   if (key === 'cli') return 'CLI';
   if (key === 'unknown') return '其他';
   return caller || '未知来源';
@@ -34,14 +53,6 @@ export function callerDotClass(caller: string): string {
   return 'bg-sky-500';
 }
 
-export function formatTokens(tokens: number): string {
-  if (!Number.isFinite(tokens) || tokens <= 0) return '0';
-  if (tokens >= 1_000_000_000) return `${(tokens / 1_000_000_000).toFixed(2).replace(/\.?0+$/, '')}B`;
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2).replace(/\.?0+$/, '')}M`;
-  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1).replace(/\.?0+$/, '')}K`;
-  return String(Math.round(tokens));
-}
-
 export function formatEventTime(iso: string): string {
   try {
     const d = new Date(iso);
@@ -60,7 +71,7 @@ export function formatEventTime(iso: string): string {
 }
 
 const TOOL_LABELS: Record<string, string> = {
-  get_diagnostics: '实时诊断（Lint + 类型）',
+  get_diagnostics: '读取代码诊断',
   trigger_lint: '增量 Lint 扫描',
   get_project_context: '项目技术栈速查',
   get_repo_map: '仓库目录与导出骨架',
@@ -82,10 +93,89 @@ const TOOL_LABELS: Record<string, string> = {
   scan_branch_overlaps: '分支文件重叠扫描',
   generate_release_notes: '生成 QA 回归清单',
   config_hot_reload: '配置热重载',
-  plugin_gate: '全插件会话门禁',
+  plugin_gate: '生成会话门禁',
+  list_tasks: '列出任务包',
+  list_feishu_tasks: '列出飞书任务',
+  get_feishu_task: '读取飞书任务',
+  claim_feishu_task: '认领飞书任务',
+  report_feishu_task: '回报飞书任务进度',
+  feishu_list: '列出表格记录',
+  feishu_create: '新增表格记录',
+  feishu_update: '更新表格记录',
+  feishu_delete: '删除表格记录',
+  feishu_pull: '拉取飞书表格',
+  'feishu_report-back': '回写飞书表格',
+  acquire_file_locks: '申请文件锁',
+  check_file_locks: '检查文件锁冲突',
+  file_lock_blocked: '申请文件锁',
+  dbhub_schema: '查询数据库结构',
+  sentry_list_issues: '查询 Sentry 异常',
+  sentry_get_crash_packet: '读取崩溃现场',
+  sentry_release_regressions: '检查发版回归',
+  'tools/list': '列出 MCP 工具',
   graphify_gate: 'Graphify 会话门禁',
 };
 
 export function toolDisplayName(tool: string): string {
-  return TOOL_LABELS[tool] ?? tool;
+  return Object.hasOwn(TOOL_LABELS, tool) ? TOOL_LABELS[tool] : tool;
+}
+
+const CORE_TOOLS = new Set([
+  'plugin_gate', 'graphify_gate', 'get_diagnostics', 'get_project_context', 'get_repo_map',
+  'read_code_skeleton', 'get_file_impact', 'check_ipc_bridge', 'config_hot_reload',
+  'list_tasks', 'get_task_packet', 'list_sources', 'generate_release_notes', 'list_todos',
+  'add_todo', 'update_todo', 'update_todo_status', 'delete_todo',
+]);
+
+export function averageDuration(events: TelemetryEventItem[]): number | undefined {
+  const measured = events.flatMap(ev => ev.durationMs == null ? [] : [ev.durationMs]);
+  if (!measured.length) return undefined;
+  return Math.round(measured.reduce((sum, ms) => sum + ms, 0) / measured.length);
+}
+
+export function eventOwner(ev: TelemetryEventItem): string {
+  if (ev.pluginId) return ev.pluginId;
+  if (ev.sourceMode === 'document' || ev.sourceMode === 'snapshot' || CORE_TOOLS.has(ev.tool)) return 'Loom 内置';
+  if (ev.tool === 'trigger_lint' && ev.status === 'blocked') return 'Loom 内置';
+  return '归属未记录';
+}
+
+export function eventAction(ev: TelemetryEventItem): string {
+  if (ev.tool === 'plugin_gate' && (ev.gate?.phase === 'user_prompt' || ev.note?.startsWith('keyword:'))) {
+    return '匹配数据源关键词';
+  }
+  if (ev.sourceMode === 'snapshot') return '读取蓝湖本地快照';
+  if (ev.sourceMode === 'document') return '读取文档';
+  return toolDisplayName(ev.tool);
+}
+
+export function eventResult(ev: TelemetryEventItem, pluginName: (id: string) => string): string {
+  const note = ev.note ?? '';
+  if (ev.tool === 'plugin_gate') {
+    const session = /^session: (\d+) gates \((.*)\)$/.exec(note);
+    const legacy = session?.[2].replace(/ \+\d+$/, '') ?? (note.startsWith('keyword:') ? note.slice(8) : '');
+    const ids = ev.gate?.pluginIds ?? legacy.split(',').map(id => id.trim()).filter(Boolean);
+    if (ids.length) {
+      const count = !ev.gate && session ? Number(session[1]) : ids.length;
+      const missing = count > ids.length ? `（旧记录缺少 ${count - ids.length} 项）` : '';
+      const match = ev.gate?.phase === 'user_prompt' || note.startsWith('keyword:');
+      return `${match ? '命中' : '声明'} ${count} 项${missing} · ${ids.map(pluginName).join('、')}`;
+    }
+  }
+  const parts = [...(ev.files ?? [])];
+  if (note) {
+    const labels: Record<string, string> = {
+      list_sources: note.replace(/^(\d+) sources$/, '$1 个数据源'),
+      list_todos: note.replace(/^(\d+) pending$/, '$1 条未完成'),
+      list_tasks: note.replace(/^(\d+) tasks$/, '$1 个任务包'),
+      get_file_impact: note.replace(/^(\d+) importers$/, '$1 个引用方'),
+      check_ipc_bridge: note.replace(/^(\d+) aligned$/, '已对齐 $1 项'),
+      generate_release_notes: note.replace(/^(\d+) files$/, '$1 个文件'),
+    };
+    parts.push(labels[ev.tool] ?? note);
+  }
+  if (ev.tool === 'get_diagnostics' && ev.errorCount != null && ev.warningCount != null) {
+    parts.push(`${ev.errorCount} 错误 · ${ev.warningCount} 警告`);
+  }
+  return parts.join(' · ') || '—';
 }

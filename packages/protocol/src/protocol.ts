@@ -13,6 +13,8 @@ export type AgentCaller =
   | 'antigravity'
   | 'claude-code'
   | 'cursor'
+  | 'cli'
+  | 'mcp'
   | 'hook-cli'
   | 'desktop'
   | 'unknown';
@@ -177,8 +179,11 @@ export interface ActivityEvent {
   durationMs: number;
   errorCount: number;
   warningCount: number;
-  estimatedTokensSaved: number;
-  status: 'ok' | 'errors' | 'loop-warning';
+  /** Set only when the event is attributed to a specific plugin. */
+  pluginId?: string;
+  gate?: { phase: 'session_start' | 'user_prompt'; pluginIds: string[] };
+  sourceMode?: 'document' | 'snapshot' | 'plugin';
+  status: 'ok' | 'errors' | 'loop-warning' | 'blocked';
   note?: string;
 }
 
@@ -202,7 +207,6 @@ export interface ConvergencePoint {
 export interface TelemetrySnapshot {
   activeCalls?: ActivePluginCall[];
   totalCalls: number;
-  totalTokensSaved: number;
   avgLatencyMs: number;
   byCaller: Record<string, number>;
   convergenceHistory: ConvergencePoint[];

@@ -69,15 +69,18 @@ test('different callers and different messages sharing a code have independent s
   assert.equal(tracker.getSnapshot(2).loopAlerts.filter(alert => alert.lastCaller === 'cursor').length, 1);
 });
 
-test('only delivered diagnostic rows contribute to savings and convergence', () => {
+test('diagnostic convergence is recorded without speculative token savings', () => {
   const tracker = new TelemetryTracker();
   const info = tracker.record({ tool: 'get_project_context', durationMs: 5, errorCount: 0, warningCount: 0 });
-  assert.equal(info.estimatedTokensSaved, 0);
+  assert.ok(!('estimatedTokensSaved' in info));
   assert.equal(tracker.getSnapshot(0).convergenceHistory.length, 0);
   const page = tracker.record({ tool: 'get_diagnostics', durationMs: 1, errorCount: 4000, warningCount: 5000,
-    diagnostics: [diagnostic('a.ts')], deliveredCount: 1, compactTextLength: 100 });
-  assert.equal(page.estimatedTokensSaved, 100);
+    diagnostics: [diagnostic('a.ts')] });
+  assert.ok(!('estimatedTokensSaved' in page));
   const incomplete = tracker.record({ tool: 'trigger_lint', durationMs: 1, errorCount: 0, warningCount: 0, failed: true });
   assert.equal(incomplete.status, 'errors');
-  assert.equal(tracker.getSnapshot(0).totalTokensSaved, 100);
+  assert.ok(!('totalTokensSaved' in tracker.getSnapshot(0)));
+  assert.deepEqual(tracker.getSnapshot(0).convergenceHistory, [
+    { timestamp: page.timestamp, errorCount: 4000, warningCount: 5000 },
+  ]);
 });

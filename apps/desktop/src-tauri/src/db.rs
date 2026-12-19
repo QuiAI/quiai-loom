@@ -72,7 +72,8 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             status TEXT NOT NULL,
             error_count INTEGER NOT NULL,
             warning_count INTEGER NOT NULL,
-            estimated_tokens_saved INTEGER NOT NULL,
+            estimated_tokens_saved INTEGER NOT NULL DEFAULT 0,
+            attribution_json TEXT,
             note TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_telemetry_ts ON telemetry_events(timestamp DESC);
@@ -104,7 +105,28 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
         );
         "#,
     )
-    .map_err(|e| format!("初始化 SQLite 表结构失败: {}", e))
+    .map_err(|e| format!("初始化 SQLite 表结构失败: {}", e))?;
+    // Older databases have a mandatory savings column. Leave it inert for downgrade compatibility.
+    let has_attribution = || {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('telemetry_events') WHERE name = 'attribution_json')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(|e| e.to_string())
+    };
+    if !has_attribution()? {
+        if let Err(error) = conn.execute(
+            "ALTER TABLE telemetry_events ADD COLUMN attribution_json TEXT",
+            [],
+        ) {
+            // A concurrent connection may already have completed the migration.
+            if !has_attribution()? {
+                return Err(error.to_string());
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn get_all_settings_json() -> Result<String, String> {
@@ -156,12 +178,19 @@ pub fn upsert_telemetry_events_json(
     project_root: &str,
     events_json: &str,
 ) -> Result<usize, String> {
+    save_events(&mut open_db()?, project_root, events_json)
+}
+
+fn save_events(
+    conn: &mut Connection,
+    project_root: &str,
+    events_json: &str,
+) -> Result<usize, String> {
     let parsed = parse_json(events_json).map_err(|e| format!("解析轨迹 JSON 失败: {}", e))?;
     let items = match parsed {
         JsonValue::Array(arr) => arr,
         _ => return Ok(0),
     };
-    let mut conn = open_db()?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let mut count = 0usize;
     for ev in items {
@@ -193,23 +222,25 @@ pub fn upsert_telemetry_events_json(
             .get("warningCount")
             .and_then(JsonValue::as_u64)
             .unwrap_or(0) as i64;
-        let saved_tokens = ev
-            .get("estimatedTokensSaved")
-            .and_then(JsonValue::as_u64)
-            .unwrap_or(0) as i64;
+        let attribution = serialize_json_value(&JsonValue::Object(
+            ["pluginId", "gate", "sourceMode"]
+                .into_iter()
+                .filter_map(|key| ev.get(key).map(|value| (key.to_owned(), value.clone())))
+                .collect(),
+        ));
         let note = ev.get("note").and_then(JsonValue::as_str);
 
         tx.execute(
-            "INSERT INTO telemetry_events (id, project_root, timestamp, caller, tool, files_json, duration_ms, status, error_count, warning_count, estimated_tokens_saved, note)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            "INSERT INTO telemetry_events (id, project_root, timestamp, caller, tool, files_json, duration_ms, status, error_count, warning_count, estimated_tokens_saved, attribution_json, note)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12)
              ON CONFLICT(id) DO UPDATE SET
                duration_ms = excluded.duration_ms,
                status = excluded.status,
                error_count = excluded.error_count,
                warning_count = excluded.warning_count,
-               estimated_tokens_saved = excluded.estimated_tokens_saved,
+               attribution_json = excluded.attribution_json,
                note = excluded.note",
-            params![id, project_root, ts, caller, tool, files_json, duration_ms, status, error_count, warning_count, saved_tokens, note],
+            params![id, project_root, ts, caller, tool, files_json, duration_ms, status, error_count, warning_count, attribution, note],
         )
         .map_err(|e| format!("写入轨迹事件失败: {}", e))?;
         count += 1;
@@ -222,14 +253,21 @@ pub fn query_telemetry_history_json(
     project_root: Option<&str>,
     limit: usize,
 ) -> Result<String, String> {
-    let conn = open_db()?;
+    read_events(&open_db()?, project_root, limit)
+}
+
+fn read_events(
+    conn: &Connection,
+    project_root: Option<&str>,
+    limit: usize,
+) -> Result<String, String> {
     let cap = limit.clamp(1, 500) as i64;
     let mut items = Vec::new();
     let sql = if project_root.is_some_and(|s| !s.trim().is_empty()) {
-        "SELECT id, project_root, timestamp, caller, tool, files_json, duration_ms, status, error_count, warning_count, estimated_tokens_saved, note
+        "SELECT id, project_root, timestamp, caller, tool, files_json, duration_ms, status, error_count, warning_count, attribution_json, note
          FROM telemetry_events WHERE project_root = ?1 ORDER BY timestamp DESC LIMIT ?2"
     } else {
-        "SELECT id, project_root, timestamp, caller, tool, files_json, duration_ms, status, error_count, warning_count, estimated_tokens_saved, note
+        "SELECT id, project_root, timestamp, caller, tool, files_json, duration_ms, status, error_count, warning_count, attribution_json, note
          FROM telemetry_events ORDER BY timestamp DESC LIMIT ?1"
     };
     let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
@@ -250,26 +288,23 @@ pub fn query_telemetry_history_json(
         let status: String = row.get(7).map_err(|e| e.to_string())?;
         let errs: i64 = row.get(8).map_err(|e| e.to_string())?;
         let warns: i64 = row.get(9).map_err(|e| e.to_string())?;
-        let saved: i64 = row.get(10).map_err(|e| e.to_string())?;
+        let attribution: Option<String> = row.get(10).map_err(|e| e.to_string())?;
         let note: Option<String> = row.get(11).map_err(|e| e.to_string())?;
-        let note_json = note
-            .map(|n| escape_json_string(&n))
-            .unwrap_or_else(|| "null".to_string());
-        items.push(format!(
-            r#"{{"id":{},"projectRoot":{},"timestamp":{},"caller":{},"tool":{},"files":{},"durationMs":{},"status":{},"errorCount":{},"warningCount":{},"estimatedTokensSaved":{},"note":{}}}"#,
-            escape_json_string(&id),
-            escape_json_string(&root),
-            escape_json_string(&ts),
-            escape_json_string(&caller),
-            escape_json_string(&tool),
-            files_json,
-            dur,
-            escape_json_string(&status),
-            errs,
-            warns,
-            saved,
-            note_json
-        ));
+        let mut event = serde_json::json!({
+            "id": id, "projectRoot": root, "timestamp": ts, "caller": caller, "tool": tool,
+            "files": serde_json::from_str::<serde_json::Value>(&files_json).map_err(|e| e.to_string())?,
+            "durationMs": dur, "status": status, "errorCount": errs, "warningCount": warns, "note": note
+        });
+        if let Some(json) = attribution {
+            let fields: serde_json::Value =
+                serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            for key in ["pluginId", "gate", "sourceMode"] {
+                if let Some(value) = fields.get(key) {
+                    event[key] = value.clone();
+                }
+            }
+        }
+        items.push(event.to_string());
     }
     Ok(format!("[{}]", items.join(",")))
 }
@@ -392,6 +427,29 @@ fn serialize_json_value(val: &JsonValue) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn telemetry_preserves_attribution_and_reads_legacy_events_without_estimates() {
+        let mut db = Connection::open_in_memory().unwrap();
+        init_schema(&db).unwrap();
+        db.execute_batch("ALTER TABLE telemetry_events DROP COLUMN attribution_json;
+            INSERT INTO telemetry_events VALUES ('old','root','1','codex','pull_source','[]',2,'ok',0,0,888,'alias');").unwrap();
+        init_schema(&db).unwrap();
+        init_schema(&db).unwrap();
+        let new = r#"[
+            {"id":"call","timestamp":"2","tool":"pull_source","pluginId":"custom","sourceMode":"plugin"},
+            {"id":"gate","timestamp":"3","tool":"plugin_gate","gate":{"phase":"session_start","pluginIds":["a","b"]}}
+        ]"#;
+        save_events(&mut db, "root", new).unwrap();
+        let history = read_events(&db, Some("root"), 10).unwrap();
+        let events: serde_json::Value = serde_json::from_str(&history).unwrap();
+        assert_eq!(events[0]["gate"]["pluginIds"][1], "b");
+        assert_eq!(events[1]["pluginId"], "custom");
+        assert_eq!(events[1]["sourceMode"], "plugin");
+        assert_eq!(events[2]["note"], "alias");
+        assert!(events[2].get("pluginId").is_none());
+        assert!(!history.contains("estimatedTokensSaved"));
+    }
 
     #[test]
     fn sqlite_schema_and_roundtrip_work() {

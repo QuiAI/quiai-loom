@@ -730,7 +730,7 @@ async fn unlock_file_lock(
 #[tauri::command]
 async fn query_branch_overlaps(project_root: String) -> Result<String, String> {
     let req = format!(
-        r#"{{"id":{},"method":"scan_branch_overlaps","params":{{}}}}"#,
+        r#"{{"id":{},"method":"scan_branch_overlaps","params":{{"caller":"desktop"}}}}"#,
         escape_json_string(&next_id("overlaps"))
     );
     ipc_call(project_root, req).await

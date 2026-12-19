@@ -1,4 +1,4 @@
-import type { ActivePluginCall } from '@shadow/protocol';
+import type { ActivePluginCall, ActivityEvent } from '@shadow/protocol';
 import { invoke } from '@tauri-apps/api/core';
 
 export interface DiagnosticItem {
@@ -20,7 +20,7 @@ export interface DiagnosticsResult {
   };
 }
 
-export interface TelemetryEventItem {
+export interface TelemetryEventItem extends Pick<ActivityEvent, 'pluginId' | 'gate' | 'sourceMode'> {
   id: string;
   timestamp: string;
   caller: string;
@@ -29,7 +29,6 @@ export interface TelemetryEventItem {
   durationMs?: number;
   errorCount?: number;
   warningCount?: number;
-  estimatedTokensSaved?: number;
   status?: string;
   note?: string;
 }
@@ -37,8 +36,6 @@ export interface TelemetryEventItem {
 export interface TelemetrySnapshot {
   totalCalls?: number;
   avgLatencyMs?: number;
-  totalTokensSaved?: number;
-  estimatedTokensSaved?: number;
   byCaller?: Record<string, number>;
   events?: TelemetryEventItem[];
 }
@@ -176,6 +173,8 @@ function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+const syncedEvent = new Map<string, string>();
+
 export const monitorBridge = {
   async queryDiagnostics(projectRoot: string): Promise<DiagnosticsResult> {
     if (!isTauri() || !projectRoot) return { errorCount: 0, warningCount: 0, diagnostics: [] };
@@ -227,19 +226,24 @@ export const monitorBridge = {
   },
 
   async queryTelemetry(projectRoot: string): Promise<TelemetrySnapshot> {
-    if (!isTauri() || !projectRoot) return { totalCalls: 0, estimatedTokensSaved: 0, events: [] };
+    if (!isTauri() || !projectRoot) return { totalCalls: 0, events: [] };
     const parsed = JSON.parse(await invoke<string>('query_telemetry', { projectRoot }));
     if (!parsed?.ok || !parsed?.result) throw new Error(parsed?.error?.message ?? '遥测查询失败');
-    // The daemon snapshot uses `totalTokensSaved` / `recentEvents`.
-    const raw = parsed.result as TelemetrySnapshot & {
-      totalTokensSaved?: number;
-      recentEvents?: TelemetryEventItem[];
-    };
-    return {
-      totalCalls: raw.totalCalls,
-      estimatedTokensSaved: raw.estimatedTokensSaved ?? raw.totalTokensSaved ?? 0,
-      events: raw.events ?? raw.recentEvents ?? [],
-    };
+    const raw = parsed.result as TelemetrySnapshot & { recentEvents?: TelemetryEventItem[] };
+    const events = raw.events ?? raw.recentEvents ?? [];
+    const newest = events[0]?.id;
+    const lastSynced = syncedEvent.get(projectRoot);
+    if (newest && lastSynced !== newest) {
+      const previous = events.findIndex(event => event.id === lastSynced);
+      const pending = previous < 0 ? events : events.slice(0, previous);
+      try {
+        await invoke('db_sync_telemetry', { projectRoot, eventsJson: JSON.stringify(pending) });
+        syncedEvent.set(projectRoot, newest);
+      } catch {
+        // Keep live results available and retry on the next refresh.
+      }
+    }
+    return { totalCalls: raw.totalCalls, avgLatencyMs: raw.avgLatencyMs, byCaller: raw.byCaller, events };
   },
 
   async queryFileLocks(projectRoot: string): Promise<FileLockEntry[]> {

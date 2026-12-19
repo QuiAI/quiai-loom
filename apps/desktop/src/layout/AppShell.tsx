@@ -20,7 +20,7 @@ import {
 import { toast } from 'sonner';
 import { opsBridge } from '@/bridge/ops';
 import { ServicePin } from '@/components/ServicePin';
-import { librarySections, services } from '@/lib/sourceSections';
+import { librarySections, serviceEnabled, services } from '@/lib/sourceSections';
 import { CommandPalette } from '@/components/CommandPalette';
 import { WorkspaceManagerDialog } from '@/components/WorkspaceManagerDialog';
 import { Button } from '@/components/ui/button';
@@ -41,6 +41,7 @@ const NAV = [
 export function AppShell() {
   const {
     pinnedServices,
+    plugins,
     theme,
     toggleTheme,
     workspaces,
@@ -178,7 +179,7 @@ export function AppShell() {
                 </div>
               );
               const service = 'service' in item ? item.service : undefined;
-              if (service && !pinnedServices[service]) return null;
+              if (service && (!pinnedServices[service] || plugins.status !== 'ready' || !serviceEnabled(service, plugins.data))) return null;
               const Icon = item.icon;
               return (
                 <div key={item.to} className="flex items-center">

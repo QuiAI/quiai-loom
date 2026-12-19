@@ -454,7 +454,7 @@ export function createShadowMcpServer(
       sessionId: z.string().optional().describe('Release all locks owned by this session ID.'),
     },
     async ({ file, sessionId }) => {
-      const res = await client.call<{ compactText: string }>('release_file_locks', { file, sessionId });
+      const res = await client.call<{ compactText: string }>('release_file_locks', { file, sessionId, caller });
       return { content: [{ type: 'text', text: res.compactText }] };
     },
   );

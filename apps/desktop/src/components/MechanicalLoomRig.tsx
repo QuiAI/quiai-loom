@@ -7,48 +7,7 @@ import { CallerLogo } from '@/components/CallerLogo';
 import { PluginIcon } from '@/components/PluginIcon';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
-import { callerDisplayName, formatTokens, toolDisplayName } from '@/lib/telemetryDisplay';
-
-export function inferMonitorPluginId(ev: TelemetryEventItem): string {
-  const tool = (ev.tool || '').toLowerCase();
-  const detail = `${ev.note ?? ''} ${(ev.files ?? []).join(' ')}`.toLowerCase();
-  if (tool.includes('sentry') || detail.includes('sentry')) return 'sentry-observability';
-  if (tool.includes('dbhub') || tool.includes('schema') || detail.includes('dbhub')) return 'dbhub';
-  if (tool.includes('feishu') || detail.includes('feishu')) return 'quiteer-plugin-feishu-tables';
-  if (tool.includes('lanhu') || detail.includes('lanhu')) return 'lanhu-design';
-  if (tool === 'pull_source' || tool === 'list_sources' || tool === 'report_back_source') {
-    return detail.includes('feishu') ? 'quiteer-plugin-feishu-tables' : 'lanhu-design';
-  }
-  if (tool === 'trigger_lint') return 'frontend-lint';
-  if (tool === 'get_diagnostics' || tool === 'check_ipc_bridge') return 'frontend-typecheck';
-  if (tool === 'create_snapshot' || tool === 'list_file_locks' || tool === 'release_file_locks' || tool === 'scan_branch_overlaps') {
-    return 'git-safety';
-  }
-  if (tool.includes('port')) return 'port-radar';
-  if (tool.includes('context7')) return 'context7';
-  if (tool.includes('graphify') || tool === 'get_repo_map' || tool === 'read_code_skeleton' || tool === 'get_file_impact') {
-    return 'graphify';
-  }
-  if (tool.includes('qpilot') || tool.includes('pilot')) return 'quiteer-pilot';
-  if (tool.includes('playwright') || tool.includes('verify')) return 'web-electron-verify';
-  return 'ai-harness';
-}
-
-const PLUGIN_FALLBACK_NAMES: Record<string, string> = {
-  'frontend-lint': 'Oxlint 代码检查',
-  'frontend-typecheck': 'TypeScript / Vue 类型',
-  'lanhu-design': '蓝湖原型',
-  'quiteer-plugin-feishu-tables': '飞书 CLI',
-  'ai-harness': 'AI 接入',
-  'git-safety': 'Git 安全',
-  'port-radar': '端口雷达',
-  'sentry-observability': 'Sentry',
-  dbhub: 'DBHub',
-  graphify: 'Graphify',
-  context7: 'Context7',
-  'web-electron-verify': 'Playwright 验收',
-  'quiteer-pilot': 'Quiteer Pilot',
-};
+import { callerDisplayName, eventOwner, PLUGIN_FALLBACK_NAMES, eventAction } from '@/lib/telemetryDisplay';
 
 /** Generate a mathematically crisp involute-style SVG gear path. */
 function gearPath(cx: number, cy: number, outerR: number, innerR: number, teeth: number): string {
@@ -85,7 +44,6 @@ export function MechanicalLoomRig({
   daemonOnline,
   totalCalls,
   avgLatencyMs,
-  tokensSaved,
   selectedCaller,
   selectedPlugin,
   onSelectCaller,
@@ -96,8 +54,7 @@ export function MechanicalLoomRig({
   plugins: MarketplacePlugin[];
   daemonOnline: boolean;
   totalCalls: number;
-  avgLatencyMs: number;
-  tokensSaved: number;
+  avgLatencyMs?: number;
   selectedCaller: string | null;
   selectedPlugin: string | null;
   onSelectCaller: (caller: string | null) => void;
@@ -129,7 +86,7 @@ export function MechanicalLoomRig({
 
     for (const ev of events) {
       const caller = ev.caller || 'unknown';
-      const pluginId = inferMonitorPluginId(ev);
+      const pluginId = eventOwner(ev);
       const ts = Date.parse(ev.timestamp) || 0;
       const isErr = ev.status === 'errors' || (ev.errorCount ?? 0) > 0;
 
@@ -171,7 +128,8 @@ export function MechanicalLoomRig({
     const latest = events[0]
       ? {
           caller: callerDisplayName(events[0].caller || 'unknown'),
-          tool: toolDisplayName(events[0].tool),
+          owner: pluginNameMap.get(eventOwner(events[0])) ?? eventOwner(events[0]),
+          tool: eventAction(events[0]),
         }
       : null;
 
@@ -230,7 +188,7 @@ export function MechanicalLoomRig({
           </Badge>
           {graph.latest && (
             <span className="font-mono text-[11px] text-[var(--fg-muted)]">
-              最近完成：{graph.latest.caller} → {graph.latest.tool}
+              最近记录 · {graph.latest.caller} → {graph.latest.owner} · {graph.latest.tool}
             </span>
           )}
         </div>
@@ -432,7 +390,7 @@ export function MechanicalLoomRig({
               <circle r="39" fill="var(--bg)" stroke="var(--border-strong)" strokeWidth="1.5" />
               <circle r="33" fill="none" stroke="var(--neon)" strokeOpacity="0.28" strokeDasharray="4 3" />
               <text
-                y="-10"
+                y="-2"
                 textAnchor="middle"
                 fill="var(--fg)"
                 fontSize="16"
@@ -442,23 +400,13 @@ export function MechanicalLoomRig({
                 {totalCalls}
               </text>
               <text
-                y="5"
+                y="13"
                 textAnchor="middle"
                 fill="var(--fg-muted)"
                 fontSize="9"
                 fontFamily="ui-monospace, SFMono-Regular, monospace"
               >
-                {avgLatencyMs}ms AVG
-              </text>
-              <text
-                y="19"
-                textAnchor="middle"
-                fill="var(--ok-fg)"
-                fontSize="9.5"
-                fontWeight="600"
-                fontFamily="ui-monospace, SFMono-Regular, monospace"
-              >
-                -{formatTokens(tokensSaved)} TOK
+                {avgLatencyMs == null ? '—' : `${avgLatencyMs}ms AVG`}
               </text>
             </g>
           </svg>

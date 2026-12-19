@@ -143,6 +143,18 @@ export class ShadowToolchainDaemon {
         key: 'runtime', label: 'Frontend diagnostics', status: this.frontendError && this.frontendError !== 'Frontend diagnostics circuit is open.' ? 'fail' : 'warn',
         detail: this.frontendError ?? 'Frontend diagnostics are disabled for this workspace.',
       }],
+    }, ({ pluginId, toolName, caller, durationMs, status }) => {
+      // Enriched IPC events below already include file paths, source aliases or snapshot labels.
+      if (caller === 'desktop' || caller === 'daemon' || caller === 'runtime') return;
+      if (pluginId === FRONTEND_LINT_ID && toolName === 'lint') return;
+      if (status === 'success' && ['create_snapshot', 'pull_source', 'report_back_source'].includes(toolName)) return;
+      if (status === 'success' && caller === 'ipc' && toolName === 'acquire_file_locks') return;
+      const agent = ['cli', 'mcp', 'hook-cli', 'codex', 'antigravity', 'cursor', 'claude-code', 'deepseek', 'workbuddy']
+        .find(id => id === caller) as AgentCaller | undefined;
+      this.telemetry.record({
+        pluginId, tool: toolName, caller: agent ?? 'unknown', durationMs,
+        failed: status === 'failed', blocked: status === 'blocked',
+      });
     });
   }
 
@@ -471,8 +483,6 @@ export class ShadowToolchainDaemon {
             ? undefined : observed,
           errorCount: counts.errorCount,
           warningCount: counts.warningCount,
-          compactTextLength: compactText.length,
-          deliveredCount: compactText ? sliced.length : 0,
           failed: Boolean(code),
         });
       }
@@ -492,9 +502,14 @@ export class ShadowToolchainDaemon {
 
     const triggerLint = async (rawParams: unknown) => {
       const params = (rawParams ?? {}) as TriggerLintParams;
+      const t0 = Date.now();
+      let attempted = false;
       const res: TriggerLintResult = this.options.enableLint === false
         ? { scannedFiles: [], durationMs: 0 }
-        : await this.queueFrontend(() => this.runFrontendLint(params));
+        : await this.queueFrontend(() => {
+            attempted = Boolean(this.frontendDiagnostics);
+            return this.runFrontendLint(params);
+          });
       if (params.caller !== 'desktop') {
         if (params.sessionId && res.scannedFiles.length > 0 && this.market.gitSafetyEnabled()) {
           const sessionId = params.sessionId;
@@ -506,7 +521,10 @@ export class ShadowToolchainDaemon {
           caller: params.caller ?? 'hook-cli',
           tool: 'trigger_lint',
           files: res.scannedFiles,
-          durationMs: res.durationMs,
+          pluginId: attempted ? FRONTEND_LINT_ID : undefined,
+          durationMs: Date.now() - t0,
+          blocked: !attempted,
+          note: attempted ? undefined : '未启动代码检查',
           failed: Boolean(res.lintFailure),
         });
       }
@@ -562,7 +580,7 @@ export class ShadowToolchainDaemon {
       let note = 'gate-ready';
       try {
         const probe = Promise.race([
-          this.market.command({ id: 'graphify', command: 'plugin_cli', args: ['status'] }),
+          this.market.command({ id: 'graphify', command: 'plugin_cli', args: ['status'] }, 'daemon'),
           new Promise<null>(resolve => setTimeout(() => resolve(null), 1000)),
         ]);
         const reply = await probe;
@@ -584,7 +602,6 @@ export class ShadowToolchainDaemon {
           caller: params.caller ?? 'hook-cli',
           tool: 'graphify_gate',
           durationMs: Date.now() - t0,
-          compactTextLength: compactText.length,
           note,
         });
       }
@@ -618,10 +635,10 @@ export class ShadowToolchainDaemon {
 
       const dataSourceKeywords: Record<string, RegExp> = {
         'lanhu-design': /蓝湖|lanhu|原型|设计稿|切图|接口文档|样式稿|ui稿|设计图/i,
-        'feishu-tables': /飞书|feishu|多维表格|bitable|任务单|需求单|需求表|排期|缺陷表|飞书任务/i,
+        [FEISHU_PLUGIN_ID]: /飞书|feishu|多维表格|bitable|任务单|需求单|需求表|排期|缺陷表|飞书任务/i,
         dbhub: /数据库|dbhub|mysql|postgres|sqlite|mssql|sql|表结构|schema|字段|库表|查表/i,
         context7: /context7|官方文档|第三方库|sdk|api文档|api用法|怎么用|迁移指南|migration|版本升级/i,
-        sentry: /sentry|报错|异常|堆栈|stacktrace|线上崩溃|告警|issue/i,
+        'sentry-observability': /sentry|报错|异常|堆栈|stacktrace|线上崩溃|告警|issue/i,
       };
       const isDataSource = (id: string) => Object.prototype.hasOwnProperty.call(dataSourceKeywords, id);
 
@@ -643,13 +660,13 @@ export class ShadowToolchainDaemon {
           `Context7 依赖文档门禁已命中；查询第三方库 API 必须优先走 \`${cli} plugin run context7\`，禁止凭旧记忆猜写法。`,
         'lanhu-design':
           `蓝湖设计稿门禁已命中；涉及页面样式、切图或接口文档时必须优先读取蓝湖数据源 (\`pull_source\` / \`${cli} sources pull lanhu\`)。`,
-        'feishu-tables':
+        [FEISHU_PLUGIN_ID]:
           '飞书多维表格与任务门禁已命中；涉及需求单、任务或表数据时必须先读取飞书数据源，禁止凭记忆编造字段。',
         dbhub:
           `DBHub 数据库门禁已命中；查表结构与只读 SQL 必须经由 \`${cli} plugin run dbhub\`，禁止手猜 Schema。`,
         'flutter-dart':
           `Flutter / Dart 诊断门禁已开启；改动 Dart 代码后必须经由 \`${cli} plugin run flutter-dart\` 校验。`,
-        sentry:
+        'sentry-observability':
           'Sentry 告警门禁已命中；排查线上报错前必须先拉取对应 Sentry Issue 堆栈上下文。',
         'git-safety':
           'Git 安全门禁已开启；高风险重构前必须通过 `create_snapshot` 创建安全快照并尊重文件互斥锁。',
@@ -680,8 +697,8 @@ export class ShadowToolchainDaemon {
           this.telemetry.record({
             caller: params.caller ?? 'hook-cli',
             tool: 'plugin_gate',
+            gate: { phase: 'user_prompt', pluginIds: matchedIds },
             durationMs: Date.now() - t0,
-            compactTextLength: compactText.length,
             note,
           });
         }
@@ -702,7 +719,7 @@ export class ShadowToolchainDaemon {
       if (basePlugins.some((item) => item.manifest.id === 'graphify')) {
         try {
           const probe = await Promise.race([
-            this.market.command({ id: 'graphify', command: 'plugin_cli', args: ['status'] }),
+            this.market.command({ id: 'graphify', command: 'plugin_cli', args: ['status'] }, 'daemon'),
             new Promise<null>((resolve) => setTimeout(() => resolve(null), 900)),
           ]);
           const data = (probe && 'ok' in probe && probe.ok ? probe.result : null) as Record<string, unknown> | null;
@@ -740,14 +757,13 @@ export class ShadowToolchainDaemon {
       }
 
       const compactText = lines.join('\n');
-      const preview = activeIds.slice(0, 4).join(', ') + (activeIds.length > 4 ? ` +${activeIds.length - 4}` : '');
-      const note = `session: ${activeIds.length} gates (${preview})`;
+      const note = `session: ${activeIds.length} gates (${activeIds.join(', ')})`;
       if (params.caller !== 'desktop') {
         this.telemetry.record({
           caller: params.caller ?? 'hook-cli',
           tool: 'plugin_gate',
+          gate: { phase: 'session_start', pluginIds: activeIds },
           durationMs: Date.now() - t0,
-          compactTextLength: compactText.length,
           note,
         });
       }
@@ -764,7 +780,6 @@ export class ShadowToolchainDaemon {
           caller: params.caller ?? 'unknown',
           tool: 'get_project_context',
           durationMs: Date.now() - t0,
-          compactTextLength: ctx.compactText.length,
           note: ctx.frameworks.join(' + '),
         });
       }
@@ -782,7 +797,6 @@ export class ShadowToolchainDaemon {
           tool: 'get_file_impact',
           files: [res.targetFile],
           durationMs: Date.now() - t0,
-          compactTextLength: res.compactText.length,
           note: `${res.importers.length} importers`,
         });
       }
@@ -800,7 +814,6 @@ export class ShadowToolchainDaemon {
           durationMs: Date.now() - t0,
           errorCount: res.missingInBackend.length,
           warningCount: res.unusedInFrontend.length,
-          compactTextLength: res.compactText.length,
           note: `${res.matchedCount} aligned`,
         });
       }
@@ -816,8 +829,8 @@ export class ShadowToolchainDaemon {
         this.telemetry.record({
           caller: params.caller ?? 'hook-cli',
           tool: 'create_snapshot',
+          pluginId: 'git-safety',
           durationMs: Date.now() - t0,
-          compactTextLength: res.compactText.length,
           note: `${res.label} (${res.sha})`,
         });
       }
@@ -862,6 +875,7 @@ export class ShadowToolchainDaemon {
     });
 
     this.ipcServer.register('list_sources', (rawParams) => {
+      const t0 = Date.now();
       const params = (rawParams ?? {}) as { caller?: AgentCaller };
       const sources = params.caller === 'desktop' ? listLocalSources(this.workspace) : listConfiguredSources(this.workspace);
       const compactText = formatSourcesCompact(sources);
@@ -869,8 +883,7 @@ export class ShadowToolchainDaemon {
         this.telemetry.record({
           caller: params.caller,
           tool: 'list_sources',
-          durationMs: 1,
-          compactTextLength: compactText.length,
+          durationMs: Date.now() - t0,
           note: `${sources.length} sources`,
         });
       }
@@ -903,10 +916,13 @@ export class ShadowToolchainDaemon {
     const readLive = async (params: { query: string; question?: string; caller?: AgentCaller; feishuOnly?: boolean; taskLookup?: boolean; refresh?: boolean }) => {
       const start = Date.now();
       const result = await pullConfiguredSource(this.workspace, params.query, params.question, { feishuOnly: params.feishuOnly, taskLookup: params.taskLookup }, params.refresh === true, this.market);
-      this.telemetry.record({ caller: params.caller ?? 'unknown', tool: 'pull_source', durationMs: Date.now() - start,
-        note: result.source.alias,
-        compactTextLength: result.compactText.length });
-      return { ...result, sourcePlugin: result.source.pluginId };
+      const { executedPluginId, ...response } = result;
+      this.telemetry.record({
+        caller: params.caller ?? 'unknown', tool: 'pull_source', durationMs: Date.now() - start,
+        pluginId: executedPluginId, note: result.source.alias,
+        sourceMode: executedPluginId ? 'plugin' : result.source.kind === 'lanhu' ? 'snapshot' : 'document',
+      });
+      return { ...response, sourcePlugin: result.source.pluginId };
     };
     this.ipcServer.register('read_live_source', raw => readLive(raw as Parameters<typeof readLive>[0]));
     this.ipcServer.register('read_lanhu_snapshot', raw => readLive(raw as Parameters<typeof readLive>[0]));
@@ -942,8 +958,8 @@ export class ShadowToolchainDaemon {
         this.telemetry.record({
           caller: caller ?? 'hook-cli',
           tool: 'report_back_source',
+          pluginId: res.source.pluginId,
           durationMs: Date.now() - t0,
-          compactTextLength: res.compactText.length,
           note: `${res.source.alias} · ${params.records ? params.records.length + ' 条记录' : params.recordId + ' -> ' + (params.status ?? 'updated')}`,
         });
       }
@@ -951,6 +967,7 @@ export class ShadowToolchainDaemon {
     });
 
     this.ipcServer.register('list_todos', (rawParams) => {
+      const t0 = Date.now();
       const params = (rawParams ?? {}) as { status?: TodoStatus | 'all'; caller?: AgentCaller };
       const todos = listWorkspaceTodos(this.workspace, params.status ?? 'all');
       const compactText = formatTodosCompact(todos);
@@ -958,8 +975,7 @@ export class ShadowToolchainDaemon {
         this.telemetry.record({
           caller: params.caller,
           tool: 'list_todos',
-          durationMs: 1,
-          compactTextLength: compactText.length,
+          durationMs: Date.now() - t0,
           note: `${todos.filter((t) => t.status !== 'done').length} pending`,
         });
       }
@@ -976,6 +992,7 @@ export class ShadowToolchainDaemon {
     }
 
     this.ipcServer.register('update_todo', (rawParams) => {
+      const t0 = Date.now();
       const params = (rawParams ?? {}) as {
         id?: string;
         title?: string;
@@ -1004,7 +1021,7 @@ export class ShadowToolchainDaemon {
         this.telemetry.record({
           caller: params.caller,
           tool: 'update_todo',
-          durationMs: 1,
+          durationMs: Date.now() - t0,
           note: `${updated.id} (${updated.status})`,
         });
       }
@@ -1012,6 +1029,7 @@ export class ShadowToolchainDaemon {
     });
 
     this.ipcServer.register('update_todo_status', (rawParams) => {
+      const t0 = Date.now();
       const params = (rawParams ?? {}) as { id?: string; status?: TodoStatus; caller?: AgentCaller };
       if (!params.id || !params.status) throw new Error('Missing id or status');
       const updated = updateWorkspaceTodoStatus(this.workspace, params.id, params.status);
@@ -1019,7 +1037,7 @@ export class ShadowToolchainDaemon {
         this.telemetry.record({
           caller: params.caller,
           tool: 'update_todo_status',
-          durationMs: 1,
+          durationMs: Date.now() - t0,
           note: `${updated.id} -> ${updated.status}`,
         });
       }
@@ -1044,7 +1062,6 @@ export class ShadowToolchainDaemon {
           caller: params.caller,
           tool: 'get_repo_map',
           durationMs: Date.now() - t0,
-          compactTextLength: res.compactText.length,
           note: `${res.shownFiles}/${res.totalFiles} files`,
         });
       }
@@ -1061,7 +1078,6 @@ export class ShadowToolchainDaemon {
           caller: params.caller,
           tool: 'read_code_skeleton',
           durationMs: Date.now() - t0,
-          compactTextLength: res.compactText.length,
           note: `-${res.reductionPercent}% lines`,
         });
       }
@@ -1077,8 +1093,8 @@ export class ShadowToolchainDaemon {
     });
 
     this.ipcServer.register('check_file_locks', async (rawParams) => {
-      const params = (rawParams ?? {}) as { sessionId?: string; files?: string[] };
-      const res = await this.market.runGitSafety('check_file_locks', 'ipc', (git, ctx) =>
+      const params = (rawParams ?? {}) as { sessionId?: string; files?: string[]; caller?: AgentCaller };
+      const res = await this.market.runGitSafety('check_file_locks', params.caller ?? 'unknown', (git, ctx) =>
         git.checkFileLockConflicts(this.lockWorkspace(ctx.cachePath), {
           sessionId: params.sessionId || 'unknown',
           files: params.files ?? [],
@@ -1094,6 +1110,7 @@ export class ShadowToolchainDaemon {
     });
 
     this.ipcServer.register('acquire_file_locks', async (rawParams) => {
+      const t0 = Date.now();
       const params = (rawParams ?? {}) as {
         sessionId?: string;
         caller?: AgentCaller;
@@ -1118,37 +1135,46 @@ export class ShadowToolchainDaemon {
         this.telemetry.record({
           caller: params.caller ?? 'hook-cli',
           tool: 'file_lock_blocked',
+          pluginId: 'git-safety',
+          blocked: true,
           files: res.conflicts.map((c) => c.file),
-          durationMs: 1,
+          durationMs: Date.now() - t0,
           note: `blocked by ${res.conflicts[0]?.ownerSessionId ?? 'other'}`,
         });
         return { ...res, compactText: lines.join('\n') };
+      }
+      if (params.caller !== 'desktop') {
+        this.telemetry.record({
+          caller: params.caller ?? 'unknown', tool: 'acquire_file_locks', pluginId: 'git-safety',
+          files: params.files, durationMs: Date.now() - t0,
+        });
       }
       return { ...res, compactText: 'OK' };
     });
 
     this.ipcServer.register('release_file_locks', async (rawParams) => {
-      const params = (rawParams ?? {}) as { file?: string; sessionId?: string; all?: boolean };
-      return this.market.runGitSafety('release_file_locks', 'ipc', (git, ctx) => {
+      const params = (rawParams ?? {}) as { file?: string; sessionId?: string; all?: boolean; caller?: AgentCaller };
+      return this.market.runGitSafety('release_file_locks', params.caller ?? 'unknown', (git, ctx) => {
         const locks = git.releaseFileLocks(this.lockWorkspace(ctx.cachePath), params);
         return { locks, compactText: git.formatLocksCompact(locks) };
       });
     });
 
-    this.ipcServer.register('scan_branch_overlaps', async () => {
-      return this.market.runGitSafety('scan_branch_overlaps', 'ipc', (git, ctx) =>
+    this.ipcServer.register('scan_branch_overlaps', async raw => {
+      const caller = (raw as { caller?: AgentCaller } | undefined)?.caller ?? 'unknown';
+      return this.market.runGitSafety('scan_branch_overlaps', caller, (git, ctx) =>
         git.scanBranchFileOverlaps(this.workspace.paths.projectRoot, parsePorcelainV1Z, ctx.signal));
     });
 
     this.ipcServer.register('generate_release_notes', (rawParams) => {
+      const t0 = Date.now();
       const params = (rawParams ?? {}) as { baseRef?: string; caller?: AgentCaller };
       const res = generateReleaseNotes(this.options.projectRoot, this.workspace, params.baseRef);
       if (params.caller && params.caller !== 'desktop') {
         this.telemetry.record({
           caller: params.caller,
           tool: 'generate_release_notes',
-          durationMs: 5,
-          compactTextLength: res.markdown.length,
+          durationMs: Date.now() - t0,
           note: `${res.changedFiles.length} files`,
         });
       }

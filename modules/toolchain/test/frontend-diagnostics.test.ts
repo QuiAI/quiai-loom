@@ -134,7 +134,7 @@ test('frontend plugin recommends a detected project, switches real IPC diagnosti
     const last = (await ipc.call<TelemetrySnapshot>('get_telemetry')).recentEvents[0];
     assert.equal(last.status, 'ok');
     assert.equal(last.errorCount, 0);
-    assert.equal(last.estimatedTokensSaved, 0);
+    assert.ok(!('estimatedTokensSaved' in last));
     assert.equal((await ipc.triggerLint({})).lintFailure, undefined);
     const doctor = await plugin<{ checks: { key: string; status: string }[] }>('doctor');
     assert.ok(doctor.checks.some(check => check.key === 'lint' && check.status === 'pass'));

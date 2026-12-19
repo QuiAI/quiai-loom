@@ -17,7 +17,6 @@ import { PluginUsagePanel } from '@/components/PluginUsagePanel';
 import { TodoComposerModal, type TodoDraft } from '@/components/TodoComposerModal';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import { computePluginRoi } from '@/lib/gateAudit';
-import { formatTokens } from '@/lib/telemetryDisplay';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function WorkbenchPage() {
@@ -96,10 +95,10 @@ export function WorkbenchPage() {
     try {
       await pluginsBridge.setEnabled(projectRoot, id, false);
       toast.success(`已关闭插件「${name}」（随时可在插件市场重新开启）`);
-      await refreshPlugins();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
+      await refreshPlugins();
       setTogglingId(null);
     }
   };
@@ -109,7 +108,7 @@ export function WorkbenchPage() {
     [plugins],
   );
 
-  // 14-day per-plugin ROI health: real calls, keyword gate hits, tokens saved, MVP vs zombie detection
+  // 14-day per-plugin ROI health: real calls, keyword gate hits, MVP vs zombie detection
   const pluginStats = useMemo(
     () => computePluginRoi(enabledPlugins, events),
     [enabledPlugins, events],
@@ -160,9 +159,9 @@ export function WorkbenchPage() {
         <Card className="space-y-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold">已启用插件性价比体检（近 14 天）</h2>
+              <h2 className="text-sm font-semibold">已启用插件的调用记录（近 14 天）</h2>
               <Badge tone="neutral">{pluginStats.length} 个已启用</Badge>
-              {zombieCount > 0 && <Badge tone="warning">{zombieCount} 个 14 天 0 命中（建议关闭）</Badge>}
+              {zombieCount > 0 && <Badge tone="warning">{zombieCount} 个暂无记录</Badge>}
             </div>
             <div className="flex items-center gap-2">
               <Link
@@ -181,7 +180,7 @@ export function WorkbenchPage() {
             <StateBanner kind="empty" message="当前工作区暂无已启用插件" />
           ) : (
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-              {pluginStats.map(({ plugin, calls14d, keywordHits14d, tokensSaved14d, pct, relativeAge, topActions, tier }) => {
+              {pluginStats.map(({ plugin, calls14d, keywordHits14d, pct, relativeAge, topActions, tier }) => {
                 const isZombie = tier === 'zombie';
                 const isMvp = tier === 'mvp';
                 return (
@@ -206,7 +205,7 @@ export function WorkbenchPage() {
                             <span className="truncate text-xs font-semibold">{plugin.name}</span>
                             {isMvp && <Badge tone="ok">核心功臣</Badge>}
                             {isZombie ? (
-                              <Badge tone="warning">14 天 0 命中 · 建议关闭</Badge>
+                              <Badge tone="warning">暂无记录</Badge>
                             ) : (
                               <Badge tone="neutral">{calls14d} 次调用</Badge>
                             )}
@@ -243,15 +242,12 @@ export function WorkbenchPage() {
                       <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[var(--fg-muted)]">
                         <span className="truncate">
                           {topActions.length > 0
-                            ? `主要干活：${topActions.join(' · ')}`
+                            ? `常用动作 · ${topActions.join(' · ')}`
                             : keywordHits14d > 0
                               ? `近 14 天关键词门禁命中 ${keywordHits14d} 次`
-                              : '近 14 天暂无调用与门禁命中'}
+                              : '近 14 天未记录调用或关键词命中'}
                         </span>
                         <div className="flex shrink-0 items-center gap-2 font-mono text-[10px]">
-                          {tokensSaved14d > 0 && (
-                            <span className="text-[var(--ok-fg)]">省 {formatTokens(tokensSaved14d)} tok</span>
-                          )}
                           <span>{relativeAge}</span>
                         </div>
                       </div>

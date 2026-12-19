@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { monitorBridge } from '@/bridge/monitor';
 import { PluginIcon } from '@/components/PluginIcon';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { serviceEnabled } from '@/lib/sourceSections';
 import { useAppStore } from '@/stores/useAppStore';
 
 interface PaletteAction {
@@ -39,8 +40,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       { id: 'nav-skills', group: '页面', label: 'Skills 技能市场', hint: '/skills', run: () => navigate('/skills') },
       { id: 'nav-mastergo', group: '页面', label: '资料 · MasterGo', hint: '/library/mastergo', run: () => navigate('/library/mastergo') },
       { id: 'nav-other', group: '页面', label: '资料 · 其他', hint: '/library/other', run: () => navigate('/library/other') },
-      { id: 'nav-lanhu', group: '页面', label: '蓝湖原型', hint: '/lanhu', run: () => navigate('/lanhu') },
-      { id: 'nav-feishu', group: '页面', label: '飞书多维表格与任务', hint: '/feishu', run: () => navigate('/feishu') },
+      ...(serviceEnabled('lanhu', pluginList) ? [{ id: 'nav-lanhu', group: '页面', label: '蓝湖原型', hint: '/lanhu', run: () => navigate('/lanhu') }] : []),
+      ...(serviceEnabled('feishu', pluginList) ? [{ id: 'nav-feishu', group: '页面', label: '飞书多维表格与任务', hint: '/feishu', run: () => navigate('/feishu') }] : []),
       { id: 'nav-harness', group: '页面', label: 'Harness 接管与规则同步', hint: '/harness', run: () => navigate('/harness') },
       { id: 'nav-monitor', group: '页面', label: '监控 · 用量与代码诊断', hint: '/monitor', run: () => navigate('/monitor') },
       { id: 'nav-history', group: '页面', label: '操作历史与一键回滚', hint: '/history', run: () => navigate('/history') },
@@ -85,12 +86,12 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       },
     }));
 
-    const pluginItems: PaletteAction[] = pluginList.map((p) => ({
+    const pluginItems: PaletteAction[] = pluginList.filter(p => p.enabled).map((p) => ({
       id: `plugin-${p.id}`,
       pluginId: p.id,
       group: '插件',
       label: p.name,
-      hint: p.enabled ? '已启用' : '未启用',
+      hint: '已启用',
       run: () => navigate(`/tools/${encodeURIComponent(p.id)}`),
     }));
 

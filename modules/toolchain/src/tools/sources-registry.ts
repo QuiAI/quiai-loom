@@ -343,6 +343,7 @@ export async function pullConfiguredSource(
   market?: PluginMarket,
 ): Promise<{
   source: ConfiguredDataSource;
+  executedPluginId?: string;
   packet: VersionedAgentTaskPacket | null;
   nextPullAt?: number;
   pluginStdout: string;
@@ -356,13 +357,15 @@ export async function pullConfiguredSource(
     market?.prepareLanhuCache();
     const builtin = isDocumentSource(matched);
     const store = lanhuStore(workspace, matched);
+    let executedPluginId: string | undefined;
     const fetch = (ctx?: PluginRuntimeContext) => async (started: () => void, capture: (data: LanhuCapture) => void) => {
+      executedPluginId = builtin ? LANHU_PLUGIN_ID : matched.pluginId;
       if (builtin) return readSourceDocument(workspace, matched.url, question || query, true, started, ctx, capture);
       return (await pullPlugin(workspace, matched, true, started, market?.runtime)).compactText;
     };
     const result = await readLanhuSnapshot(store.dir, store.address, explicit, fetch(), intent,
       builtin && market ? run => market.runLanhu('pull_source', currentHistoryCaller(), ctx => run(fetch(ctx))) : undefined);
-    return { source: matched, packet: null, pluginStdout: '', ...result };
+    return { source: matched, executedPluginId, packet: null, pluginStdout: '', ...result };
   }
   const verified = (body: string) => live ? '[本次读取 ' + new Date().toISOString() + ' · ' + matched.alias + ']\n' + body : body;
   if (isDocumentSource(matched)) {
@@ -371,7 +374,7 @@ export async function pullConfiguredSource(
   }
 
   const result = await pullPlugin(workspace, matched, Boolean(live), undefined, market?.runtime);
-  return { ...result, compactText: verified(result.compactText) };
+  return { ...result, executedPluginId: matched.pluginId, compactText: verified(result.compactText) };
 }
 
 async function pullPlugin(workspace: ShadowWorkspace, matched: ConfiguredDataSource, live: boolean, started?: () => void, runtime?: PluginRuntimeManager) {

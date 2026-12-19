@@ -120,7 +120,7 @@ export class PluginRuntimeManager {
 
   constructor(
     private readonly storage: PluginStorage,
-    private readonly options: { threshold?: number; timeoutMs?: number } = {},
+    private readonly options: { threshold?: number; timeoutMs?: number; onInvocation?: (event: PluginInvocation) => void } = {},
   ) {}
 
   private failureLimit(id: string) {
@@ -466,9 +466,11 @@ export class PluginRuntimeManager {
     const timestamp = new Date().toISOString();
     const record = (status: PluginInvocation['status'], summary: string) => {
       if (options.monitor === false) return;
-      append(this.invocations, {
+      const invocation = {
         timestamp, pluginId: id, toolName, caller, durationMs: Math.round(performance.now() - start), status, summary,
-      }, 50);
+      };
+      append(this.invocations, invocation, 50);
+      this.options.onInvocation?.(invocation);
     };
     try {
       if (this.storage.global && globalPluginMode(id) !== 'tool') {

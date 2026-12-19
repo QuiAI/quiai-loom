@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { TelemetryEventItem } from '@/bridge/monitor';
 import type { MarketplacePlugin } from '@/bridge/plugins';
-import { inferMonitorPluginId } from '@/components/MechanicalLoomRig';
 import { Card } from '@/components/ui/card';
-import { callerDisplayName } from '@/lib/telemetryDisplay';
+import { callerDisplayName, eventOwner, PLUGIN_FALLBACK_NAMES } from '@/lib/telemetryDisplay';
 
 const PALETTE = ['#00e599', '#38bdf8', '#f59e0b', '#a855f7', '#f43f5e', '#64748b'];
 
@@ -18,7 +17,7 @@ export function MechanicalCharts({
   const [hoverBucket, setHoverBucket] = useState<number | null>(null);
 
   const pluginNameMap = useMemo(() => {
-    const m = new Map<string, string>();
+    const m = new Map(Object.entries(PLUGIN_FALLBACK_NAMES));
     for (const p of plugins) m.set(p.id, p.name);
     return m;
   }, [plugins]);
@@ -74,7 +73,8 @@ export function MechanicalCharts({
   const slices = useMemo(() => {
     const counts = new Map<string, number>();
     for (const ev of events) {
-      const key = gaugeMode === 'caller' ? callerDisplayName(ev.caller || 'unknown') : pluginNameMap.get(inferMonitorPluginId(ev)) ?? inferMonitorPluginId(ev);
+      const owner = eventOwner(ev);
+      const key = gaugeMode === 'caller' ? callerDisplayName(ev.caller || 'unknown') : pluginNameMap.get(owner) ?? owner;
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     const entries = Array.from(counts.entries())

@@ -6,6 +6,12 @@ export const librarySections = {
 
 export const services = { feishu: '飞书', lanhu: '蓝湖' } as const;
 export type Service = keyof typeof services;
+const servicePluginIds = { feishu: 'quiteer-plugin-feishu-tables', lanhu: 'lanhu-design' };
+
+export function serviceEnabled(service: Service, plugins: readonly { id: string; enabled: boolean }[]) {
+  return plugins.some(plugin => plugin.id === servicePluginIds[service] && plugin.enabled);
+}
+
 export type SourceSection = keyof typeof librarySections | Service;
 export const sectionLabels = { ...librarySections, ...services };
 

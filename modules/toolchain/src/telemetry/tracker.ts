@@ -23,24 +23,24 @@ export interface RecordCallInput {
   diagnostics?: UnifiedDiagnostic[];
   errorCount?: number;
   warningCount?: number;
-  deliveredCount?: number;
+  pluginId?: string;
+  gate?: ActivityEvent['gate'];
+  sourceMode?: ActivityEvent['sourceMode'];
+  blocked?: boolean;
   failed?: boolean;
-  compactTextLength?: number;
   note?: string;
 }
 
 /**
  * AI 托管可观测性追踪器：
  * 1. 记录 Codex / Antigravity / Hook CLI 的每一次工具调用（时间、文件、耗时、结果）
- * 2. 估算影子压缩节省的上下文 Token 数
- * 3. 追踪错误收敛轨迹与「同一错误连续重复 >= 3 次」死循环预警
+ * 2. 追踪错误收敛轨迹与「同一错误连续重复 >= 3 次」死循环预警
  */
 export class TelemetryTracker {
   private events: ActivityEvent[] = [];
   private convergence: ConvergencePoint[] = [];
   private totalCalls = 0;
   private totalLatencyMs = 0;
-  private totalTokensSaved = 0;
   private byCaller = new Map<string, number>();
 
   private streakMap = new Map<string, LoopAlert>();
@@ -53,13 +53,7 @@ export class TelemetryTracker {
     this.totalLatencyMs += Math.max(0, input.durationMs);
     this.byCaller.set(caller, (this.byCaller.get(caller) ?? 0) + 1);
 
-    // Count only the rows represented in the returned text, never the workspace total.
     const { errorCount = 0, warningCount = 0 } = input;
-    const rows = input.deliveredCount ?? 0;
-    const estimatedTokensSaved = rows && input.compactTextLength && !input.failed
-      ? Math.max(0, Math.round((rows * 320 + 180 - input.compactTextLength) / 4)) : 0;
-    this.totalTokensSaved += estimatedTokensSaved;
-
     // 更新错误连续重复计数，识别 Agent 死循环打转
     let hasLoopWarning = false;
     if (input.diagnostics) {
@@ -97,7 +91,7 @@ export class TelemetryTracker {
     }
 
     const event: ActivityEvent = {
-      id: crypto.randomUUID().slice(0, 8),
+      id: crypto.randomUUID(),
       timestamp: now,
       caller,
       tool: input.tool,
@@ -105,8 +99,10 @@ export class TelemetryTracker {
       durationMs: Math.max(0, Math.round(input.durationMs)),
       errorCount,
       warningCount,
-      estimatedTokensSaved,
-      status: hasLoopWarning ? 'loop-warning' : input.failed || errorCount > 0 ? 'errors' : 'ok',
+      pluginId: input.pluginId,
+      gate: input.gate,
+      sourceMode: input.sourceMode,
+      status: input.blocked ? 'blocked' : hasLoopWarning ? 'loop-warning' : input.failed || errorCount > 0 ? 'errors' : 'ok',
       note: input.note,
     };
 
@@ -146,7 +142,6 @@ export class TelemetryTracker {
 
     return {
       totalCalls: this.totalCalls,
-      totalTokensSaved: this.totalTokensSaved,
       avgLatencyMs: this.totalCalls > 0 ? Math.round(this.totalLatencyMs / this.totalCalls) : 0,
       byCaller: byCallerObj,
       convergenceHistory: [...this.convergence],

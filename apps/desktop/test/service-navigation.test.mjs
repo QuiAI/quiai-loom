@@ -34,6 +34,13 @@ test('independent services, scoped library and live-only monitor', {
       }
       if (cmd === 'read_workspaces_registry') return '[{"id":"a","name":"甲","path":"/tmp/a"}]';
       if (cmd === 'query_daemon_health') return ok({ pid: 1, projectHash: 'a' });
+      if (cmd === 'plugin_list') return { ok: true, result: [
+        ['quiteer-plugin-feishu-tables', '飞书 CLI'], ['lanhu-design', '蓝湖原型'], ['git-safety', 'Git 安全'],
+      ].map(([id, name]) => ({ manifest: { id, name }, enabled: localStorage.getItem(id) !== 'off' })) };
+      if (cmd === 'plugin_enable' || cmd === 'plugin_disable') {
+        localStorage.setItem(args.id, cmd === 'plugin_enable' ? 'on' : 'off');
+        return { ok: true };
+      }
       if (cmd === 'query_sources') return ok({ sources });
       if (cmd === 'global_sources') return ok({ entries });
       if (cmd === 'save_workspace_source') {
@@ -47,7 +54,15 @@ test('independent services, scoped library and live-only monitor', {
         return ok({ revision, activeCalls: calls });
       }
       if (cmd === 'query_telemetry') return ok({ recentEvents: [
-        { id: '1', timestamp: new Date().toISOString(), caller: 'codex', tool: 'trigger_lint' },
+        { id: '1', timestamp: new Date().toISOString(), caller: 'codex', tool: 'trigger_lint', pluginId: 'frontend-lint',
+          files: ['feishu.ts'], status: 'ok', estimatedTokensSaved: 99 },
+        { id: '2', timestamp: new Date().toISOString(), caller: 'codex', tool: 'list_sources', note: '0 sources' },
+        { id: '3', timestamp: new Date().toISOString(), caller: 'codex', tool: 'plugin_gate',
+          gate: { phase: 'session_start', pluginIds: ['one', 'two', 'three', 'four', 'five', 'git-safety'] } },
+        { id: '4', timestamp: new Date().toISOString(), caller: 'codex', tool: 'pull_source', note: 'feishu-alias' },
+        { id: '5', timestamp: new Date().toISOString(), caller: 'codex', tool: 'plugin_gate',
+          note: 'session: 6 gates (one, two, three, four +2)' },
+        { id: '6', timestamp: new Date().toISOString(), caller: 'codex', tool: 'list_todos', note: '0 pending' },
       ] });
       if (cmd === 'get_feishu_session_status') return '{"loggedIn":false}';
       return ok({});
@@ -100,7 +115,41 @@ test('independent services, scoped library and live-only monitor', {
   const saved = await page.evaluate(() => window.saved);
   assert.equal(saved.pluginId, 'quiteer-plugin-mastergo');
   assert.equal(saved.releaseVersion, 'unassigned');
+  await link('插件').click();
+  const marketCard = id => page.locator('a[href="#/tools/' + id + '"]');
+  for (const [id, name] of [['quiteer-plugin-feishu-tables', '飞书'], ['lanhu-design', '蓝湖']]) {
+    await marketCard(id).click();
+    await button('停用').click();
+    await button('启用').waitFor();
+    await link(name).waitFor({ state: 'detached' });
+    await link('插件').click();
+    await marketCard(id).getByText('已停用').waitFor();
+    assert.equal(await page.getByText('打开' + name, { exact: true }).count(), 0);
+  }
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox').fill('飞书');
+  assert.equal(await dialog.getByText(/飞书/).count(), 0);
+  await page.keyboard.press('Escape');
+  await page.goto(base + '/library?tab=lanhu');
+  await page.waitForURL(base + '/tools');
+  await page.goto(base + '/feishu');
+  await page.waitForURL(base + '/tools');
+  await marketCard('quiteer-plugin-feishu-tables').click();
+  await button('启用').click();
+  await link('飞书').waitFor();
+  assert.equal(await link('蓝湖').count(), 0);
   await link('监控').click();
+  const table = page.getByRole('table').filter({ hasText: '执行动作' });
+  const row = text => table.getByRole('row').filter({ hasText: text });
+  await row('feishu.ts').getByText('frontend-lint', { exact: true }).waitFor();
+  assert.match(await row('feishu.ts').innerText(), /增量 Lint 扫描/);
+  assert.match(await row('0 个数据源').innerText(), /Loom 内置/);
+  assert.match(await row('0 条未完成').innerText(), /读取工作区待办/);
+  assert.match(await row('five').innerText(), /声明 6 项.*Git 安全/);
+  assert.match(await row('旧记录缺少 2 项').innerText(), /four/);
+  assert.match(await row('feishu-alias').innerText(), /归属未记录/);
+  assert.doesNotMatch(await page.locator('main').innerText(), /省 Token|TOK\b|累计节省上下文/);
   const flow = page.locator('.loom-conduit-flow');
   await page.getByText('空闲', { exact: true }).waitFor();
   assert.equal(await flow.count(), 0);

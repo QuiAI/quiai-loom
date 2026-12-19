@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, ArrowRight, Clock, Cpu, RefreshCw, Sparkles } from 'lucide-react';
+import { Activity, ArrowRight, Clock, Cpu, RefreshCw } from 'lucide-react';
 import { monitorBridge, type TelemetryEventItem, type TelemetrySnapshot } from '@/bridge/monitor';
+import { TelemetryTable } from '@/components/TelemetryTable';
 import { CallerLogo } from '@/components/CallerLogo';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import {
+  averageDuration,
   callerDisplayName,
   callerDotClass,
-  formatEventTime,
-  formatTokens,
   toolDisplayName,
 } from '@/lib/telemetryDisplay';
 import { useAppStore } from '@/stores/useAppStore';
@@ -65,23 +65,17 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
     return list;
   }, [historyEvents, snapshot]);
 
-  // Compute caller distribution (prefer daemon snapshot.byCaller, fallback to mergedEvents)
+  // Keep the breakdown scoped to the rows shown below.
   const callerBreakdown = useMemo(() => {
     const counts = new Map<string, number>();
-    if (mergedEvents.length > 0) {
-      for (const e of mergedEvents) {
-        const key = e.caller || 'unknown';
-        counts.set(key, (counts.get(key) ?? 0) + 1);
-      }
-    } else if (snapshot?.byCaller) {
-      for (const [k, v] of Object.entries(snapshot.byCaller)) {
-        if (v > 0) counts.set(k, v);
-      }
+    for (const e of mergedEvents) {
+      const key = e.caller || 'unknown';
+      counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     const entries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
     const total = entries.reduce((sum, [, c]) => sum + c, 0);
     return { entries, total };
-  }, [mergedEvents, snapshot]);
+  }, [mergedEvents]);
 
   const toolOptions = useMemo(() => {
     const set = new Set<string>();
@@ -110,24 +104,7 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
     setPage(1);
   }, [callerFilter, toolFilter, timeFilter]);
 
-  const totalCalls = Math.max(snapshot?.totalCalls ?? 0, callerBreakdown.total, mergedEvents.length);
-  const avgLatency =
-    snapshot?.avgLatencyMs ||
-    (mergedEvents.length > 0
-      ? Math.round(
-          mergedEvents.reduce((acc, e) => acc + (e.durationMs ?? 0), 0) / mergedEvents.length,
-        )
-      : 0);
-  const historyTokensSaved = mergedEvents.reduce(
-    (acc, e) => acc + (Number(e.estimatedTokensSaved) || 0),
-    0,
-  );
-  const tokensSaved = Math.max(
-    Number(snapshot?.totalTokensSaved) || 0,
-    Number(snapshot?.estimatedTokensSaved) || 0,
-    historyTokensSaved,
-  );
-
+  const avgLatency = averageDuration(mergedEvents);
   const visibleRows = compact
     ? filteredEvents.slice(0, 8)
     : filteredEvents.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -161,16 +138,16 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-medium text-[var(--fg-muted)]">累计 Agent 调用</span>
+              <span className="text-[11px] font-medium text-[var(--fg-muted)]">已记录调用</span>
               <span className="flex h-6 w-6 items-center justify-center rounded-md bg-sky-500/12 text-sky-500">
                 <Cpu className="h-3.5 w-3.5" />
               </span>
             </div>
             <div className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">
-              {totalCalls.toLocaleString()} <span className="text-xs font-normal text-[var(--fg-muted)]">次</span>
+              {mergedEvents.length.toLocaleString()} <span className="text-xs font-normal text-[var(--fg-muted)]">次</span>
             </div>
           </div>
           <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
@@ -181,18 +158,7 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
               </span>
             </div>
             <div className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">
-              {avgLatency.toLocaleString()} <span className="text-xs font-normal text-[var(--fg-muted)]">ms</span>
-            </div>
-          </div>
-          <div className="relative overflow-hidden rounded-xl border border-[var(--neon-border)] bg-[var(--neon-soft)] p-3.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-medium text-[var(--ok-fg)]">累计节省上下文</span>
-              <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--ok-bg)] text-[var(--neon)]">
-                <Sparkles className="h-3.5 w-3.5" />
-              </span>
-            </div>
-            <div className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-[var(--ok-fg)]">
-              {formatTokens(tokensSaved)} <span className="text-xs font-normal opacity-80">Tokens</span>
+              {avgLatency == null ? '—' : <>{avgLatency.toLocaleString()} <span className="text-xs font-normal text-[var(--fg-muted)]">ms</span></>}
             </div>
           </div>
         </div>
@@ -303,60 +269,7 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
             {loading ? '正在读取插件使用记录…' : '暂无插件/工具调用记录，当 Codex / Antigravity / Claude Code 调用 Loom 时会自动记录在这里。'}
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-md border border-[var(--border)]">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-[var(--border)] bg-[var(--surface)] text-[11px] text-[var(--fg-muted)]">
-                  <th className="whitespace-nowrap px-3 py-2 font-medium">时间</th>
-                  <th className="whitespace-nowrap px-3 py-2 font-medium">使用来源</th>
-                  <th className="whitespace-nowrap px-3 py-2 font-medium">插件 / 动作</th>
-                  <th className="px-3 py-2 font-medium">目标 / 备注</th>
-                  <th className="whitespace-nowrap px-3 py-2 text-right font-medium">耗时</th>
-                  <th className="whitespace-nowrap px-3 py-2 text-right font-medium">省 Token</th>
-                  <th className="whitespace-nowrap px-3 py-2 font-medium">状态</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRows.map((ev) => {
-                  const target = ev.files?.length ? ev.files.join(', ') : ev.note || '—';
-                  const hasErr = ev.status === 'errors' || (ev.errorCount ?? 0) > 0;
-                  return (
-                    <tr
-                      key={ev.id}
-                      className="border-b border-[var(--border)]/60 last:border-0 hover:bg-[var(--surface)]"
-                    >
-                      <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-[var(--fg-muted)]">
-                        {formatEventTime(ev.timestamp)}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2">
-                        <span className="inline-flex items-center gap-1.5 font-medium">
-                          <CallerLogo caller={ev.caller} size="sm" />
-                          {callerDisplayName(ev.caller)}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2 font-medium">
-                        {toolDisplayName(ev.tool)}
-                      </td>
-                      <td className="max-w-[260px] truncate px-3 py-2 font-mono text-[11px] text-[var(--fg-muted)]" title={target}>
-                        {target}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[11px] text-[var(--fg-muted)]">
-                        {ev.durationMs != null ? `${ev.durationMs}ms` : '—'}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[11px] text-[var(--ok-fg)]">
-                        {ev.estimatedTokensSaved ? `-${formatTokens(ev.estimatedTokensSaved)}` : '—'}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2">
-                        <Badge tone={hasErr ? 'danger' : 'ok'}>
-                          {hasErr ? `错误 ${ev.errorCount ?? ''}`.trim() : '正常'}
-                        </Badge>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <TelemetryTable events={visibleRows} />
         )}
 
         {!compact && totalPages > 1 && (

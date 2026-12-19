@@ -38,60 +38,10 @@ export function isDataSourcePlugin(id: string): boolean {
   return DATA_SOURCE_IDS.has(normalizePluginId(id));
 }
 
-/** Map a telemetry event back to the canonical Loom plugin ID that delivered the work. */
-export function inferTelemetryPluginId(ev: TelemetryEventItem): string | null {
-  const tool = (ev.tool || '').toLowerCase();
-  if (tool === 'plugin_gate') return null;
-  if (tool === 'graphify_gate') return 'graphify';
-  const detail = `${ev.note ?? ''} ${(ev.files ?? []).join(' ')}`.toLowerCase();
-  if (tool.includes('sentry') || detail.includes('sentry')) return 'sentry-observability';
-  if (tool.includes('dbhub') || tool.includes('schema') || detail.includes('dbhub')) return 'dbhub';
-  if (tool.includes('feishu') || detail.includes('feishu')) return 'quiteer-plugin-feishu-tables';
-  if (tool.includes('lanhu') || detail.includes('lanhu')) return 'lanhu-design';
-  if (tool === 'pull_source' || tool === 'list_sources' || tool === 'report_back_source') {
-    if (detail.includes('feishu')) return 'quiteer-plugin-feishu-tables';
-    return 'lanhu-design';
-  }
-  if (tool === 'trigger_lint') return 'frontend-lint';
-  if (tool === 'get_diagnostics' || tool === 'check_ipc_bridge') return 'frontend-typecheck';
-  if (
-    tool === 'create_snapshot' ||
-    tool === 'list_file_locks' ||
-    tool === 'release_file_locks' ||
-    tool === 'scan_branch_overlaps'
-  ) {
-    return 'git-safety';
-  }
-  if (tool.includes('port')) return 'port-radar';
-  if (tool.includes('context7')) return 'context7';
-  if (
-    tool.includes('graphify') ||
-    tool === 'get_repo_map' ||
-    tool === 'read_code_skeleton' ||
-    tool === 'get_file_impact'
-  ) {
-    return 'graphify';
-  }
-  if (tool.includes('flutter') || tool.includes('dart')) return 'flutter-dart';
-  if (tool.includes('qpilot') || tool.includes('pilot')) return 'quiteer-pilot';
-  if (tool.includes('playwright') || tool.includes('verify')) return 'web-electron-verify';
-  if (
-    tool === 'get_project_context' ||
-    tool === 'config_hot_reload' ||
-    tool === 'list_todos' ||
-    tool === 'add_todo' ||
-    tool === 'update_todo' ||
-    tool === 'update_todo_status' ||
-    tool === 'delete_todo'
-  ) {
-    return 'ai-harness';
-  }
-  return null;
-}
-
 /** Extract matched plugin IDs from a `plugin_gate` keyword event note (`keyword: lanhu-design, feishu-tables`). */
 export function extractKeywordGateHits(ev: TelemetryEventItem): string[] {
   if ((ev.tool || '').toLowerCase() !== 'plugin_gate') return [];
+  if (ev.gate) return ev.gate.phase === 'user_prompt' ? ev.gate.pluginIds.map(normalizePluginId) : [];
   const note = (ev.note || '').trim();
   if (!note.toLowerCase().startsWith('keyword:')) return [];
   return note
@@ -156,6 +106,7 @@ export function computeGateCompliance(
     const t = (ev.tool || '').toLowerCase();
     if (t === 'graphify_gate') return true;
     if (t === 'plugin_gate') {
+      if (ev.gate) return ev.gate.phase === 'session_start';
       const note = (ev.note || '').toLowerCase();
       return !note.startsWith('keyword:');
     }
@@ -180,8 +131,8 @@ export function computeGateCompliance(
   for (const ev of sessionEvents) {
     const hits = extractKeywordGateHits(ev);
     for (const h of hits) keywordHits.add(h);
-    const pid = inferTelemetryPluginId(ev);
-    if (pid) {
+    const pid = ev.status === 'blocked' ? undefined : ev.pluginId;
+    if (pid && ev.status === 'ok') {
       const norm = normalizePluginId(pid);
       callsByPlugin.set(norm, (callsByPlugin.get(norm) ?? 0) + 1);
       if ((ev.tool || '').toLowerCase() !== 'plugin_gate') {
@@ -207,14 +158,14 @@ export function computeGateCompliance(
     } else if (isDs) {
       if (keywordHit) {
         status = 'bypassed';
-        reason = '关键词门禁已触发，但本轮 0 次工具调用（疑似绕行）';
+        reason = '关键词已命中，本轮未记录成功调用';
       } else {
         status = 'standby';
         reason = '按词待命（未命中关键词，零噪音）';
       }
     } else if (hasSessionActivity && ACTIVE_CHECK_GATES.has(canonicalId)) {
       status = 'bypassed';
-      reason = '常驻门禁已开启，本轮会话尚未过检（0 次调用）';
+      reason = '本轮未记录成功调用';
     } else if (hasSessionActivity) {
       status = 'standby';
       reason = '后台护航待命';
@@ -250,7 +201,6 @@ export interface PluginRoiItem {
   plugin: MarketplacePlugin;
   calls14d: number;
   keywordHits14d: number;
-  tokensSaved14d: number;
   pct: number;
   lastAt?: string;
   relativeAge: string;
@@ -267,7 +217,6 @@ export function computePluginRoi(
   type PluginRoiStats = {
     calls: number;
     kwHits: number;
-    tokensSaved: number;
     lastAt?: string;
     actions: Map<string, number>;
   };
@@ -279,18 +228,17 @@ export function computePluginRoi(
 
     const kwHits = extractKeywordGateHits(ev);
     for (const hitId of kwHits) {
-      const cur: PluginRoiStats = stats.get(hitId) ?? { calls: 0, kwHits: 0, tokensSaved: 0, actions: new Map() };
+      const cur: PluginRoiStats = stats.get(hitId) ?? { calls: 0, kwHits: 0, actions: new Map() };
       cur.kwHits += 1;
       if (!cur.lastAt) cur.lastAt = ev.timestamp;
       stats.set(hitId, cur);
     }
 
-    const pid = inferTelemetryPluginId(ev);
+    const pid = ev.status === 'blocked' ? undefined : ev.pluginId;
     if (!pid) continue;
     const norm = normalizePluginId(pid);
-    const cur: PluginRoiStats = stats.get(norm) ?? { calls: 0, kwHits: 0, tokensSaved: 0, actions: new Map() };
+    const cur: PluginRoiStats = stats.get(norm) ?? { calls: 0, kwHits: 0, actions: new Map() };
     cur.calls += 1;
-    cur.tokensSaved += Number(ev.estimatedTokensSaved ?? 0);
     if (!cur.lastAt) cur.lastAt = ev.timestamp;
     const label = toolDisplayName(ev.tool);
     cur.actions.set(label, (cur.actions.get(label) ?? 0) + 1);
@@ -304,7 +252,6 @@ export function computePluginRoi(
     const st = stats.get(norm);
     const calls14d = st?.calls ?? 0;
     const keywordHits14d = st?.kwHits ?? 0;
-    const tokensSaved14d = Math.round(st?.tokensSaved ?? 0);
     const activity = calls14d + keywordHits14d;
     const topActions = st
       ? Array.from(st.actions.entries())
@@ -317,7 +264,6 @@ export function computePluginRoi(
       plugin,
       calls14d,
       keywordHits14d,
-      tokensSaved14d,
       pct: Math.round((activity / maxCalls) * 100),
       lastAt: st?.lastAt,
       relativeAge: formatRelativeAge(st?.lastAt, nowMs),
@@ -329,9 +275,8 @@ export function computePluginRoi(
   rows.sort(
     (a, b) =>
       b.calls14d * 10 +
-      b.keywordHits14d * 3 +
-      (b.tokensSaved14d > 0 ? 1 : 0) -
-      (a.calls14d * 10 + a.keywordHits14d * 3 + (a.tokensSaved14d > 0 ? 1 : 0)),
+      b.keywordHits14d * 3 -
+      (a.calls14d * 10 + a.keywordHits14d * 3),
   );
 
   let mvpCount = 0;

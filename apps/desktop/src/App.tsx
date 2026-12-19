@@ -2,7 +2,8 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AppShell } from '@/layout/AppShell';
 import { FeishuPage } from '@/pages/FeishuPage';
-import { librarySections } from '@/lib/sourceSections';
+import { useAppStore } from '@/stores/useAppStore';
+import { librarySections, serviceEnabled, type Service } from '@/lib/sourceSections';
 import { LibraryHubPage } from '@/pages/LibraryHubPage';
 import { MonitorHubPage } from '@/pages/MonitorHubPage';
 import { PluginDetailPage } from '@/pages/PluginDetailPage';
@@ -11,6 +12,13 @@ import { TodosPage } from '@/pages/TodosPage';
 import { ToolsHubPage } from '@/pages/ToolsHubPage';
 import { WorkbenchPage } from '@/pages/WorkbenchPage';
 
+function ServicePage({ service }: { service: Service }) {
+  const plugins = useAppStore(state => state.plugins);
+  if (plugins.status === 'idle' || plugins.status === 'loading') return null;
+  if (plugins.status !== 'ready' || !serviceEnabled(service, plugins.data)) return <Navigate to="/tools" replace />;
+  return service === 'feishu' ? <FeishuPage /> : <LibraryHubPage section="lanhu" />;
+}
+
 export function App() {
   return (
     <HashRouter>
@@ -18,8 +26,8 @@ export function App() {
         <Route element={<AppShell />}>
           <Route path="/" element={<WorkbenchPage />} />
           <Route path="/todos" element={<TodosPage />} />
-          <Route path="/feishu" element={<FeishuPage />} />
-          <Route path="/lanhu" element={<LibraryHubPage section="lanhu" />} />
+          <Route path="/feishu" element={<ServicePage service="feishu" />} />
+          <Route path="/lanhu" element={<ServicePage service="lanhu" />} />
           <Route path="/library" element={<LibraryHubPage />} />
           {(Object.keys(librarySections) as (keyof typeof librarySections)[]).map(section => (
             <Route key={section} path={`/library/${section}`} element={<LibraryHubPage section={section} />} />

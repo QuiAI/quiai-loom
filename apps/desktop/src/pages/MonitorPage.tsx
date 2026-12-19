@@ -10,18 +10,18 @@ import {
   type TelemetrySnapshot,
 } from '@/bridge/monitor';
 import { bridge } from '@/bridge/tauri';
-import { CallerLogo } from '@/components/CallerLogo';
+import { TelemetryTable } from '@/components/TelemetryTable';
 import { MechanicalCharts } from '@/components/MechanicalCharts';
 import { QpilotEventsCard } from '@/components/QpilotEventsCard';
-import { inferMonitorPluginId, MechanicalLoomRig } from '@/components/MechanicalLoomRig';
+import { MechanicalLoomRig } from '@/components/MechanicalLoomRig';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { computeGateCompliance } from '@/lib/gateAudit';
 import {
+  averageDuration,
   callerDisplayName,
   formatEventTime,
-  formatTokens,
-  toolDisplayName,
+  eventOwner,
 } from '@/lib/telemetryDisplay';
 import { useAppStore } from '@/stores/useAppStore';
 
@@ -134,7 +134,7 @@ function WorkspaceMonitor() {
     dayStart.setHours(0, 0, 0, 0);
     return mergedEvents.filter((e) => {
       if (selectedCaller && (e.caller || 'unknown') !== selectedCaller) return false;
-      if (selectedPlugin && inferMonitorPluginId(e) !== selectedPlugin) return false;
+      if (selectedPlugin && eventOwner(e) !== selectedPlugin) return false;
       if (timeFilter !== 'all') {
         const ts = Date.parse(e.timestamp) || 0;
         if (timeFilter === 'hour' && now - ts > 3_600_000) return false;
@@ -155,18 +155,6 @@ function WorkspaceMonitor() {
     if (!q) return items;
     return items.filter((d) => `${d.file ?? ''} ${d.rule ?? ''} ${d.message}`.toLowerCase().includes(q));
   }, [diag, diagQuery]);
-
-  const totalCalls = Math.max(snapshot?.totalCalls ?? 0, mergedEvents.length);
-  const avgLatencyMs =
-    snapshot?.avgLatencyMs ||
-    (mergedEvents.length > 0
-      ? Math.round(mergedEvents.reduce((acc, e) => acc + (e.durationMs ?? 0), 0) / mergedEvents.length)
-      : 0);
-  const tokensSaved = Math.max(
-    Number(snapshot?.totalTokensSaved) || 0,
-    Number(snapshot?.estimatedTokensSaved) || 0,
-    mergedEvents.reduce((acc, e) => acc + (Number(e.estimatedTokensSaved) || 0), 0),
-  );
 
   const handleDaemon = async (start: boolean) => {
     if (!projectRoot) return;
@@ -262,9 +250,8 @@ function WorkspaceMonitor() {
         events={mergedEvents}
         plugins={pluginList}
         daemonOnline={daemon.status === 'ready'}
-        totalCalls={totalCalls}
-        avgLatencyMs={avgLatencyMs}
-        tokensSaved={tokensSaved}
+        totalCalls={mergedEvents.length}
+        avgLatencyMs={averageDuration(mergedEvents)}
         selectedCaller={selectedCaller}
         selectedPlugin={selectedPlugin}
         onSelectCaller={setSelectedCaller}
@@ -389,58 +376,7 @@ function WorkspaceMonitor() {
             {visibleRows.length === 0 ? (
               <StateBanner kind="empty" message="当前筛选条件下暂无调用记录" />
             ) : (
-              <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-[var(--border)] bg-[var(--surface)] text-[11px] text-[var(--fg-muted)]">
-                      <th className="whitespace-nowrap px-3 py-2 font-medium">时间</th>
-                      <th className="whitespace-nowrap px-3 py-2 font-medium">Harness 来源</th>
-                      <th className="whitespace-nowrap px-3 py-2 font-medium">插件 / 动作</th>
-                      <th className="px-3 py-2 font-medium">目标 / 备注</th>
-                      <th className="whitespace-nowrap px-3 py-2 text-right font-medium">耗时</th>
-                      <th className="whitespace-nowrap px-3 py-2 text-right font-medium">省 Token</th>
-                      <th className="whitespace-nowrap px-3 py-2 font-medium">状态</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visibleRows.map((ev) => {
-                      const target = ev.files?.length ? ev.files.join(', ') : ev.note || '—';
-                      const hasErr = ev.status === 'errors' || (ev.errorCount ?? 0) > 0;
-                      return (
-                        <tr
-                          key={ev.id}
-                          className="border-b border-[var(--border)]/60 last:border-0 hover:bg-[var(--surface)]"
-                        >
-                          <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-[var(--fg-muted)]">
-                            {formatEventTime(ev.timestamp)}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2">
-                            <span className="inline-flex items-center gap-1.5 font-medium">
-                              <CallerLogo caller={ev.caller} size="sm" />
-                              {callerDisplayName(ev.caller)}
-                            </span>
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2 font-medium">{toolDisplayName(ev.tool)}</td>
-                          <td className="max-w-[260px] truncate px-3 py-2 font-mono text-[11px] text-[var(--fg-muted)]" title={target}>
-                            {target}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[11px] text-[var(--fg-muted)]">
-                            {ev.durationMs != null ? `${ev.durationMs}ms` : '—'}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[11px] text-[var(--ok-fg)]">
-                            {ev.estimatedTokensSaved ? `-${formatTokens(ev.estimatedTokensSaved)}` : '—'}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2">
-                            <Badge tone={hasErr ? 'danger' : 'ok'}>
-                              {hasErr ? `错误 ${ev.errorCount ?? ''}`.trim() : '正常'}
-                            </Badge>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <TelemetryTable events={visibleRows} />
             )}
 
             {totalPages > 1 && (
