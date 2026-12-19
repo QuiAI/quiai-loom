@@ -9,6 +9,7 @@ import type { PluginCommandName, PluginCommandResult, PluginDoctorCheck, PluginI
 import { migrateFeishuCache } from '../../runtime/task-archive-paths.mjs';
 import type { ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { doctorFeishu, FEISHU_MANIFEST, FEISHU_PLUGIN_ID, runFeishuCommand } from './feishu-adapter.js';
+import { clientIdentity } from '../mcp/caller.js';
 import { runPluginProcess } from './process.js';
 import { AI_HARNESS_ID, AI_HARNESS_MANIFEST, loadAiHarness } from './ai-harness-adapter.js';
 import {
@@ -701,7 +702,7 @@ export class PluginMarket {
           const tool = request?.method === 'tools/list' ? 'tools/list'
             : request?.method === 'tools/call' && typeof name === 'string' && name.startsWith(id + '_') &&
               /^[A-Za-z0-9_-]{1,128}$/.test(name) ? name : 'mcp';
-          const result = await this.runtime.execute(id, tool, 'mcp', ctx => invokePluginMcp(id, server, request, ctx));
+          const result = await this.runtime.execute(id, tool, clientIdentity(caller) ?? 'mcp', ctx => invokePluginMcp(id, server, request, ctx));
           if (this.storage.global && request?.method === 'tools/list' && Array.isArray(result.tools)) {
             return { ok: true, result: { ...result, tools: result.tools.filter(tool => globalMcpReads.has(tool.name)) } };
           }
@@ -742,7 +743,8 @@ export class PluginMarket {
           if (id !== DBHUB_ID || (objectType !== undefined && (typeof objectType !== 'string' || !databaseObjectTypes.has(objectType)))
             || (pattern !== undefined && (typeof pattern !== 'string' || pattern.length > 128))) badRequest();
           const { probeSchema } = await loadPluginModule<typeof import('../../../plugins/dbhub/src/bridge.mjs')>(DBHUB_BRIDGE);
-          const result = await this.runtime.execute(id, 'dbhub_schema', caller === 'mcp' ? 'mcp' : 'cli',
+          const source = caller === 'mcp' ? clientIdentity((raw as { agent?: unknown }).agent) ?? 'mcp' : 'cli';
+          const result = await this.runtime.execute(id, 'dbhub_schema', source,
             ctx => probeSchema(ctx, { objectType, pattern }));
           return { ok: true, result };
         }

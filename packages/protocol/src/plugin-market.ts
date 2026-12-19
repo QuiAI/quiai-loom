@@ -198,11 +198,11 @@ type ById = { id: string };
 export interface PluginCommands {
   plugin_list: PluginCommand<Record<never, never>, readonly PluginListItem[]>;
   plugin_cli: PluginCommand<ById & { args: string[] }, Record<string, unknown>>;
-  plugin_mcp: PluginCommand<ById & { request: object }, Record<string, unknown>>;
+  plugin_mcp: PluginCommand<ById & { request: object; caller?: import('./protocol.js').AgentCaller }, Record<string, unknown>>;
   plugin_sentry: PluginCommand<ById & { action: string; input?: Record<string, string> }, {
     issues?: { id: string; project: string; title: string }[]; packet?: object; markdown?: string;
   }>;
-  plugin_schema: PluginCommand<ById & { objectType?: string; pattern?: string }, { results: Record<string, string>[]; truncated: boolean }>;
+  plugin_schema: PluginCommand<ById & { caller?: 'mcp'; agent?: import('./protocol.js').AgentCaller; objectType?: string; pattern?: string }, { results: Record<string, string>[]; truncated: boolean }>;
   plugin_doctor: PluginCommand<ById & { disableMissing?: boolean }, PluginDoctorResult>;
   plugin_enable: PluginCommand<ById & { switchConflicts?: boolean }, PluginRuntimeState>;
   plugin_disable: PluginCommand<ById, PluginRuntimeState>;

@@ -131,6 +131,8 @@ export function computeGateCompliance(
   for (const ev of sessionEvents) {
     const hits = extractKeywordGateHits(ev);
     for (const h of hits) keywordHits.add(h);
+    // Listing available tools is a handshake, not evidence that a tool ran.
+    if (ev.tool === 'tools/list') continue;
     const pid = ev.status === 'blocked' ? undefined : ev.pluginId;
     if (pid && ev.status === 'ok') {
       const norm = normalizePluginId(pid);
@@ -234,6 +236,8 @@ export function computePluginRoi(
       stats.set(hitId, cur);
     }
 
+    // Listing available tools is a handshake, not evidence that a tool ran.
+    if (ev.tool === 'tools/list') continue;
     const pid = ev.status === 'blocked' ? undefined : ev.pluginId;
     if (!pid) continue;
     const norm = normalizePluginId(pid);

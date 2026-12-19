@@ -18,25 +18,14 @@ import { globalSourcesFile, sourceGroupsFile } from '../tools/global-sources.js'
 import { liveSourceRule, sourceCatalog } from '../tools/source-awareness.js';
 import { FEISHU_TASK_TIMEOUT_MS, feishuTaskFailure } from '../tools/feishu-tasks.js';
 import { ShadowWorkspace } from '../workspace/shadow-workspace.js';
+import { mcpCaller } from './caller.js';
 import { LocalPluginStorage } from '../plugins/storage.js';
+
+export { mcpCaller } from './caller.js';
 
 function parseArgValue(argv: string[], flag: string): string | undefined {
   const idx = argv.indexOf(flag);
   return idx !== -1 && argv[idx + 1] ? argv[idx + 1] : undefined;
-}
-
-// Older manual configurations set SHADOW_CALLER. Untagged installations can
-// use the MCP handshake when the client identifies itself unambiguously.
-export function mcpCaller(explicit?: string, clientName?: string): AgentCaller {
-  const configured = [explicit, process.env.SHADOW_AGENT, process.env.SHADOW_CALLER]
-    .find(value => value && value !== 'unknown');
-  const identity = (configured ?? clientName ?? '').trim();
-  if (/^(?:(?:google[ ._-])?antigravity(?:[ ._-](?:ide|client|cli|mcp[ ._-]client))?|agy)$/i.test(identity)) {
-    return 'antigravity';
-  }
-  if (/^workbuddy$/i.test(identity)) return 'workbuddy';
-  if (/^(?:dsh|deepseek[ ._-]harness)$/i.test(identity)) return 'deepseek';
-  return (configured as AgentCaller | undefined) ?? 'unknown';
 }
 
 export function createShadowMcpServer(
@@ -161,7 +150,7 @@ export function createShadowMcpServer(
       pattern: z.string().max(128).optional().describe('SQL LIKE pattern for matching object names'),
     }, async (input) => {
       const result = await client.call<{ ok: boolean }>('plugin_command', {
-        command: 'plugin_schema', id: 'dbhub', caller: 'mcp', ...input,
+        command: 'plugin_schema', id: 'dbhub', caller: 'mcp', agent: caller, ...input,
       }, 310_000).catch(() => ({
         ok: false, code: 'PLUGIN_RUNTIME_UNAVAILABLE', message: 'Workspace daemon is unavailable.', incomplete: true,
       }));

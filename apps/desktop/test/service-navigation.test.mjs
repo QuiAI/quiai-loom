@@ -77,6 +77,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
         { id: '5', timestamp: new Date().toISOString(), caller: 'codex', tool: 'plugin_gate',
           note: 'session: 6 gates (one, two, three, four +2)' },
         { id: '6', timestamp: new Date().toISOString(), caller: 'codex', tool: 'list_todos', note: '0 pending' },
+        { id: '7', timestamp: new Date().toISOString(), caller: 'mcp', tool: 'tools/list', pluginId: 'graphify', status: 'ok' },
       ] });
       if (cmd === 'get_feishu_session_status') return '{"loggedIn":false}';
       return ok({});
@@ -212,6 +213,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   const row = text => table.getByRole('row').filter({ hasText: text });
   await row('feishu.ts').getByText('frontend-lint', { exact: true }).waitFor();
   assert.match(await row('feishu.ts').innerText(), /增量 Lint 扫描/);
+  assert.match(await row('列出 MCP 工具').innerText(), /MCP（客户端未知）/);
   assert.match(await row('0 个数据源').innerText(), /Loom 内置/);
   assert.match(await row('0 条未完成').innerText(), /读取工作区待办/);
   assert.match(await row('five').innerText(), /声明 6 项.*Git 安全/);

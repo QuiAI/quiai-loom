@@ -74,13 +74,14 @@ function clientConfigs(includeMissing = false) {
   return files;
 }
 
-function pluginEntries(format: Format, contributions: Record<string, Contribution>): Fields {
+function pluginEntries(agent: string, format: Format, contributions: Record<string, Contribution>): Fields {
   const entries: Fields = Object.create(null);
   for (const [id, contribution] of Object.entries(contributions)) {
     if (!contribution.server) continue;
     const name = 'loom-' + id;
+    const server = { ...contribution.server, args: [...contribution.server.args, agent] };
     entries[id] = format === 'dsh' ? { mcp: { insert: [{ id: name, name: '@deepseek-ai/dsh-mcp-client',
-      config: { serverName: name, transport: 'stdio', ...contribution.server } }] } } : { mcp: contribution.server };
+      config: { serverName: name, transport: 'stdio', ...server } }] } } : { mcp: server };
   }
   return entries;
 }
@@ -95,7 +96,7 @@ function targets(binary: string, entry: string, contributions: Record<string, Co
       : format === 'dsh' ? { mcp: { insert: [{ id: 'quiteer-loom', name: '@deepseek-ai/dsh-mcp-client',
         config: { serverName: 'loom', transport: 'stdio', ...mcp, toolCallTimeoutMs: 310_000 } }] } } : { mcp };
     if (!isHookFormat(format)) {
-      Object.assign(desired, { plugins: pluginEntries(format, contributions) });
+      Object.assign(desired, { plugins: pluginEntries(agent, format, contributions) });
     }
     plans.set(path.resolve(file), { agent, format, desired });
   }
@@ -219,7 +220,7 @@ export async function configureHarness(host: HarnessHost, action: HarnessAction,
           if (claim.manualProject && (manualOnly || !plans.has(file))) {
             if (action === 'reconcile' && claim.manualProject !== project) continue;
             const manual = host.catalog?.(claim.manualProject);
-            plans.set(file, { ...claim, desired: { plugins: pluginEntries(claim.format, manual?.enabled ? manual.contributions : {}) } });
+            plans.set(file, { ...claim, desired: { plugins: pluginEntries(claim.agent, claim.format, manual?.enabled ? manual.contributions : {}) } });
           } else if (!manualOnly && !plans.has(file)) plans.set(file, { ...claim, desired: {} });
         }
       }
@@ -374,7 +375,7 @@ export async function publishManual(host: HarnessHost, project: string, plans: M
       }
       if (!client) return { file, before, text: after, claim: undefined };
       const edit = editHostConfig(client.format, after, previous?.fields ?? {}, {
-        plugins: pluginEntries(client.format, catalog.contributions),
+        plugins: pluginEntries(client.agent, client.format, catalog.contributions),
       }, true);
       if (edit.conflicts.length) throw new Error('MCP 配置冲突：' + edit.conflicts.join(', '));
       const claim = { agent: client.agent, format: client.format, fields: edit.claims, manualProject: project };

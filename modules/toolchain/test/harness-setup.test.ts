@@ -11,7 +11,18 @@ import { parse as parseYaml } from 'yaml';
 import { parse as parseJsonc } from 'jsonc-parser';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { clientIdentity } from '../src/mcp/caller.js';
 import { editConfig } from '../../plugins/ai-harness/src/harness-config.js';
+
+test('MCP handshake identifies known clients without attributing arbitrary client names', () => {
+  for (const name of ['codex', 'Codex CLI', 'codex-mcp-client', 'codex_cli_rs', 'codex-app-server']) {
+    assert.equal(clientIdentity(name), 'codex');
+  }
+  assert.equal(clientIdentity('Claude Code'), 'claude-code');
+  assert.equal(clientIdentity('Google Antigravity'), 'antigravity');
+  assert.equal(clientIdentity('third-party-codex-helper'), undefined);
+  assert.equal(clientIdentity('desktop'), undefined);
+});
 
 test('managed file edits preserve user settings and stop at collisions', () => {
   const mcp = { command: 'node', args: ['managed.js'] };
@@ -194,6 +205,20 @@ test('enabled contributions reconcile across six hosts and a live skill session'
   const echo = await proxy.callTool({ name: 'alpha_echo', arguments: {} });
   assert.ok(Array.isArray(echo.content));
   assert.equal(echo.content[0].text, 'ok');
+  const codex = (parseToml(read('.codex/config.toml')).mcp_servers as Record<string, { command: string; args: string[] }>)['loom-alpha'];
+  assert.equal(codex.args.at(-1), 'codex');
+  const codexClient = new Client({ name: 'anonymous', version: '1' });
+  try {
+    await codexClient.connect(new StdioClientTransport({ ...codex, env, cwd: project }));
+    await codexClient.listTools();
+    await codexClient.callTool({ name: 'alpha_echo', arguments: {} });
+  } finally { await codexClient.close(); }
+  const calls = JSON.parse((await run('plugin', 'status')).stdout).result.recentInvocations;
+  for (const caller of ['cursor', 'codex']) {
+    for (const toolName of ['tools/list', 'alpha_echo']) {
+      assert.ok(calls.some((event: { caller: string; toolName: string }) => event.caller === caller && event.toolName === toolName));
+    }
+  }
   const disabled = JSON.parse((await run('plugin', 'disable', 'alpha')).stdout);
   assert.deepEqual(disabled.toggle, { workspaceUpdated: true, enabled: false, harnessSync: 'completed' });
   await assert.rejects(proxy.callTool({ name: 'alpha_echo', arguments: {} }), /PLUGIN_DISABLED/);

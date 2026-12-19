@@ -26,7 +26,8 @@ export function callerDisplayName(caller: string): string {
   if (key === 'deepseek') return 'DeepSeek';
   if (key === 'desktop') return '桌面端';
   if (key === 'hook-cli') return 'Git Hook';
-  if (key === 'mcp') return 'MCP';
+  if (key === 'mcp') return 'MCP（客户端未知）';
+  if (key === 'workbuddy') return 'WorkBuddy';
   if (key === 'cli') return 'CLI';
   if (key === 'unknown') return '其他';
   return caller || '未知来源';
