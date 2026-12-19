@@ -29,6 +29,7 @@ import { Input } from '@/components/ui/input';
 import { DatabasePage } from '@/pages/DatabasePage';
 import { FeishuPage } from '@/pages/FeishuPage';
 import { SentryPage } from '@/pages/SentryPage';
+import { readDoctor, recordDoctor, usePluginHealth } from '@/stores/pluginHealth';
 import { useAppStore } from '@/stores/useAppStore';
 
 interface PluginLogRow {
@@ -78,19 +79,10 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
   const runtimeJob = useRuntimeJobs(state => state[pluginId]);
   const installing = !!runtimeJob?.progress;
   const runtimeRevision = runtimeJob?.revision ?? 0;
-  const { plugins, projectRoot: workspace, refreshPlugins } = useAppStore();
+  const { plugins, projectRoot: workspace, refreshPlugins: refresh } = useAppStore();
   const sentry = pluginId === 'sentry-observability';
   const projectRoot = sentry ? '' : workspace;
-  const [globalPlugins, setGlobalPlugins] = useState<typeof plugins>();
-  const refresh = useCallback(async () => {
-    if (sentry) setGlobalPlugins(await pluginsBridge.list(''));
-    await refreshPlugins();
-  }, [sentry, refreshPlugins]);
-  useEffect(() => {
-    if (sentry) void pluginsBridge.list('').then(setGlobalPlugins);
-  }, [sentry]);
-  const list = sentry ? globalPlugins : plugins;
-  const item = list?.status === 'ready' ? list.data.find(p => p.id === pluginId) : undefined;
+  const item = plugins.status === 'ready' ? plugins.data.find(p => p.id === pluginId) : undefined;
   const [reportedCircuit, setReportedCircuit] = useState<boolean>();
   const tripped = reportedCircuit ?? (item?.circuitOpen === true);
   const [doctorError, setDoctorError] = useState('');
@@ -117,6 +109,7 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
   const [logsText, setLogsText] = useState('');
 
   const showReport = useCallback((report: PluginDoctorResult) => {
+    recordDoctor(workspace, pluginId, report);
     setReportedCircuit(report.circuitOpen);
     setDoctorChecks(report.checks);
     setDoctorError('');
@@ -137,7 +130,7 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
     setDoctorError('');
     setActiveTab('doctor');
     try {
-      showReport(await pluginsBridge.doctor(projectRoot, pluginId));
+      showReport(await readDoctor(workspace, pluginId));
     } catch (err) {
       setDoctorChecks(null);
       const snapshot = await pluginsBridge.list(projectRoot);
@@ -147,7 +140,7 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
       doctorInFlightRef.current = false;
       setBusy(null);
     }
-  }, [pluginId, projectRoot, showReport]);
+  }, [pluginId, projectRoot, workspace, showReport]);
 
   const toggle = async () => {
     if (!item) return;
@@ -251,13 +244,15 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
   useEffect(() => {
     if (item?.enabled === false && !enabling) checkedRevision.current = undefined;
     if (!item?.enabled || installing || checkedRevision.current === runtimeRevision) return;
+    const installed = checkedRevision.current !== undefined && checkedRevision.current !== runtimeRevision;
     checkedRevision.current = runtimeRevision;
     setDoctorChecks(null);
-    const report = firstReport.current;
+    const health = usePluginHealth.getState();
+    const report = installed && health.root === workspace ? health.byId[pluginId]?.report : firstReport.current;
     firstReport.current = undefined;
     if (report) showReport(report);
     else void runDoctor();
-  }, [item?.enabled, runDoctor, showReport, runtimeRevision, installing, enabling]);
+  }, [item?.enabled, runDoctor, showReport, runtimeRevision, installing, enabling, workspace, pluginId]);
 
   const schemaMap = new Map((item?.configSchema ?? []).map((f) => [f.key, f]));
   const configKeys = Array.from(
@@ -308,7 +303,7 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
             <RotateCcw className="h-3.5 w-3.5" />
             重启
           </Button>}
-          {pluginId === 'quiteer-pilot' && item?.enabled && !tripped && (
+          {pluginId === 'quiteer-pilot' && item?.enabled && !tripped && !installing && (
             <>
               <Button
                 variant="outline"
@@ -385,7 +380,9 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
           </p>
         </div>
       )}
-      {(needsRuntime || installing) && <PluginRuntimeSetup id={pluginId} checking={busy !== null} />}
+      {installing && (pluginId === 'quiteer-pilot' || pluginId === 'quiteer-plugin-feishu-tables')
+        ? <StateBanner kind="loading" message={runtimeJob?.progress} />
+        : (needsRuntime || installing) && <PluginRuntimeSetup id={pluginId} checking={busy !== null} />}
       {graphReady && item?.enabled && projectRoot && (pluginId === 'graphify'
         ? <GraphifyPanel projectRoot={projectRoot} />
         : <CodeGraphPanel projectRoot={projectRoot} />)}
@@ -463,7 +460,7 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
 
       {activeTab === 'doctor' && ready && pluginId === 'dbhub' && <DatabasePage />}
       {activeTab === 'doctor' && ready && sentry && <SentryPage />}
-      {activeTab === 'doctor' && item?.enabled && !tripped && pluginId === 'quiteer-plugin-feishu-tables' && <FeishuPage onConnected={() => void runDoctor()} />}
+      {activeTab === 'doctor' && item?.enabled && !tripped && !installing && pluginId === 'quiteer-plugin-feishu-tables' && <FeishuPage onConnected={() => void runDoctor()} />}
 
       {/* Tab Content: Editable Config Form */}
       {activeTab === 'config' && (

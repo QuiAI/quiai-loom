@@ -1,3 +1,4 @@
+import { scanEnabled } from './pluginHealth';
 import type { Service } from '@/lib/sourceSections';
 import { create } from 'zustand';
 import { pluginsBridge, type MarketplacePlugin } from '@/bridge/plugins';
@@ -55,7 +56,7 @@ interface AppState {
   refreshAll: () => Promise<void>;
   refreshTodos: () => Promise<void>;
   refreshSources: () => Promise<void>;
-  refreshPlugins: () => Promise<void>;
+  refreshPlugins: (fresh?: boolean) => Promise<void>;
   refreshFeishuTasks: () => Promise<void>;
 }
 
@@ -197,6 +198,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       } else {
         set({ activeWorkspaceId: null, workspaceName: '', projectRoot: '' });
         void bridge.setSetting('activeWorkspaceId', '').catch(() => {});
+        void get().refreshAll();
       }
     }
   },
@@ -250,12 +252,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().projectRoot === root && sourceGeneration === generation) set({ sources });
   },
 
-  refreshPlugins: async () => {
+  refreshPlugins: async (fresh = false) => {
     const root = get().projectRoot;
     const generation = ++pluginsGeneration;
     set({ plugins: { status: 'loading' } });
     const plugins = await pluginsBridge.list(root);
-    if (get().projectRoot === root && pluginsGeneration === generation) set({ plugins });
+    // The desktop Sentry page always controls the global connection.
+    if (root && plugins.status === 'ready' && plugins.data.some(p => p.id === 'sentry-observability')) {
+      const global = await pluginsBridge.list('');
+      const sentry = global.status === 'ready' && global.data.find(p => p.id === 'sentry-observability');
+      if (sentry) plugins.data = plugins.data.map(p => p.id === sentry.id ? sentry : p);
+    }
+    if (get().projectRoot !== root || pluginsGeneration !== generation) return;
+    set({ plugins });
+    if (plugins.status === 'ready') scanEnabled(root, plugins.data, fresh);
   },
 
   refreshFeishuTasks: async () => {
@@ -267,6 +277,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   refreshAll: async () => {
     const root = get().projectRoot;
     const generation = ++refreshGeneration;
+    ++pluginsGeneration;
+    scanEnabled(root, [], true);
     if (!root) {
       set({
         daemon: { status: 'empty', message: '未选择工作区' },
@@ -277,12 +289,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         plugins: { status: 'loading' },
         ports: { status: 'loading' },
       });
-      const [todos, plugins, ports] = await Promise.all([
+      const [todos, ports] = await Promise.all([
         bridge.queryTodos(''),
-        pluginsBridge.list(''),
         bridge.scanPorts(''),
+        get().refreshPlugins(true),
       ]);
-      if (generation === refreshGeneration) set({ todos, plugins, ports });
+      if (generation === refreshGeneration) set({ todos, ports });
       return;
     }
     set({
@@ -294,19 +306,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       worktrees: { status: 'loading' },
     });
     const daemon = await ensureDaemonReady(root);
-    if (get().projectRoot !== root) return;
+    if (get().projectRoot !== root || generation !== refreshGeneration) return;
     set({ daemon });
-    const [diagnostics, telemetry, plugins, ports, worktrees] = await Promise.all([
+    const [diagnostics, telemetry, ports, worktrees] = await Promise.all([
       bridge.queryDiagnostics(root),
       bridge.queryTelemetry(root),
-      pluginsBridge.list(root),
       bridge.scanPorts(root),
       bridge.listWorktrees(root),
+      get().refreshPlugins(true),
       get().refreshTodos(),
       get().refreshSources(),
     ]);
     if (get().projectRoot === root && generation === refreshGeneration) {
-      set({ daemon, diagnostics, telemetry, plugins, ports, worktrees });
+      set({ daemon, diagnostics, telemetry, ports, worktrees });
     }
   },
 }));

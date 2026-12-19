@@ -4,6 +4,7 @@ import { pluginsBridge } from '@/bridge/plugins';
 import { PluginIcon } from '@/components/PluginIcon';
 import { Badge, Card, StateBanner } from '@/components/ui/primitives';
 import { graphEngines, graphSelection, isGraphEngine } from '@/lib/graphEngines';
+import { recordDoctor } from '@/stores/pluginHealth';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function GraphEnginePicker({ onChecked }: { onChecked: (report?: PluginDoctorResult) => void }) {
@@ -26,6 +27,7 @@ export function GraphEnginePicker({ onChecked }: { onChecked: (report?: PluginDo
           (p.conflictsWith?.includes(id) || target?.conflictsWith?.includes(p.id)));
         if (blocker) throw new Error(`请先停用与该引擎冲突的插件「${blocker.name}」。`);
         const { report, warning } = await pluginsBridge.setEnabled(projectRoot, id, true, true);
+        if (report) recordDoctor(projectRoot, id, report);
         onChecked(report);
         if (warning) setError(warning);
       } else {

@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { RefreshCw, Search, Sparkles } from 'lucide-react';
+import { MarketDependencies } from '@/components/MarketDependencies';
+import { usePluginHealth } from '@/stores/pluginHealth';
 import { OnboardingModal } from '@/components/OnboardingModal';
 import { marketEntries } from '@/lib/graphEngines';
 import { serviceEnabled, services, type Service } from '@/lib/sourceSections';
@@ -11,11 +13,24 @@ import { useAppStore } from '@/stores/useAppStore';
 
 export function ToolsPage() {
   const { plugins, projectRoot, refreshAll } = useAppStore();
+  const health = usePluginHealth();
   const [query, setQuery] = useState('');
   const [onlyEnabled, setOnlyEnabled] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
 
-  const pluginList = useMemo(() => plugins.status === 'ready' ? marketEntries(plugins.data) : [], [plugins]);
+  const pluginList = useMemo(() => plugins.status === 'ready' ? marketEntries(plugins.data).map(p => {
+    const check = health.root === projectRoot && p.enabled ? health.byId[p.id] : undefined;
+    const circuitOpen = check?.report?.circuitOpen ?? p.circuitOpen;
+    const failed = check?.report ? check.report.checks.some(c => c.status === 'fail') : p.doctorStatus === 'fail';
+    const badge = p.conflict ? <Badge tone="warning">待选择</Badge>
+      : !p.enabled ? <Badge>已停用</Badge>
+      : circuitOpen ? <Badge tone="danger">已熔断</Badge>
+      : check?.pending ? <Badge>检查中</Badge>
+      : check?.error ? <Badge tone="warning">检查失败</Badge>
+      : failed ? <Badge tone="warning">未就绪</Badge>
+      : <Badge tone="ok">{p.engineName ?? '已启用'}</Badge>;
+    return { ...p, badge };
+  }) : [], [plugins, health, projectRoot]);
   const activeServices = (Object.keys(services) as Service[]).filter(service => serviceEnabled(service, pluginList));
   const enabledCount = pluginList.filter((p) => p.enabled).length;
 
@@ -81,6 +96,8 @@ export function ToolsPage() {
 
       {!projectRoot && <StateBanner kind="empty" message="请先在左侧选择工作区" />}
 
+      <MarketDependencies root={projectRoot} entries={filtered} />
+
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
 
         {filtered.map((p) => (
@@ -92,9 +109,7 @@ export function ToolsPage() {
                   <span className="truncate text-sm font-medium">{p.name}</span>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {p.category && <Badge>{p.category}</Badge>}
-                    <Badge tone={p.enabled && p.circuitOpen ? 'danger' : p.conflict || (p.enabled && p.doctorStatus === 'fail') ? 'warning' : p.enabled ? 'ok' : 'neutral'}>
-                      {p.enabled && p.circuitOpen ? '已熔断' : p.conflict ? '待选择' : p.enabled && p.doctorStatus === 'fail' ? '未就绪' : p.engineName ?? (p.enabled ? '已启用' : '已停用')}
-                    </Badge>
+                    {p.badge}
                   </div>
                 </div>
                 <p className="mt-1 line-clamp-2 text-xs text-[var(--fg-muted)]">{p.description ?? p.id}</p>

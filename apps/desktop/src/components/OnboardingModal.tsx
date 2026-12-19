@@ -8,6 +8,7 @@ import { pluginsBridge } from '@/bridge/plugins';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { readDoctor, recordDoctor } from '@/stores/pluginHealth';
 import { useAppStore } from '@/stores/useAppStore';
 
 const ROLE_PRESETS = [
@@ -40,7 +41,8 @@ export function OnboardingModal({ onClose }: { onClose: () => void }) {
 
   async function recheck(id: string) {
     try {
-      const report = await pluginsBridge.doctor(scope(id), id);
+      const report = await readDoctor(projectRoot, id);
+      recordDoctor(projectRoot, id, report);
       setResults(rows => rows.map(row => row.id === id ? { ...row, report } : row));
     } catch (error) {
       setResults(rows => rows.map(row => row.id === id
@@ -60,7 +62,9 @@ export function OnboardingModal({ onClose }: { onClose: () => void }) {
       try {
         if (!plugin) throw new Error('插件未注册');
         const { report, warning } = await pluginsBridge.setEnabled(scope(id), id, true);
-        rows.push({ id, name, warning, report: report ?? await pluginsBridge.doctor(scope(id), id) });
+        const checked = report ?? await readDoctor(projectRoot, id);
+        recordDoctor(projectRoot, id, checked);
+        rows.push({ id, name, warning, report: checked });
       } catch (err) {
         rows.push({ id, name, warning: err instanceof Error ? err.message : String(err) });
       }

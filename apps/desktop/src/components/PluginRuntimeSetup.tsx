@@ -2,10 +2,12 @@ import type { PluginDoctorCheck } from '@shadow/protocol';
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import { create } from 'zustand';
+import { recheckPlugin, usePluginHealth } from '@/stores/pluginHealth';
+import { feishuBridge } from '@/bridge/feishu';
 import { pluginsBridge, type ResourceProgress } from '@/bridge/plugins';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 
-const components: Record<string, string> = {
+export const runtimeComponents: Record<string, string> = {
   graphify: '独立的 Python、Graphify 和 Leiden 组件',
   codegraph: 'CodeGraph CLI 和配套的 Node 运行时',
   context7: 'Context7 MCP',
@@ -40,16 +42,28 @@ function progressText(event: ResourceProgress) {
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-async function install(id: string, onInstalled?: () => Promise<void>) {
+export async function installRuntime(id: string, onInstalled?: () => Promise<void>, root?: string) {
   const job = useRuntimeJobs.getState()[id] ?? empty;
   if (job.progress) return;
   const update = (progress: string) => useRuntimeJobs.setState({ [id]: { revision: job.revision, progress } });
   update('正在准备安装…');
   try {
-    await pluginsBridge.resources('install', id, event => update(progressText(event)));
-    if (onInstalled) {
-      update('正在重新检查依赖…');
-      await onInstalled();
+    if (id === 'quiteer-pilot' && root !== undefined) {
+      update('正在安装 qpilot…');
+      await pluginsBridge.pluginData(root, id, { action: 'upgrade' });
+    } else if (id === 'quiteer-plugin-feishu-tables') {
+      update('正在安装飞书 CLI…');
+      await feishuBridge.manageCli('install');
+    } else {
+      await pluginsBridge.resources('install', id, event => update(progressText(event)));
+    }
+    update('正在重新检查依赖…');
+    if (onInstalled) await onInstalled();
+    // The installer outlives its page. Recheck the current workspace even if
+    // the user has already returned to the market or selected another project.
+    const current = usePluginHealth.getState();
+    if (current.byId[id] && (!onInstalled || current.root !== root)) {
+      await recheckPlugin(current.root, id);
     }
     useRuntimeJobs.setState({ [id]: { revision: job.revision + 1 } });
   } catch (error) {
@@ -81,14 +95,14 @@ export function PluginRuntimeSetup({ id, checking, onInstalled }: { id: string; 
           <Button variant="outline" size="sm" onClick={() => void pluginsBridge.resources('cancel', id)
             .catch(error => setCancelError(message(error)))}>取消安装</Button>
         ) : !unavailable && (
-          <Button size="sm" disabled={checking} onClick={() => { setCancelError(''); void install(id, onInstalled); }}>
+          <Button size="sm" disabled={checking} onClick={() => { setCancelError(''); void installRuntime(id, onInstalled, usePluginHealth.getState().root); }}>
             <Download className="h-3.5 w-3.5" />
             {job.error ? '重试安装' : job.revision ? '重新检查并修复' : '一键安装运行环境'}
           </Button>
         )}
       </div>
       <p className="text-xs leading-relaxed text-[var(--fg-muted)]">
-        将联网安装{components[id]}。
+        将联网安装 {runtimeComponents[id]}。
         同一用户的工作区共享组件，不修改项目或系统环境。安装后自动重新自检。
       </p>
       {job.progress && <StateBanner kind="loading" message={job.progress} />}
