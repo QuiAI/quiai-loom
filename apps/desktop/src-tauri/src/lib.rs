@@ -14,7 +14,6 @@ use daemon_manager::{
 use shadow_core::ipc::send_ndjson_request;
 use shadow_core::json::escape_json_string;
 use shadow_core::workspace::resolve_workspace_endpoint;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -23,18 +22,6 @@ use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 
 const TRAY_ID: &str = "quiteer-main-tray";
-
-struct TrayNotifyState {
-    close_hint_acknowledged: AtomicBool,
-}
-
-impl Default for TrayNotifyState {
-    fn default() -> Self {
-        Self {
-            close_hint_acknowledged: AtomicBool::new(false),
-        }
-    }
-}
 
 fn next_id(prefix: &str) -> String {
     let nanos = SystemTime::now()
@@ -105,15 +92,11 @@ fn send_desktop_notification(app: AppHandle, title: String, body: String) {
 }
 
 #[tauri::command]
-fn hide_main_to_tray(
-    window: tauri::WebviewWindow,
-    state: State<'_, TrayNotifyState>,
-) -> Result<(), String> {
+fn hide_main_to_tray(window: tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != "main" {
         return Err("仅主窗口可收进托盘".into());
     }
     window.hide().map_err(|e| e.to_string())?;
-    state.close_hint_acknowledged.store(true, Ordering::SeqCst);
     Ok(())
 }
 
@@ -1178,7 +1161,6 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(desktop_update::DesktopUpdate::default())
         .manage(ManagedDaemons::default())
-        .manage(TrayNotifyState::default())
         .setup(|app| {
             #[cfg(windows)]
             {
@@ -1280,16 +1262,9 @@ pub fn run() {
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
+                    // Closing the workbench hides it and keeps the tray resident.
                     api.prevent_close();
-                    if window
-                        .state::<TrayNotifyState>()
-                        .close_hint_acknowledged
-                        .load(Ordering::SeqCst)
-                    {
-                        let _ = window.hide();
-                    } else {
-                        let _ = window.emit_to("main", "tray://confirm-hide", ());
-                    }
+                    let _ = window.hide();
                 }
             }
         })
@@ -1384,8 +1359,14 @@ pub fn run() {
         ])
         .build(context)
         .expect("error while building Quiteer Loom")
-        .run(|_app, _event| {
+        .run(|app, event| {
             #[cfg(windows)]
-            webview_recovery::on_event(_app, _event);
+            webview_recovery::on_event(app, event);
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_and_focus_main(app);
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            let _ = (app, event);
         });
 }
