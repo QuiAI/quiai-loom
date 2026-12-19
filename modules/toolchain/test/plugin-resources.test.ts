@@ -178,6 +178,25 @@ test('a failed SHA check or invalid package entry leaves the current installatio
   assert.deepEqual(new Set(fs.readdirSync(dir)), new Set(['active.json', first.asset.sha256]));
 });
 
+test('Graphify range requests allow connection reuse across release redirects', async t => {
+  const { base, bundled } = fixture(t);
+  fs.writeFileSync(bundled, JSON.stringify(first.doc));
+  const requests: Headers[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: URL, options: RequestInit) => {
+    requests.push(new Headers(options.headers));
+    return requests.length === 1
+      ? Response.redirect('https://release-assets.githubusercontent.com/runtime')
+      : new Response(null, { status: 503 });
+  });
+  const manager = resourceManager({ base, bundled, key, target: 'linux-x64' });
+  await assert.rejects(manager.run('install', 'graphify'), /HTTP 503/);
+  assert.equal(requests.length, 2);
+  for (const headers of requests) {
+    assert.equal(headers.get('range'), 'bytes=0-4194303');
+    assert.equal(headers.has('connection'), false);
+  }
+});
+
 test('large downloads resume at the next byte and refuse mismatched ranges', async () => {
   const controller = new AbortController();
   const ranges: string[] = [];

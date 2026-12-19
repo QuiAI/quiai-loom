@@ -123,9 +123,9 @@ async function fetchResource(url, signal, range) {
   for (let i = 0; i < 5; i++) {
     const target = new URL(url);
     requireValue(target.protocol === 'https:' && hosts.includes(target.host) && !target.username && !target.password, '资源下载地址不受信任。');
-    // Release downloads can sit on one slow CDN connection for the entire install.
-    // Reconnect between bounded ranges. Ordinary catalog requests keep the default pooling.
-    const headers = range ? { Range: range, Connection: 'close' } : {};
+    // Forcing a close while the disk writer applies backpressure can abort
+    // Node 22 in undici's Parser.finish. Let fetch manage the connection.
+    const headers = range ? { Range: range } : {};
     const response = await fetch(target, { signal, redirect: 'manual', headers });
     if (response.ok) return response;
     await response.body?.cancel();
