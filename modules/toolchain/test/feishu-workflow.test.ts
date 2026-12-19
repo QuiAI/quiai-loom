@@ -138,6 +138,49 @@ test('fresh binding installs once, streams application and personal QR events be
   assert.equal(verificationLink('https://open.feishu.cn.example.org/fake'), null);
 });
 
+test('a completed personal login stays bound when lark-cli exits 3 for ungranted scopes', async () => {
+  let approved = false;
+  const run = async (args: string[], options: { cwd?: string } = {}) => {
+    if (args[0] === 'whoami') {
+      return JSON.stringify({ identity: 'user', available: approved, appId: 'abc', onBehalfOf: { userName: '测试成员' } });
+    }
+    if (args[1] === 'qrcode') {
+      fs.writeFileSync(path.join(options.cwd!, 'login.png'), 'test image');
+      return '';
+    }
+    if (args.includes('--no-wait')) {
+      return JSON.stringify({ verification_url: 'https://accounts.feishu.cn/authorize', device_code: 'private-device-code', expires_in: 600 });
+    }
+    assert.deepEqual(args, ['auth', 'login', '--device-code', 'private-device-code', '--json']);
+    approved = true;
+    // lark-cli stores the token, reports authorization_complete on stdout, and
+    // exits 3 because task:task:write is not enabled on the official app.
+    throw Object.assign(new Error('飞书操作失败（3），请检查连接和表格或文档权限后重试。'), {
+      code: 3,
+      stdout: JSON.stringify({
+        event: 'authorization_complete', user_name: '测试成员', missing: ['task:task:write'],
+      }),
+    });
+  };
+  const session = await loginWithLarkCli({ run, openBrowser: false });
+  assert.equal(session.loggedIn, true);
+  assert.equal(session.userName, '测试成员');
+  assert.deepEqual(session.missingScopes, ['task:task:write']);
+});
+
+test('a failed device authorization with a structured error envelope is still rejected', async () => {
+  const run = async (args: string[]) => {
+    if (args[0] === 'whoami') return '{"identity":"user","available":false,"appId":"abc"}';
+    if (args[1] === 'qrcode') return '';
+    if (args.includes('--no-wait')) return '{"verification_url":"https://open.feishu.cn/grant","device_code":"device"}';
+    throw Object.assign(new Error('飞书操作失败（3）'), {
+      code: 3,
+      stderr: JSON.stringify({ ok: false, error: { type: 'authentication', subtype: 'unknown', message: 'authorization failed' } }),
+    });
+  };
+  await assert.rejects(loginWithLarkCli({ run, openBrowser: false }), /飞书操作失败/);
+});
+
 test('failed personal grants remain unbound and expired profiles can be logged out', async () => {
   const run = async (args: string[]) => {
     if (args[0] === 'whoami') return '{"identity":"user","available":false,"appId":"appA","tokenStatus":"expired"}';

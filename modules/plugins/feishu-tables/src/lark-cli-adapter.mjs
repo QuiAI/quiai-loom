@@ -90,8 +90,14 @@ export async function runLarkCli(args, { timeout = 60_000, signal, cwd, input, o
     const child = execFile(binary, args, {
       cwd, env, timeout, signal, windowsHide: true, maxBuffer: 32 * 1024 * 1024,
     }, (error, stdout, stderr) => {
-      if (error) reject(cliError(error, stdout, stderr, args[0] === 'api'));
-      else resolve(stdout);
+      if (error) {
+        const failure = cliError(error, stdout, stderr, args[0] === 'api');
+        // Keep raw output so callers can recognize structured results lark-cli
+        // prints before exiting non-zero (e.g. authorization_complete with a warning).
+        failure.stdout = stdout;
+        failure.stderr = stderr;
+        reject(failure);
+      } else resolve(stdout);
     });
     if (onStderr) createInterface({ input: child.stderr }).on('line', onStderr);
     child.stdin.on('error', () => {}); // Early exits are reported by the callback.
@@ -143,6 +149,27 @@ async function showVerification(stage, url, { progress, run, openBrowser }) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+function jsonObjectFrom(output) {
+  if (typeof output !== 'string') return null;
+  try {
+    const start = output.search(/^\s*\{/m);
+    return start < 0 ? null : JSON.parse(output.slice(start, output.lastIndexOf('}') + 1));
+  } catch {
+    return null;
+  }
+}
+
+// lark-cli exits with code 3 after storing a valid token when some requested
+// scopes were not granted by the app. Its stdout still carries the completed
+// authorization payload, which means the personal login itself succeeded.
+function authorizationComplete(error, stdout) {
+  for (const output of [error?.stdout, error?.stderr, stdout]) {
+    const payload = jsonObjectFrom(output);
+    if (payload?.event === 'authorization_complete') return payload;
+  }
+  return null;
+}
+
 export async function loginWithLarkCli({
   run = runLarkCli, install = ensureLarkCli, progress = () => {}, openBrowser = true,
 } = {}) {
@@ -172,10 +199,20 @@ export async function loginWithLarkCli({
   if (!grant.device_code) throw new Error('飞书未发起个人授权，请重新绑定。');
   await showVerification('authorize', grant.verification_url, options);
   const timeout = Math.min(1800, Math.max(60, Number(grant.expires_in) || 600)) * 1000 + 10_000;
-  await run(['auth', 'login', '--device-code', grant.device_code, '--json'], { timeout });
+  let output = '';
+  let completed = null;
+  try {
+    output = await run(['auth', 'login', '--device-code', grant.device_code, '--json'], { timeout });
+  } catch (error) {
+    completed = authorizationComplete(error, output);
+    if (!completed) throw error;
+  }
+  completed ??= authorizationComplete(null, output);
   const result = await getLarkCliStatus(run);
   if (!result.loggedIn) throw new Error('个人授权尚未完成，请重新绑定飞书。');
-  return result;
+  const missingScopes = Array.isArray(completed?.missing)
+    ? completed.missing.filter(scope => typeof scope === 'string') : [];
+  return missingScopes.length ? { ...result, missingScopes } : result;
 }
 
 export async function logoutLarkCli(run = runLarkCli) {
