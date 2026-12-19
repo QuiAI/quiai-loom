@@ -153,7 +153,7 @@ function move(event: KeyboardEvent, i: number) {
           <div class="hero-copy">
             <div class="eyebrow">
               <span class="dash">
-              </span> OPEN SOURCE · V0.4.1</div>
+              </span> OPEN SOURCE · DESKTOP + CLI</div>
             <h1 id="title">Quiteer<br>
               <em>Loom</em>
               <span class="period">.</span>

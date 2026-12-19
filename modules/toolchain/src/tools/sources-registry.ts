@@ -18,9 +18,9 @@ import { scheduleKey, LanhuScheduler } from './lanhu-schedule.js';
 import { manageCatalog, scheduledCatalog } from './lanhu-catalog.js';
 import type { LanhuCatalogParams } from './lanhu-catalog.js';
 import type { PluginMarket } from '../plugins/market.js';
-import { type LanhuCapture, LANHU_PLUGIN_ID, readLanhuSnapshot, requestsLanhuPull } from './lanhu-policy.js';
+import { type LanhuCapture, LANHU_PLUGIN_ID, lanhuSnapshots, readLanhuSnapshot, requestsLanhuPull } from './lanhu-policy.js';
 import { documentUrl, relevance } from './document-reader.js';
-import { documentKey } from './lanhu-pages.js';
+import { catalogDirectory, documentKey } from './lanhu-pages.js';
 import { registeredGroups, agentLibrarySources, manageGlobalSources, resolveLibraryInspection } from './global-sources.js';
 import {
   documentSession,
@@ -87,6 +87,11 @@ export function lanhuStore(workspace: ShadowWorkspace, source: Pick<ConfiguredDa
   const key = documentKey(source.url);
   const matches = listLocalSources(owner).filter(s => s.kind === 'lanhu' && documentKey(s.url) === key);
   if (matches.length !== 1) return local;
+  const ownerDir = catalogDirectory(lanhuSnapshots(owner.paths.rootDir), matches[0].url);
+  const localDir = catalogDirectory(lanhuSnapshots(rootDir), source.url);
+  const ownerHasCache = fs.existsSync(path.join(ownerDir, 'catalog.json')) || fs.existsSync(ownerDir + '.json');
+  const localHasCache = fs.existsSync(path.join(localDir, 'catalog.json')) || fs.existsSync(localDir + '.json');
+  if (!ownerHasCache && localHasCache) return local;
   return { dir: owner.paths.rootDir, address: matches[0].url };
 }
 

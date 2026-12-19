@@ -387,12 +387,19 @@ export function searchLanhuCachedPages(projectDir: string, address: string, ques
     return { page, score };
   }).sort((a, b) => b.score - a.score || b.page.at - a.page.at);
 
-  const chosen = qLower
-    ? (ranked.some(item => item.score > 0) ? ranked.filter(item => item.score > 0).slice(0, 3) : ranked.slice(0, 2))
-    : ranked.slice(0, 3);
+  const matched = qLower ? ranked.filter(item => item.score > 0).slice(0, 3) : ranked.slice(0, 3);
+  const catalogList = pages.slice(0, 50).map(p => `- ${p.title}`).join('\n');
+  const confirmedCount = pages.filter(p => p.blankConfirmedBy === 'user').length;
+  if (qLower && matched.length === 0) {
+    return [
+      `[蓝湖本地分页缓存 · 未匹配到与「${q}」相关的页面 · 已同步 ${pages.length - confirmedCount} 页${confirmedCount ? ' · 人工确认空白 ' + confirmedCount + ' 页' : ''}]`,
+      '当前已缓存页面中未找到与该问题直接匹配的内容，未返回无关页面。请换用页面标题关键词或先在桌面端同步目标页面。',
+      `${confirmedCount ? '本地' : '已同步'}页面列表\n${catalogList}`,
+    ].join('\n\n');
+  }
   const chunks: string[] = [];
   let budget = 24000;
-  for (const { page } of chosen) {
+  for (const { page } of matched) {
     const header = `## ${page.title}\n来源：${page.url}\n${page.blankConfirmedBy === 'user' ? '人工确认时间' : '同步时间'}：${new Date(page.at).toISOString()}\n`;
     const body = isConfirmedBlank(page) ? (page.blankConfirmedBy === 'user' ? '人工确认空白页（0 字）' : '已确认空白页（0 字）')
       : page.body.slice(0, Math.max(500, budget - header.length));
@@ -400,8 +407,6 @@ export function searchLanhuCachedPages(projectDir: string, address: string, ques
     budget -= header.length + body.length;
     if (budget <= 500) break;
   }
-  const catalogList = pages.slice(0, 50).map(p => `- ${p.title}`).join('\n');
-  const confirmedCount = pages.filter(p => p.blankConfirmedBy === 'user').length;
   return [
     `[蓝湖本地分页缓存 · 已同步 ${pages.length - confirmedCount} 页${confirmedCount ? ' · 人工确认空白 ' + confirmedCount + ' 页' : ''}]`,
     chunks.join('\n\n---\n\n'),

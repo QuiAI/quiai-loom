@@ -83,8 +83,12 @@ export function previewImage(file?: string) {
 export function previousSnapshot(dir: string, pages: LanhuCatalogPage[]): LanhuCachedPage | undefined {
   const file = dir + '.json';
   if (!fs.existsSync(file)) return;
-  const { at, text, indexed } = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (indexed || !Number.isFinite(at) || typeof text !== 'string') return;
+  let parsed: unknown;
+  try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch { return; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+  const { at, text, indexed } = parsed as { at?: unknown; text?: unknown; indexed?: unknown };
+  if (indexed || typeof at !== 'number' || !Number.isFinite(at) || typeof text !== 'string') return;
   const parts = /^蓝湖原型 · 当前可见正文\n\n([^\n]+)\n\n([^\n]+)\n([\s\S]+?)\n\n(?:可用页面\n|范围：)/.exec(text);
   if (!parts || !parts[3].trim()) return;
   // Legacy compact text is not a catalog. Require both an exact address and the full title.
@@ -104,7 +108,11 @@ export function indexPages(dir: string, pages: LanhuCatalogPage[]) {
   for (const entry of entries) {
     if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) continue;
     const file = path.join(folder, entry.name);
-    const { screenshotHash, ...p }: StoredPage = JSON.parse(fs.readFileSync(file, 'utf8'));
+    let parsed: unknown;
+    try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); }
+    catch { continue; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+    const { screenshotHash, ...p } = parsed as StoredPage;
     if (typeof p.url !== 'string' || entry.name !== digest(p.url) + '.json' || !Number.isFinite(p.at) ||
         typeof p.body !== 'string' || (!p.body.trim() && !(p.blank && p.body === ''))) continue;
     const image = screenshotFile(file, screenshotHash);
