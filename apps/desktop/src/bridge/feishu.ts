@@ -14,6 +14,7 @@ export interface FeishuProgress {
   stage?: string;
   message?: string;
   url?: string;
+  qr?: string;
   qrUrl?: string;
   code?: string;
 }

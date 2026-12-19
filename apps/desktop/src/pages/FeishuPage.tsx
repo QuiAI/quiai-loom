@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Copy,
   ExternalLink,
+  Loader2,
   LogOut,
   Plus,
   QrCode,
@@ -47,7 +51,9 @@ export function FeishuPage() {
   const [session, setSession] = useState<FeishuSessionState>({ loggedIn: false });
   const [loadingSession, setLoadingSession] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
-  const [progressLogs, setProgressLogs] = useState<FeishuProgress[]>([]);
+  const [{ stage: authStage, qr: authQr, url: authUrl, message: authMessage }, setAuthProgress]
+    = useState({ stage: '', qr: '', url: '', message: '' });
+  const [showSelfBuilt, setShowSelfBuilt] = useState(false);
   const [appId, setAppId] = useState('');
   const [appSecret, setAppSecret] = useState('');
 
@@ -93,22 +99,56 @@ export function FeishuPage() {
       .catch(() => setFeishuSources([]));
   }, [projectRoot]);
 
+  const STAGE_LABELS: Record<string, string> = {
+    install: '正在高速安装飞书官方 CLI（lark-cli）…',
+    setup: '正在初始化飞书应用绑定，请扫码或打开链接确认…',
+    authorize: '请使用手机飞书扫描下方二维码完成个人授权',
+  };
+
   const handleQrLogin = async (mode: 'oauth-qr' | 'lark-cli' | 'self-built') => {
     setLoginBusy(true);
-    setProgressLogs([]);
+    setAuthProgress({
+      stage: mode === 'self-built' ? 'authorize' : session.cliInstalled ? 'setup' : 'install',
+      qr: '',
+      url: '',
+      message: mode === 'self-built' ? '正在校验自建应用凭证…' : '',
+    });
     try {
       const res = await feishuBridge.startLogin({
         mode,
         appId: mode === 'self-built' ? appId.trim() : undefined,
         appSecret: mode === 'self-built' ? appSecret.trim() : undefined,
-        onProgress: (p) => setProgressLogs((prev) => [...prev.slice(-8), p]),
+        onProgress: (p: FeishuProgress) => setAuthProgress((previous) => {
+          const stage = p.stage || previous.stage;
+          const nextQr = [p.qr, p.qrUrl].find((value) => value?.startsWith('data:image/png;base64,'));
+          const nextUrl = [p.url, p.qrUrl].find((value) => value && /^https:\/\//i.test(value));
+          const newChallenge = stage !== previous.stage || Boolean(nextUrl && nextUrl !== previous.url);
+          return {
+            stage,
+            qr: nextQr || (newChallenge ? '' : previous.qr),
+            url: nextUrl || (newChallenge ? '' : previous.url),
+            message: p.message || (newChallenge ? '' : previous.message),
+          };
+        }),
       });
       setSession(res);
+      setAuthProgress({ stage: '', qr: '', url: '', message: '' });
       toast.success(`飞书已连接${res.userName ? `：${res.userName}` : ''}`);
     } catch (err) {
+      setAuthProgress({ stage: '', qr: '', url: '', message: '' });
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
       setLoginBusy(false);
+    }
+  };
+
+  const handleCopyAuthUrl = async () => {
+    if (!authUrl) return;
+    try {
+      await navigator.clipboard.writeText(authUrl);
+      toast.success('授权链接已复制到剪贴板');
+    } catch {
+      toast.error('复制失败，请点击「在浏览器打开授权页」');
     }
   };
 
@@ -293,60 +333,128 @@ export function FeishuPage() {
             </Button>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="primary" size="sm" disabled={loginBusy} onClick={() => void handleQrLogin('oauth-qr')}>
-                <QrCode className="h-3.5 w-3.5" />
+              {!session.cliInstalled && !loginBusy && (
+                <span className="text-[11px] text-[var(--fg-muted)]">首次登录将自动安装 lark-cli</span>
+              )}
+              <Button variant="primary" size="sm" disabled={loginBusy} onClick={() => void handleQrLogin('lark-cli')}>
+                {loginBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />}
                 {loginBusy ? '等待扫码授权…' : '飞书扫码登录'}
-              </Button>
-              <Button variant="outline" size="sm" disabled={loginBusy} onClick={() => void handleQrLogin('lark-cli')}>
-                使用 lark-cli 登录
               </Button>
             </div>
           )}
         </div>
 
-        {!session.loggedIn && (
-          <div className="grid grid-cols-1 gap-2 border-t border-[var(--border)] pt-3 sm:grid-cols-3">
-            <input
-              value={appId}
-              onChange={(e) => setAppId(e.target.value)}
-              placeholder="自建应用 App ID（可选）"
-              className="h-8 rounded-md border border-[var(--border)] bg-transparent px-2.5 text-xs"
-            />
-            <input
-              type="password"
-              value={appSecret}
-              onChange={(e) => setAppSecret(e.target.value)}
-              placeholder="自建应用 App Secret（可选）"
-              className="h-8 rounded-md border border-[var(--border)] bg-transparent px-2.5 text-xs"
-            />
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={loginBusy || !appId.trim() || !appSecret.trim()}
-              onClick={() => void handleQrLogin('self-built')}
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              保存自建应用凭证
-            </Button>
+        {(loginBusy || authQr || authUrl) && !session.loggedIn && (
+          <div className="space-y-3 rounded-xl border border-[var(--neon-border)] bg-[var(--bg)]/80 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-medium">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--neon)]" />
+                <span>{STAGE_LABELS[authStage] || authMessage || '正在准备飞书授权…'}</span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[10px] font-mono">
+                {(['install', 'setup', 'authorize'] as const).map((step, i) => {
+                  const labels = ['1. 安装 CLI', '2. 绑定应用', '3. 扫码授权'];
+                  const order = { install: 0, setup: 1, authorize: 2 };
+                  const curIdx = order[authStage as keyof typeof order] ?? 0;
+                  const active = i === curIdx;
+                  const done = i < curIdx;
+                  return (
+                    <span
+                      key={step}
+                      className={`rounded px-1.5 py-0.5 ${
+                        active
+                          ? 'bg-[var(--neon-soft)] text-[var(--ok-fg)] border border-[var(--neon-border)]'
+                          : done
+                            ? 'text-emerald-500'
+                            : 'text-[var(--fg-muted)] opacity-60'
+                      }`}
+                    >
+                      {labels[i]}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
+            {(authQr || authUrl) && (
+              <div className="flex flex-col items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 sm:flex-row sm:items-start">
+                {authQr ? (
+                  <div className="shrink-0 rounded-xl bg-white p-2.5 shadow-sm">
+                    <img src={authQr} alt="飞书扫码授权二维码" className="h-44 w-44 object-contain" />
+                  </div>
+                ) : (
+                  <div className="flex h-36 w-36 shrink-0 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--border)] bg-[var(--bg)] text-[11px] text-[var(--fg-muted)]">
+                    <QrCode className="h-6 w-6 opacity-60" />
+                    <span>二维码生成中…</span>
+                  </div>
+                )}
+                <div className="min-w-0 flex-1 space-y-2.5 text-xs">
+                  <div className="font-medium">
+                    {authStage === 'setup'
+                      ? '第 1 次扫码：绑定飞书官方 CLI 应用'
+                      : '请打开手机飞书扫一扫，确认授权后将自动完成登录'}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-[var(--fg-muted)]">
+                    如果手机扫码不方便，也可以直接点下方按钮在电脑浏览器里一键确认授权。
+                  </p>
+                  {authUrl && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => void sourcesBridge.openUrl(authUrl)}
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        在浏览器打开授权页
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => void handleCopyAuthUrl()}>
+                        <Copy className="h-3.5 w-3.5" />
+                        复制授权链接
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
-        {progressLogs.length > 0 && (
-          <div className="space-y-1 rounded-md bg-[var(--surface)] p-2.5 font-mono text-[11px]">
-            {progressLogs.map((p, idx) => (
-              <div key={idx} className="flex items-center justify-between gap-2">
-                <span>{p.message ?? p.stage ?? JSON.stringify(p)}</span>
-                {(p.url || p.qrUrl) && (
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 underline"
-                    onClick={() => void sourcesBridge.openUrl(p.url || p.qrUrl || '')}
-                  >
-                    打开授权页 <ExternalLink className="h-3 w-3" />
-                  </button>
-                )}
+        {!session.loggedIn && (
+          <div className="border-t border-[var(--border)] pt-2.5">
+            <button
+              type="button"
+              onClick={() => setShowSelfBuilt((v) => !v)}
+              className="inline-flex items-center gap-1 text-[11px] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+            >
+              {showSelfBuilt ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+              高级选项：使用飞书自建应用凭证（App ID / Secret）
+            </button>
+            {showSelfBuilt && (
+              <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <input
+                  value={appId}
+                  onChange={(e) => setAppId(e.target.value)}
+                  placeholder="自建应用 App ID"
+                  className="h-8 rounded-md border border-[var(--border)] bg-transparent px-2.5 text-xs"
+                />
+                <input
+                  type="password"
+                  value={appSecret}
+                  onChange={(e) => setAppSecret(e.target.value)}
+                  placeholder="自建应用 App Secret"
+                  className="h-8 rounded-md border border-[var(--border)] bg-transparent px-2.5 text-xs"
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={loginBusy || !appId.trim() || !appSecret.trim()}
+                  onClick={() => void handleQrLogin('self-built')}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  保存自建应用凭证
+                </Button>
               </div>
-            ))}
+            )}
           </div>
         )}
       </Card>

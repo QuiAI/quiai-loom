@@ -212,12 +212,14 @@ export async function ensureLarkCli() {
   const temp = fs.mkdtempSync(path.join(toolsDir, '.install-'));
   try {
     const archive = path.join(temp, filename);
-    const sources = [`https://github.com/larksuite/cli/releases/download/v${CLI_VERSION}/${filename}`,
-      `https://registry.npmmirror.com/-/binary/lark-cli/v${CLI_VERSION}/${filename}`];
+    const sources = [
+      { url: `https://registry.npmmirror.com/-/binary/lark-cli/v${CLI_VERSION}/${filename}`, timeoutMs: 35_000 },
+      { url: `https://github.com/larksuite/cli/releases/download/v${CLI_VERSION}/${filename}`, timeoutMs: 45_000 },
+    ];
     let downloaded = false;
-    for (const url of sources) {
+    for (const { url, timeoutMs } of sources) {
       try {
-        const response = await fetch(url, { signal: AbortSignal.timeout(90_000) });
+        const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
         if (!response.ok) continue;
         const data = Buffer.from(await response.arrayBuffer());
         if (createHash('sha256').update(data).digest('hex') !== asset[1]) continue;
