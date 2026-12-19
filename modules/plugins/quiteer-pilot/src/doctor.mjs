@@ -1,11 +1,86 @@
 import { execFile, spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
+import { gunzipSync } from 'node:zlib';
 
 const execFileAsync = promisify(execFile);
+const binaryName = process.platform === 'win32' ? 'qpilot.exe' : 'qpilot';
+const releaseBase = 'https://github.com/TaiAiAc/quiteer-pilot/releases/latest/download/';
+const maxDownload = 64 * 1024 * 1024;
+
+export function managedQpilotDir() {
+  return path.join(os.homedir(), '.config', 'quiteer-loom', 'tools', 'quiteer-pilot');
+}
+
+function managedQpilotBinary() {
+  return path.join(managedQpilotDir(), binaryName);
+}
+
+function configuredBinary(config = {}) {
+  const raw = typeof config?.binaryPath === 'string' ? config.binaryPath.trim() : '';
+  if (!raw) return '';
+  if (raw === '~') return os.homedir();
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.join(os.homedir(), raw.slice(2));
+  return raw;
+}
+
+function isExecutableFile(file) {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function searchDirs() {
+  const fromEnv = String(process.env.PATH || '')
+    .split(path.delimiter)
+    .filter(Boolean);
+  const extra =
+    process.platform === 'darwin'
+      ? [
+          '/opt/homebrew/bin',
+          '/usr/local/bin',
+          '/usr/bin',
+          path.join(os.homedir(), '.local', 'bin'),
+          path.join(os.homedir(), '.cargo', 'bin'),
+          path.join(os.homedir(), 'bin'),
+        ]
+      : process.platform === 'win32'
+        ? []
+        : [
+            '/usr/local/bin',
+            '/usr/bin',
+            path.join(os.homedir(), '.local', 'bin'),
+            path.join(os.homedir(), '.cargo', 'bin'),
+            path.join(os.homedir(), 'bin'),
+          ];
+  return [...new Set([...fromEnv, ...extra])];
+}
+
+export function qpilotBinaryInfo(config = {}) {
+  const configured = configuredBinary(config);
+  if (configured) {
+    return { bin: configured, source: 'config', available: isExecutableFile(configured), configured: true };
+  }
+  const managed = managedQpilotBinary();
+  if (isExecutableFile(managed)) {
+    return { bin: managed, source: 'managed', available: true, configured: false };
+  }
+  for (const dir of searchDirs()) {
+    const candidate = path.join(dir, binaryName);
+    if (isExecutableFile(candidate)) {
+      return { bin: candidate, source: 'path', available: true, configured: false };
+    }
+  }
+  return { bin: binaryName, source: 'missing', available: false, configured: false };
+}
 
 export function resolveQpilotBinary(config = {}) {
-  const configured = typeof config?.binaryPath === 'string' ? config.binaryPath.trim() : '';
-  return configured || 'qpilot';
+  return qpilotBinaryInfo(config).bin;
 }
 
 function buildQpilotEnv(config = {}) {
@@ -34,8 +109,128 @@ function tryParseJson(text) {
   }
 }
 
+function qpilotAsset() {
+  if (process.platform === 'darwin') {
+    if (process.arch === 'arm64') return 'qpilot-aarch64-apple-darwin.tar.gz';
+    if (process.arch === 'x64') return 'qpilot-x86_64-apple-darwin.tar.gz';
+  }
+  if (process.platform === 'linux' && process.arch === 'x64') {
+    return 'qpilot-x86_64-unknown-linux-gnu.tar.gz';
+  }
+  return '';
+}
+
+async function fetchLimited(url, signal) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60_000);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const res = await fetch(url, { redirect: 'follow', signal: controller.signal });
+    if (!res.ok) throw new Error(`下载 qpilot 失败：HTTP ${res.status}`);
+    const length = Number(res.headers.get('content-length') || 0);
+    if (length > maxDownload) throw new Error('qpilot 安装包大小异常。');
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length > maxDownload) throw new Error('qpilot 安装包大小异常。');
+    return buffer;
+  } catch (error) {
+    if (controller.signal.aborted && !signal?.aborted) {
+      throw new Error('下载 qpilot 超时，请检查网络后重试。');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+function checksumFor(text, filename) {
+  for (const line of String(text).split(/\r?\n/)) {
+    const match = /^([a-fA-F0-9]{64})\s+\*?(.+?)\s*$/.exec(line);
+    if (match && match[2] === filename) return match[1].toLowerCase();
+  }
+  return '';
+}
+
+function cString(buffer) {
+  const end = buffer.indexOf(0);
+  return buffer.subarray(0, end === -1 ? buffer.length : end).toString('utf8');
+}
+
+function extractQpilotFromTarGz(archive) {
+  const tar = gunzipSync(archive);
+  let offset = 0;
+  while (offset + 512 <= tar.length) {
+    const header = tar.subarray(offset, offset + 512);
+    if (header.every((byte) => byte === 0)) break;
+    const name = cString(header.subarray(0, 100));
+    const prefix = cString(header.subarray(345, 500));
+    const fullName = prefix ? `${prefix}/${name}` : name;
+    const sizeText = cString(header.subarray(124, 136)).trim();
+    const size = sizeText ? parseInt(sizeText, 8) : 0;
+    const type = header[156] === 0 ? '0' : String.fromCharCode(header[156]);
+    if (!Number.isFinite(size) || size < 0 || size > maxDownload) {
+      throw new Error('qpilot 安装包格式异常。');
+    }
+    const start = offset + 512;
+    const end = start + size;
+    if (end > tar.length) throw new Error('qpilot 安装包不完整。');
+    if ((type === '0' || type === '7') && path.basename(fullName) === binaryName) {
+      return Buffer.from(tar.subarray(start, end));
+    }
+    offset = start + Math.ceil(size / 512) * 512;
+  }
+  throw new Error('qpilot 安装包中未找到可执行文件。');
+}
+
+export async function installQpilot(options = {}) {
+  const asset = qpilotAsset();
+  if (!asset) {
+    throw new Error('当前平台暂不支持自动安装 qpilot，请从 GitHub Releases 下载后配置 binaryPath 或加入 PATH。');
+  }
+  let archive;
+  let sums;
+  try {
+    [archive, sums] = await Promise.all([
+      fetchLimited(releaseBase + asset, options.signal),
+      fetchLimited(releaseBase + 'SHA256SUMS.txt', options.signal),
+    ]);
+  } catch (error) {
+    if (options.signal?.aborted) throw new Error('下载 qpilot 超时或已取消，请检查网络后重试。');
+    throw error instanceof Error ? error : new Error(String(error));
+  }
+  const expected = checksumFor(sums.toString('utf8'), asset);
+  if (!expected) throw new Error('qpilot 发布校验文件中缺少当前平台的校验值。');
+  const actual = createHash('sha256').update(archive).digest('hex');
+  if (actual !== expected) throw new Error('qpilot 安装包校验失败，已中止安装。');
+  const binary = extractQpilotFromTarGz(archive);
+  const dir = options.dir || managedQpilotDir();
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const target = path.join(dir, binaryName);
+  const temp = `${target}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temp, binary, { mode: 0o755, flag: 'wx' });
+    fs.chmodSync(temp, 0o755);
+    fs.renameSync(temp, target);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+  let version = 'installed';
+  try {
+    if (options.verify !== false) {
+      const { stdout } = await execFileAsync(target, ['--version'], { timeout: 5000, windowsHide: true });
+      const match = /(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)/.exec(String(stdout || ''));
+      if (match) version = match[1];
+    }
+  } catch {
+    // The binary is in place; doctor will report any runtime problem.
+  }
+  return { bin: target, version };
+}
+
 export async function doctor(config = {}, options = {}) {
-  const bin = resolveQpilotBinary(config);
+  const info = qpilotBinaryInfo(config);
+  const bin = info.bin;
   const env = buildQpilotEnv(config);
   const checks = [];
 
@@ -65,13 +260,25 @@ export async function doctor(config = {}, options = {}) {
 
     const browser = data.browser ?? data.chrome ?? data.chromium;
     if (browser !== undefined) {
-      const ok = typeof browser === 'boolean' ? browser : Boolean(browser?.available ?? browser?.ok ?? browser?.path);
-      const detail =
-        typeof browser === 'object' && browser
-          ? String(browser.path ?? browser.detail ?? browser.version ?? (ok ? '可用' : '未检测到浏览器'))
-          : ok
-            ? '本地浏览器 / CDP 可用'
+      let ok;
+      let detail;
+      if (typeof browser === 'string') {
+        ok = Boolean(browser.trim());
+        detail = ok
+          ? browser.trim()
+          : typeof data.browserError === 'string' && data.browserError
+            ? data.browserError
             : '未检测到可用浏览器';
+      } else if (typeof browser === 'boolean') {
+        ok = browser;
+        detail = ok ? '本地浏览器 / CDP 可用' : '未检测到可用浏览器';
+      } else if (browser && typeof browser === 'object') {
+        ok = Boolean(browser.available ?? browser.ok ?? browser.path);
+        detail = String(browser.path ?? browser.detail ?? browser.version ?? (ok ? '可用' : '未检测到浏览器'));
+      } else {
+        ok = false;
+        detail = '未检测到可用浏览器';
+      }
       checks.push({
         key: 'qpilot-browser',
         label: '本地浏览器 / CDP 运行时',
@@ -80,7 +287,7 @@ export async function doctor(config = {}, options = {}) {
       });
     }
 
-    const daemon = data.daemon;
+    const daemon = data.daemon ?? (typeof data.daemonRunning === 'boolean' ? data.daemonRunning : undefined);
     if (daemon !== undefined) {
       const running = typeof daemon === 'boolean' ? daemon : Boolean(daemon?.running ?? daemon?.online ?? daemon?.ok);
       checks.push({
@@ -93,14 +300,18 @@ export async function doctor(config = {}, options = {}) {
 
     const skill = data.skillStatus ?? data.skill;
     if (skill !== undefined) {
+      const text = typeof skill === 'string' ? skill.trim() : '';
       const synced =
         typeof skill === 'string'
-          ? /ok|synced|installed|ready/i.test(skill)
+          ? /^(ok|synced|installed|ready)$/i.test(text)
           : Boolean(skill?.installed ?? skill?.synced ?? skill?.ok);
-      const detail =
-        typeof skill === 'string'
-          ? skill
-          : String(skill?.detail ?? skill?.status ?? (synced ? '已同步到 Harness' : '尚未同步，可点击顶部「同步 Skill」'));
+      const detail = synced
+        ? text || '已同步到 Harness'
+        : typeof skill === 'string'
+          ? text === '' || /missing|not.?installed|pending/i.test(text)
+            ? '尚未同步，可点击顶部「同步 Skill」'
+            : text
+          : String(skill?.detail ?? skill?.status ?? '尚未同步，可点击顶部「同步 Skill」');
       checks.push({
         key: 'qpilot-skill',
         label: 'qpilot Skill 同步状态',
@@ -132,7 +343,7 @@ export async function doctor(config = {}, options = {}) {
         missingRequired: 'component',
         detail: `未检测到 ${bin}：${err instanceof Error ? err.message : String(err)}`,
         installCmd:
-          '从 https://github.com/TaiAiAc/quiteer-pilot/releases/tag/v0.4.0 下载 qpilot 并加入 PATH，或在插件配置中填写 binaryPath',
+          '点击上方「一键升级」自动下载安装 qpilot（macOS / Linux），或从 https://github.com/TaiAiAc/quiteer-pilot/releases/latest 下载后加入 PATH，或在插件配置中填写 binaryPath',
       });
     }
   }
@@ -161,6 +372,35 @@ export async function doctor(config = {}, options = {}) {
   }
 
   return checks;
+}
+
+function describeUpgrade(parsed, stdout, stderr) {
+  if (parsed && typeof parsed === 'object') {
+    if (typeof parsed.message === 'string' && parsed.message.trim()) return parsed.message.trim();
+    if (parsed.upgraded) return `qpilot 已升级${parsed.latest ? `到 v${parsed.latest}` : ''}`;
+    if (parsed.upToDate) return `qpilot 已是最新版本${parsed.latest ? ` v${parsed.latest}` : ''}`;
+  }
+  const text = String(stdout || stderr || '').trim();
+  return text && !text.startsWith('{') ? text : 'qpilot 升级检查完成';
+}
+
+function execErrorMessage(error, bin) {
+  const code = error && typeof error === 'object' ? error.code : undefined;
+  if (code === 'ENOENT') {
+    return `未找到 qpilot 可执行文件（${bin}），请检查插件配置 binaryPath，或点击「一键升级」自动安装。`;
+  }
+  const stdout = error && typeof error === 'object' && typeof error.stdout === 'string' ? error.stdout : '';
+  const stderr = error && typeof error === 'object' && typeof error.stderr === 'string' ? error.stderr : '';
+  const parsed = tryParseJson(stdout) || tryParseJson(stderr);
+  if (parsed && typeof parsed === 'object') {
+    const message = parsed.message ?? parsed.error ?? parsed.reason;
+    if (typeof message === 'string' && message.trim()) return message.trim();
+  }
+  const lines = (stderr || stdout || (error instanceof Error ? error.message : String(error || '')))
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return lines.at(-1) || 'qpilot 执行失败';
 }
 
 function summarizeEvents(ndjsonText) {
@@ -222,42 +462,86 @@ function summarizeEvents(ndjsonText) {
 }
 
 export async function runQpilotAction(config = {}, action = 'events', options = {}) {
-  const bin = resolveQpilotBinary(config);
   const env = buildQpilotEnv(config);
 
-  if (action === 'upgrade') {
-    const { stdout, stderr } = await execFileAsync(bin, ['upgrade', '--with-skill', '--json'], {
-      timeout: 60_000,
-      signal: options.signal,
-      windowsHide: true,
-      env,
-    });
-    const parsed = tryParseJson(stdout);
-    return {
-      ok: true,
-      action: 'upgrade',
-      parsed,
-      message: parsed?.message || String(stdout || stderr || 'qpilot 升级检查完成').trim(),
-    };
-  }
-
-  if (action === 'install-skill') {
-    const { stdout, stderr } = await execFileAsync(bin, ['install-skill', '--force'], {
-      timeout: 30_000,
-      signal: options.signal,
-      windowsHide: true,
-      env,
-    });
-    return {
-      ok: true,
-      action: 'install-skill',
-      message: String(stdout || stderr || '已同步 qpilot Skill 到本地 Harness').trim(),
-    };
+  if (action === 'upgrade' || action === 'install-skill') {
+    const info = qpilotBinaryInfo(config);
+    let bin = info.bin;
+    try {
+      if (info.configured && !info.available) {
+        return {
+          ok: false,
+          code: 'BACKEND_MISSING',
+          message: `未找到配置的 qpilot 可执行文件：${info.bin}，请检查插件配置 binaryPath。`,
+        };
+      }
+      let newlyInstalled = null;
+      if (!info.available) {
+        const installed = await installQpilot({ signal: options.signal });
+        bin = installed.bin;
+        newlyInstalled = installed;
+      }
+      if (action === 'install-skill') {
+        const { stdout, stderr } = await execFileAsync(bin, ['install-skill', '--force'], {
+          timeout: 30_000,
+          signal: options.signal,
+          windowsHide: true,
+          env,
+        });
+        return {
+          ok: true,
+          action,
+          installed: Boolean(newlyInstalled),
+          message: String(stdout || stderr || '已同步 qpilot Skill 到本地 Harness').trim(),
+        };
+      }
+      if (newlyInstalled) {
+        let skillSynced = false;
+        try {
+          await execFileAsync(bin, ['install-skill', '--force'], {
+            timeout: 30_000,
+            signal: options.signal,
+            windowsHide: true,
+            env,
+          });
+          skillSynced = true;
+        } catch {
+          // The binary is installed; Skill sync can be retried separately.
+        }
+        return {
+          ok: true,
+          action: 'upgrade',
+          installed: true,
+          skillSynced,
+          message: `已安装 qpilot v${newlyInstalled.version} 到 ${bin}${skillSynced ? '，并同步了 Skill' : ''}`,
+        };
+      }
+      const { stdout, stderr } = await execFileAsync(bin, ['upgrade', '--with-skill', '--json'], {
+        timeout: 60_000,
+        signal: options.signal,
+        windowsHide: true,
+        env,
+      });
+      const parsed = tryParseJson(stdout);
+      return {
+        ok: true,
+        action: 'upgrade',
+        parsed,
+        message: describeUpgrade(parsed, stdout, stderr),
+      };
+    } catch (error) {
+      if (options.signal?.aborted) {
+        return { ok: false, code: 'PLUGIN_TIMEOUT', message: 'qpilot 操作超时或已取消，请稍后重试。' };
+      }
+      return { ok: false, code: 'PLUGIN_CALL_FAILED', message: execErrorMessage(error, bin) };
+    }
   }
 
   const unavailable = { available: false, rawCount: 0, sessions: [], runs: [], failures: [] };
   const { signal } = options;
   if (signal?.aborted) return unavailable;
+
+  const bin = resolveQpilotBinary(config);
 
   // v0.4.0 exposes a live stream, not a finite history query.
   try {

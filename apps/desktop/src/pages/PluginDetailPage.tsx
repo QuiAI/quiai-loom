@@ -327,7 +327,12 @@ export function PluginDetailPage() {
           variant="ghost"
           size="sm"
           disabled={busy !== null}
-          onClick={() => void runLifecycle('熔断恢复', () => pluginsBridge.recover(projectRoot, pluginId))}
+          onClick={() =>
+            void runLifecycle('熔断恢复', async () => {
+              await pluginsBridge.recover(projectRoot, pluginId);
+              await runDoctor();
+            })
+          }
         >
           熔断恢复
         </Button>

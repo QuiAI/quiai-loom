@@ -104,7 +104,16 @@ export const pluginsBridge = {
   },
 
   async doctor(projectRoot: string, id: string): Promise<Record<string, unknown>> {
-    return unwrapResult(await invoke<unknown>('plugin_doctor', { projectRoot, id }));
+    const raw = await invoke<unknown>('plugin_doctor', { projectRoot, id });
+    const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+    if (obj.ok === false) {
+      const doctor = obj.doctor;
+      // A failed prerequisite check is still a readable report: keep its checks and install hints.
+      if (doctor && typeof doctor === 'object' && Array.isArray((doctor as Record<string, unknown>).checks)) {
+        return doctor as Record<string, unknown>;
+      }
+    }
+    return unwrapResult(raw);
   },
 
   async configGet(projectRoot: string, id: string): Promise<Record<string, unknown>> {
@@ -133,7 +142,11 @@ export const pluginsBridge = {
   },
 
   async recover(projectRoot: string, id: string): Promise<void> {
-    unwrapResult(await invoke<unknown>('plugin_recover', { projectRoot, id }));
+    const raw = await invoke<unknown>('plugin_recover', { projectRoot, id });
+    const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+    // Recovery resets the circuit before running doctor; a failing doctor report does not undo it.
+    if (obj.ok === false && obj.doctor && typeof obj.doctor === 'object') return;
+    unwrapResult(raw);
   },
 
   async clearCache(projectRoot: string, id: string): Promise<void> {

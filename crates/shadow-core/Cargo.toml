@@ -1,6 +1,6 @@
 [package]
 name = "shadow-core"
-version = "0.5.3"
+version = "0.5.4"
 edition = "2021"
 description = "Shared Rust core shared by shadow-check CLI and Quiteer Loom Tauri desktop shell"
 

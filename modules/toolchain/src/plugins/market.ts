@@ -559,10 +559,17 @@ export class PluginMarket {
           (ctx) => mod.runQpilotAction(ctx.config, action, { signal: ctx.signal }),
           { countFailure: () => action !== 'events' },
         );
+        if (result && typeof result === 'object' && (result as { ok?: unknown }).ok === false) {
+          const message = (result as { message?: unknown }).message;
+          return { ok: false, message: typeof message === 'string' ? message : 'quiteer-pilot 执行失败' };
+        }
         return { ok: true, result };
       } catch (error) {
         if (action === 'events') {
           return { ok: true, result: { available: false, rawCount: 0, sessions: [], runs: [], failures: [] } };
+        }
+        if (error instanceof PluginError && error.code === 'PLUGIN_CIRCUIT_OPEN') {
+          return { ok: false, message: '插件已熔断，请先点击「熔断恢复」后再重试。' };
         }
         return { ok: false, message: error instanceof Error ? error.message : 'quiteer-pilot 执行失败' };
       }
