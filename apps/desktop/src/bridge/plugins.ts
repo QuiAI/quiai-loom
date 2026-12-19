@@ -1,3 +1,4 @@
+import type { PluginDoctorResult, PluginDoctorStatus } from '@shadow/protocol';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { AsyncState } from './types';
 
@@ -31,6 +32,7 @@ export interface MarketplacePlugin {
   runtimeMode?: string;
   status?: string;
   circuitOpen?: boolean;
+  doctorStatus?: PluginDoctorStatus;
   conflictsWith?: string[];
   matchedStacks: string[];
   configSchema?: PluginConfigSchemaField[];
@@ -102,6 +104,7 @@ export const pluginsBridge = {
             recommended: Boolean(r.recommended ?? false),
             runtimeMode: typeof m.runtimeMode === 'string' ? m.runtimeMode : undefined,
             circuitOpen: r.circuitOpen === true || st.status === 'circuit_open',
+            doctorStatus: (r.doctor as PluginDoctorResult | null)?.status,
             status: r.circuitOpen === true ? 'circuit_open' : typeof st.status === 'string' ? st.status : undefined,
             configSchema: Array.isArray(m.configSchema)
               ? (m.configSchema as PluginConfigSchemaField[])
@@ -118,23 +121,23 @@ export const pluginsBridge = {
     }
   },
 
-  async setEnabled(projectRoot: string, id: string, enable: boolean, switchConflicts = false): Promise<void> {
+  async setEnabled(projectRoot: string, id: string, enable: boolean, switchConflicts = false) {
     const cmd = enable ? 'plugin_enable' : 'plugin_disable';
-    const raw = await invoke<unknown>(cmd, { projectRoot, id, ...(enable && { switchConflicts }) });
-    unwrapResult(raw);
+    const raw = await invoke<{ ok: boolean; toggle?: { workspaceUpdated: boolean; enabled: boolean };
+      doctor?: PluginDoctorResult; message?: string }>(cmd, { projectRoot, id, ...(enable && { switchConflicts }) });
+    // A saved switch can outlive a failed Harness sync. Keep both messages visible.
+    if (enable && raw.ok === false && raw.toggle?.workspaceUpdated && raw.toggle.enabled) {
+      return { report: raw.doctor, warning: raw.message ?? '插件已启用，未能完成检查。' };
+    }
+    const result = unwrapResult(raw);
+    return { report: result.doctor as PluginDoctorResult | undefined, warning: undefined };
   },
 
-  async doctor(projectRoot: string, id: string): Promise<Record<string, unknown>> {
-    const raw = await invoke<unknown>('plugin_doctor', { projectRoot, id });
-    const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-    if (obj.ok === false) {
-      const doctor = obj.doctor;
-      // A failed prerequisite check is still a readable report: keep its checks and install hints.
-      if (doctor && typeof doctor === 'object' && Array.isArray((doctor as Record<string, unknown>).checks)) {
-        return doctor as Record<string, unknown>;
-      }
-    }
-    return unwrapResult(raw);
+  async doctor(projectRoot: string, id: string): Promise<PluginDoctorResult> {
+    const raw = await invoke<{ ok: boolean; doctor?: PluginDoctorResult }>('plugin_doctor', { projectRoot, id });
+    const report = raw.ok === false && raw.doctor ? raw.doctor : unwrapResult(raw);
+    if (!Array.isArray(report.checks)) throw new Error('插件没有返回有效的依赖检查结果。');
+    return report as PluginDoctorResult;
   },
 
   async configGet(projectRoot: string, id: string): Promise<Record<string, unknown>> {

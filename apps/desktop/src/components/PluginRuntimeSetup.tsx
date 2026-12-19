@@ -1,3 +1,4 @@
+import type { PluginDoctorCheck } from '@shadow/protocol';
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import { create } from 'zustand';
@@ -11,6 +12,15 @@ const components: Record<string, string> = {
   dbhub: 'DBHub 只读数据库工具',
   'web-electron-verify': 'Playwright CLI 和 Chrome DevTools MCP',
 };
+
+const runtimeChecks: Record<string, string[]> = {
+  graphify: ['python', 'graphify'], codegraph: ['codegraph'],
+  context7: ['mcp'], dbhub: ['dbhub'], 'web-electron-verify': ['backend'],
+};
+
+export function needsManagedRuntime(id: string, checks: readonly PluginDoctorCheck[]) {
+  return checks.some(check => check.status === 'fail' && runtimeChecks[id]?.includes(check.key));
+}
 
 type Job = { progress?: string; error?: string; revision: number };
 const empty: Job = { revision: 0 };
@@ -30,20 +40,24 @@ function progressText(event: ResourceProgress) {
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-async function install(id: string) {
+async function install(id: string, onInstalled?: () => Promise<void>) {
   const job = useRuntimeJobs.getState()[id] ?? empty;
   if (job.progress) return;
   const update = (progress: string) => useRuntimeJobs.setState({ [id]: { revision: job.revision, progress } });
   update('正在准备安装…');
   try {
     await pluginsBridge.resources('install', id, event => update(progressText(event)));
+    if (onInstalled) {
+      update('正在重新检查依赖…');
+      await onInstalled();
+    }
     useRuntimeJobs.setState({ [id]: { revision: job.revision + 1 } });
   } catch (error) {
     useRuntimeJobs.setState({ [id]: { revision: job.revision, error: message(error) } });
   }
 }
 
-export function PluginRuntimeSetup({ id, checking }: { id: string; checking: boolean }) {
+export function PluginRuntimeSetup({ id, checking, onInstalled }: { id: string; checking: boolean; onInstalled?: () => Promise<void> }) {
   const job = useRuntimeJobs(state => state[id] ?? empty);
   const [unavailable, setUnavailable] = useState('');
   const [cancelError, setCancelError] = useState('');
@@ -67,7 +81,7 @@ export function PluginRuntimeSetup({ id, checking }: { id: string; checking: boo
           <Button variant="outline" size="sm" onClick={() => void pluginsBridge.resources('cancel', id)
             .catch(error => setCancelError(message(error)))}>取消安装</Button>
         ) : !unavailable && (
-          <Button size="sm" disabled={checking} onClick={() => { setCancelError(''); void install(id); }}>
+          <Button size="sm" disabled={checking} onClick={() => { setCancelError(''); void install(id, onInstalled); }}>
             <Download className="h-3.5 w-3.5" />
             {job.error ? '重试安装' : job.revision ? '重新检查并修复' : '一键安装运行环境'}
           </Button>

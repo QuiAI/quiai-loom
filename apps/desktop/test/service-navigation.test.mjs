@@ -20,6 +20,8 @@ test('exclusive graph engines, independent services, scoped library and live-onl
       ({ kind, alias: kind, label: 'local-' + kind, url: 'https://example.invalid/' + kind }));
     const entries = ['feishu.cn', 'lanhuapp.com', 'mastergo.com'].map(id =>
       ({ id, revision: 1, source: { alias: id, label: id, url: 'https://www.' + id, kind: 'custom' } }));
+    window.probes = {};
+    window.installs = [];
     let revision = 0;
     let calls = [];
     let wake;
@@ -41,6 +43,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
       ].map(([id, name]) => ({ manifest: { id, name },
         circuitOpen: id === 'quiteer-pilot' && !localStorage.recovered,
         enabled: (localStorage.getItem(id) ?? (id === 'graphify' ? 'off' : 'on')) === 'on' })) };
+      if (cmd === 'plugin_doctor') window.probes[args.id] = (window.probes[args.id] ?? 0) + 1;
       if (cmd === 'plugin_enable' || cmd === 'plugin_disable') {
         if (cmd === 'plugin_enable' && ['graphify', 'codegraph'].includes(args.id)) {
           if (!args.switchConflicts) return { ok: false, message: 'PLUGIN_CONFLICT' };
@@ -48,6 +51,12 @@ test('exclusive graph engines, independent services, scoped library and live-onl
           localStorage.setItem(args.id === 'graphify' ? 'codegraph' : 'graphify', 'off');
         }
         localStorage.setItem(args.id, cmd === 'plugin_enable' ? 'on' : 'off');
+        if (cmd === 'plugin_enable' && ['context7', 'dbhub', 'graphify'].includes(args.id)) {
+          const key = { context7: 'mcp', dbhub: 'dbhub', graphify: 'python' }[args.id];
+          if (args.id !== 'graphify' || !localStorage.graphReady) return { ok: true, result: { doctor: {
+            id: args.id, status: 'fail', checks: [{ key, label: key, status: 'fail', detail: '启用时发现缺少 ' + key }],
+          } } };
+        }
         return { ok: true };
       }
       if (cmd === 'plugin_recover' && args.id === 'quiteer-pilot') {
@@ -56,6 +65,9 @@ test('exclusive graph engines, independent services, scoped library and live-onl
       }
       if (cmd === 'plugin_logs') return { ok: true, result: [{ message: 'test invocation failed', level: 'error' }] };
       if (cmd === 'plugin_doctor' && ['quiteer-pilot', 'context7', 'dbhub'].includes(args.id)) {
+        if (args.id === 'context7' && window.contextReady) return { ok: true, result: {
+          checks: [{ key: 'mcp', status: 'pass', detail: 'Context7 已可用' }],
+        } };
         const key = { 'quiteer-pilot': 'qpilot-binary', context7: 'mcp', dbhub: 'dbhub' }[args.id];
         return { ok: false, doctor: { checks: [{ key, label: key, status: 'fail', detail: '缺少组件 ' + key }] } };
       }
@@ -66,7 +78,13 @@ test('exclusive graph engines, independent services, scoped library and live-onl
         return checks.some(c => c.status === 'fail')
           ? { ok: false, code: 'PLUGIN_DOCTOR_FAILED', doctor: { checks } } : { ok: true, result: { checks } };
       }
+      if (cmd === 'plugin_doctor') return { ok: true, result: { checks: [{ key: 'ok', status: 'pass' }] } };
       if (cmd === 'plugin_resources') {
+        if (args.action === 'install') window.installs.push(args.id);
+        if (args.action === 'install' && args.id === 'context7') {
+          window.contextReady = true;
+          return JSON.stringify({ ok: true, items: [] });
+        }
         if (args.action === 'install') {
           if (args.id !== 'graphify') throw new Error('unexpected install');
           if (!window.attempted) { window.attempted = true; throw new Error('下载连接中断'); }
@@ -181,6 +199,21 @@ test('exclusive graph engines, independent services, scoped library and live-onl
     await button('一键安装运行环境').waitFor();
     await button('插件配置').waitFor();
   }
+  // Enabling must show a fresh report, even from the logs tab, without downloading anything.
+  await button('停用').click();
+  await button('启用').waitFor();
+  await button('运行日志').click();
+  await page.getByText('test invocation failed').waitFor();
+  const probes = await page.evaluate(() => window.probes.context7);
+  await button('启用').click();
+  await page.getByText('启用时发现缺少 mcp').waitFor();
+  await page.getByText('已启用 · 未就绪').waitFor();
+  assert.equal(await page.evaluate(() => window.probes.context7), probes);
+  assert.deepEqual(await page.evaluate(() => window.installs), []);
+  await button('一键安装运行环境').click();
+  await page.getByText('Context7 已可用').waitFor();
+  assert.equal(await page.evaluate(() => window.probes.context7), probes + 1);
+  assert.equal(await button('一键安装运行环境').count(), 0);
   await link('插件').click();
   const graphCard = page.getByRole('link', { name: /代码图谱/ });
   const search = page.getByPlaceholder('搜索插件名称或 ID…');
@@ -212,6 +245,8 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   await page.evaluate(() => { window.graphBusy = false; });
   await engine('Graphify').click();
   await selected('Graphify');
+  await page.getByText('启用时发现缺少 python').waitFor();
+  assert.equal(await page.evaluate(() => window.probes.graphify ?? 0), 0);
   await button('一键安装运行环境').waitFor();
   assert.equal(await button('重启').count(), 0);
   assert.equal(await button('构建 / 更新图谱').count(), 0);
@@ -265,6 +300,18 @@ test('exclusive graph engines, independent services, scoped library and live-onl
     await marketCard(id).getByText('已停用').waitFor();
     assert.equal(await page.getByText('打开' + name, { exact: true }).count(), 0);
   }
+  await page.evaluate(() => { window.contextReady = false; });
+  await button('角色向导').click();
+  await page.getByRole('button', { name: /后端 \/ 全栈/ }).click();
+  await button('一键启用所选方案').click();
+  const setup = page.getByRole('dialog');
+  await setup.getByText('启用时发现缺少 mcp').waitFor();
+  await setup.getByText('启用时发现缺少 dbhub').waitFor();
+  await setup.getByText('插件未注册').first().waitFor();
+  await setup.getByRole('button', { name: '一键安装运行环境' }).last().click();
+  await setup.getByText('启用时发现缺少 mcp').waitFor({ state: 'detached' });
+  assert.equal(await setup.getByRole('button', { name: '一键安装运行环境' }).count(), 1);
+  await button('完成').click();
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox').fill('飞书');

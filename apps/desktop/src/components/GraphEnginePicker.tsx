@@ -1,3 +1,4 @@
+import type { PluginDoctorResult } from '@shadow/protocol';
 import { useState } from 'react';
 import { pluginsBridge } from '@/bridge/plugins';
 import { PluginIcon } from '@/components/PluginIcon';
@@ -5,7 +6,7 @@ import { Badge, Card, StateBanner } from '@/components/ui/primitives';
 import { graphEngines, graphSelection, isGraphEngine } from '@/lib/graphEngines';
 import { useAppStore } from '@/stores/useAppStore';
 
-export function GraphEnginePicker() {
+export function GraphEnginePicker({ onChecked }: { onChecked: (report?: PluginDoctorResult) => void }) {
   const { plugins, projectRoot, refreshPlugins } = useAppStore();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -24,8 +25,11 @@ export function GraphEnginePicker() {
         const blocker = list.find(p => p.enabled && !isGraphEngine(p.id) &&
           (p.conflictsWith?.includes(id) || target?.conflictsWith?.includes(p.id)));
         if (blocker) throw new Error(`请先停用与该引擎冲突的插件「${blocker.name}」。`);
-        await pluginsBridge.setEnabled(projectRoot, id, true, true);
+        const { report, warning } = await pluginsBridge.setEnabled(projectRoot, id, true, true);
+        onChecked(report);
+        if (warning) setError(warning);
       } else {
+        onChecked();
         for (const engine of enabled) await pluginsBridge.setEnabled(projectRoot, engine.id, false);
       }
     } catch (err) {
@@ -78,7 +82,7 @@ export function GraphEnginePicker() {
       </fieldset>
       {!projectRoot ? <StateBanner kind="empty" message="选择工作区后即可设置图谱引擎" />
         : plugins.status === 'error' ? <StateBanner kind="error" message={plugins.error} />
-        : pending || plugins.status === 'loading' ? <StateBanner kind="loading" message={pending ? '正在切换图谱引擎…' : '正在读取插件状态…'} />
+        : pending || plugins.status === 'loading' ? <StateBanner kind="loading" message={pending ? '正在切换引擎并检查依赖…' : '正在读取插件状态…'} />
         : !engines.length && <StateBanner kind="empty" message="当前工作区没有可用的图谱引擎" />}
       {error && <StateBanner kind="error" message={error} />}
     </Card>

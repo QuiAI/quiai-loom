@@ -1,3 +1,4 @@
+import type { PluginDoctorCheck, PluginDoctorResult } from '@shadow/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { pluginsBridge } from '@/bridge/plugins';
-import { PluginRuntimeSetup, useRuntimeJobs } from '@/components/PluginRuntimeSetup';
+import { needsManagedRuntime, PluginRuntimeSetup, useRuntimeJobs } from '@/components/PluginRuntimeSetup';
 import { GraphifyPanel } from '@/components/GraphifyPanel';
 import { GraphEnginePicker } from '@/components/GraphEnginePicker';
 import { graphSelection, isGraphEngine } from '@/lib/graphEngines';
@@ -37,27 +38,27 @@ interface PluginLogRow {
   code?: string;
 }
 
-interface DoctorCheck {
-  key?: string;
-  label?: string;
-  status?: 'pass' | 'warn' | 'fail' | string;
-  version?: string;
-  detail?: string;
-  installCmd?: string;
-}
-
 export function PluginDetailPage() {
   const { id = '' } = useParams();
   const pluginId = decodeURIComponent(id);
-  const { plugins, projectRoot } = useAppStore();
+  const { projectRoot } = useAppStore();
   if (!isGraphEngine(pluginId)) return <PluginDetails key={JSON.stringify([projectRoot, pluginId])} pluginId={pluginId} />;
 
+  return <GraphDetails key={projectRoot} />;
+}
+
+function GraphDetails() {
+  const { plugins, projectRoot } = useAppStore();
+  const [report, setReport] = useState<PluginDoctorResult>();
   const { active } = graphSelection(plugins.status === 'ready' ? plugins.data : []);
+  useEffect(() => {
+    if (report && active?.id === report.id) setReport(undefined);
+  }, [report, active?.id]);
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-4" key={projectRoot}>
+    <div className="mx-auto flex max-w-5xl flex-col gap-4">
       <BackToMarket />
-      <GraphEnginePicker />
-      {active && projectRoot && <PluginDetails key={active.id} pluginId={active.id} />}
+      <GraphEnginePicker onChecked={setReport} />
+      {active && projectRoot && <PluginDetails key={active.id} pluginId={active.id} initialReport={report?.id === active.id ? report : undefined} />}
     </div>
   );
 }
@@ -70,7 +71,9 @@ function BackToMarket() {
   );
 }
 
-function PluginDetails({ pluginId }: { pluginId: string }) {
+function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialReport?: PluginDoctorResult }) {
+  const firstReport = useRef(initialReport);
+  const checkedRevision = useRef<number | undefined>(undefined);
   const graph = isGraphEngine(pluginId);
   const runtimeJob = useRuntimeJobs(state => state[pluginId]);
   const installing = !!runtimeJob?.progress;
@@ -96,14 +99,13 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const doctorInFlightRef = useRef(false);
 
-  const [doctorChecks, setDoctorChecks] = useState<DoctorCheck[] | null>(null);
-  const [doctorRaw, setDoctorRaw] = useState('');
+  const [doctorChecks, setDoctorChecks] = useState<readonly PluginDoctorCheck[] | null>(null);
+  const failed = doctorChecks?.filter(c => c.status === 'fail') ?? [];
+  const enabling = busy === 'enable';
   const graphKeys = pluginId === 'graphify' ? ['python', 'graphify'] : ['codegraph', 'git'];
   const graphReady = graph && !tripped && busy !== 'doctor' && !installing && graphKeys.every(key =>
     doctorChecks?.some(check => check.key === key && check.status === 'pass'));
-  const componentKey = { context7: 'mcp', dbhub: 'dbhub', 'web-electron-verify': 'backend' }[pluginId];
-  const needsRuntime = doctorChecks?.some(check => check.status === 'fail' &&
-    (graph ? check.key !== 'git' && graphKeys.includes(check.key ?? '') : !!componentKey && check.key === componentKey));
+  const needsRuntime = needsManagedRuntime(pluginId, failed);
   const pilotMissing = doctorChecks?.some(check => check.key === 'qpilot-binary' && check.status === 'fail');
   const ready = item?.enabled && !tripped && !installing && !!doctorChecks?.length &&
     doctorChecks.every(check => check.status !== 'fail');
@@ -114,30 +116,28 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
   const [logRows, setLogRows] = useState<PluginLogRow[] | null>(null);
   const [logsText, setLogsText] = useState('');
 
-  const runDoctor = useCallback(async (report?: unknown) => {
+  const showReport = useCallback((report: PluginDoctorResult) => {
+    setReportedCircuit(report.circuitOpen);
+    setDoctorChecks(report.checks);
+    setDoctorError('');
+    setActiveTab('doctor');
+    // Keep the market badge current after an install without unmounting the active graph.
+    useAppStore.setState(state => {
+      if (state.projectRoot !== workspace || state.plugins.status !== 'ready') return state;
+      const data = state.plugins.data.map(p => p.id === pluginId
+        ? { ...p, doctorStatus: report.status, circuitOpen: report.circuitOpen ?? p.circuitOpen } : p);
+      return { plugins: { status: 'ready', data } };
+    });
+  }, [workspace, pluginId]);
+
+  const runDoctor = useCallback(async () => {
     if (doctorInFlightRef.current) return;
     doctorInFlightRef.current = true;
     setBusy('doctor');
-    setDoctorRaw('');
     setDoctorError('');
     setActiveTab('doctor');
     try {
-      const res = (report ?? await pluginsBridge.doctor(projectRoot, pluginId)) as {
-        checks?: DoctorCheck[];
-        circuitOpen?: boolean;
-      } | DoctorCheck[];
-      if (Array.isArray(res)) {
-        setDoctorChecks(res);
-        setDoctorRaw('');
-      } else if (res && Array.isArray(res.checks)) {
-        setReportedCircuit(res.circuitOpen);
-        setDoctorChecks(res.checks);
-        setDoctorRaw('');
-      } else {
-        setDoctorChecks(null);
-        setDoctorRaw(typeof res === 'string' ? res : JSON.stringify(res, null, 2));
-      }
-      setActiveTab('doctor');
+      showReport(await pluginsBridge.doctor(projectRoot, pluginId));
     } catch (err) {
       setDoctorChecks(null);
       const snapshot = await pluginsBridge.list(projectRoot);
@@ -147,7 +147,35 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
       doctorInFlightRef.current = false;
       setBusy(null);
     }
-  }, [pluginId, projectRoot]);
+  }, [pluginId, projectRoot, showReport]);
+
+  const toggle = async () => {
+    if (!item) return;
+    setBusy(item.enabled ? 'disable' : 'enable');
+    setActiveTab('doctor');
+    setDoctorError('');
+    setDoctorChecks(null);
+    try {
+      const { report, warning } = await pluginsBridge.setEnabled(projectRoot, pluginId, !item.enabled);
+      if (item.enabled) {
+        setReportedCircuit(undefined);
+        checkedRevision.current = undefined;
+        toast.success('已停用插件');
+      } else {
+        checkedRevision.current = runtimeRevision;
+        if (report) showReport(report);
+        else await runDoctor(); // Older daemons return only the saved switch.
+        if (warning) toast.warning(warning);
+        else if (report?.status === 'pass' && !report.circuitOpen) toast.success('插件已启用，依赖检查通过');
+      }
+    } catch (err) {
+      setDoctorError(err instanceof Error ? err.message : String(err));
+      checkedRevision.current = undefined;
+    } finally {
+      await refresh();
+      setBusy(null);
+    }
+  };
 
   const loadConfig = useCallback(async () => {
     setBusy('config');
@@ -213,22 +241,23 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
     } catch (err) {
       toast.error(`${label}失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      // The workspace toggle can succeed even if the subsequent Harness sync fails.
       await refresh();
       setBusy(null);
     }
   };
 
-  // Auto-load doctor checks when entering a plugin detail page
+  // Consume the enable report once. Opening an enabled detail or completing
+  // an installation still needs a fresh probe, even after navigating away.
   useEffect(() => {
-    if (installing) return;
+    if (item?.enabled === false && !enabling) checkedRevision.current = undefined;
+    if (!item?.enabled || installing || checkedRevision.current === runtimeRevision) return;
+    checkedRevision.current = runtimeRevision;
     setDoctorChecks(null);
-    setDoctorRaw('');
-    setConfigLoaded(false);
-    setLogRows(null);
-    setLogsText('');
-    void runDoctor();
-  }, [pluginId, runDoctor, runtimeRevision, installing]);
+    const report = firstReport.current;
+    firstReport.current = undefined;
+    if (report) showReport(report);
+    else void runDoctor();
+  }, [item?.enabled, runDoctor, showReport, runtimeRevision, installing, enabling]);
 
   const schemaMap = new Map((item?.configSchema ?? []).map((f) => [f.key, f]));
   const configKeys = Array.from(
@@ -248,7 +277,10 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
                 : <h1 className="text-lg font-semibold tracking-tight">{item?.name ?? pluginId}</h1>}
               {item?.version && <Badge tone="neutral">{graph && '插件 '}v{item.version}</Badge>}
               {sentry && <Badge>全局配置</Badge>}
-              {tripped ? <Badge tone="danger">已熔断</Badge> : !graph && item && (
+              {tripped ? <Badge tone="danger">已熔断</Badge>
+                : enabling || busy === 'doctor' ? <Badge>检查中</Badge>
+                : item?.enabled && (failed.length > 0 || doctorError) ? <Badge tone="warning">已启用 · 未就绪</Badge>
+                : !graph && item && (
                 <Badge tone={item.enabled ? 'ok' : 'neutral'}>{item.enabled ? '已启用' : '已停用'}</Badge>
               )}
             </div>
@@ -263,13 +295,9 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
             variant={item?.enabled ? 'outline' : 'primary'}
             size="sm"
             disabled={!item || busy !== null || installing}
-            onClick={() =>
-              void runLifecycle(item?.enabled ? '停用插件' : '启用插件', () =>
-                pluginsBridge.setEnabled(projectRoot, pluginId, !item?.enabled),
-              )
-            }
+            onClick={() => void toggle()}
           >
-            {item?.enabled ? '停用' : '启用'}
+            {enabling ? '正在检查依赖…' : item?.enabled ? '停用' : '启用'}
           </Button>}
           {!graph && !tripped && item?.enabled && <Button
             variant="outline"
@@ -339,13 +367,25 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
           <Button size="sm" disabled={busy !== null || installing} onClick={() =>
             void runLifecycle('解除熔断', async () => {
               const { passed, report } = await pluginsBridge.recover(projectRoot, pluginId);
-              await runDoctor(report);
+              if (report) showReport(report as PluginDoctorResult);
+              else await runDoctor();
               return passed;
             })
           }>解除熔断并自检</Button>
         </Card>
       )}
-      {(needsRuntime || installing) && <PluginRuntimeSetup id={pluginId} checking={busy === 'doctor'} />}
+      {item?.enabled && !tripped && !installing && !busy && failed.length > 0 && (
+        <div role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-xs">
+          <p className="font-medium">还需处理 {failed.map(c => c.label || c.key).join('、')}</p>
+          <p className="mt-1 text-[var(--fg-muted)]">
+            {needsRuntime ? '点击下方「一键安装运行环境」，安装完成后会自动复查。'
+              : pilotMissing ? '点击上方「一键安装 qpilot」，安装完成后会自动复查。'
+              : pluginId === 'quiteer-plugin-feishu-tables' ? '在下方扫码登录，首次登录会自动安装飞书 CLI。'
+              : failed[0].detail || '请查看下方检查结果。'}
+          </p>
+        </div>
+      )}
+      {(needsRuntime || installing) && <PluginRuntimeSetup id={pluginId} checking={busy !== null} />}
       {graphReady && item?.enabled && projectRoot && (pluginId === 'graphify'
         ? <GraphifyPanel projectRoot={projectRoot} />
         : <CodeGraphPanel projectRoot={projectRoot} />)}
@@ -355,7 +395,7 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
         <Button
           variant={activeTab === 'doctor' ? 'primary' : 'outline'}
           size="sm"
-          disabled={busy === 'doctor' || installing}
+          disabled={busy !== null || installing}
           onClick={() => void runDoctor()}
         >
           {busy === 'doctor' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Stethoscope className="h-3.5 w-3.5" />}
@@ -364,7 +404,7 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
         <Button
           variant={activeTab === 'config' ? 'primary' : 'outline'}
           size="sm"
-          disabled={busy === 'config' || installing}
+          disabled={busy !== null || installing}
           onClick={() => void loadConfig()}
         >
           {busy === 'config' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <SlidersHorizontal className="h-3.5 w-3.5" />}
@@ -373,7 +413,7 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
         <Button
           variant={activeTab === 'logs' ? 'primary' : 'outline'}
           size="sm"
-          disabled={busy === 'logs' || installing}
+          disabled={busy !== null || installing}
           onClick={() => void loadLogs()}
         >
           {busy === 'logs' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Terminal className="h-3.5 w-3.5" />}
@@ -385,7 +425,7 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
       {activeTab === 'doctor' && (
         <Card className="space-y-2.5 p-4">
           <div className="text-sm font-semibold">健康自检结果</div>
-          {busy === 'doctor' && <StateBanner kind="loading" message="正在运行插件自检…" />}
+          {(busy === 'doctor' || enabling) && <StateBanner kind="loading" message="正在检查运行依赖与连接状态…" />}
           {doctorError ? <StateBanner kind="error" message={doctorError} /> : doctorChecks && doctorChecks.length > 0 ? (
             <div className="space-y-2">
               {doctorChecks.map((c, idx) => (
@@ -415,19 +455,15 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
                 </div>
               ))}
             </div>
-          ) : doctorRaw ? (
-            <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-[var(--surface)] p-3 font-mono text-xs">
-              {doctorRaw}
-            </pre>
-          ) : (
-            busy !== 'doctor' && <StateBanner kind="empty" message="点击「Doctor 自检」检查运行依赖与连接状态" />
+          ) : !busy && !item?.enabled && (
+            <StateBanner kind="empty" message="启用时会自动检查依赖，点击安装后才会下载组件。" />
           )}
         </Card>
       )}
 
       {activeTab === 'doctor' && ready && pluginId === 'dbhub' && <DatabasePage />}
       {activeTab === 'doctor' && ready && sentry && <SentryPage />}
-      {activeTab === 'doctor' && item?.enabled && !tripped && pluginId === 'quiteer-plugin-feishu-tables' && <FeishuPage />}
+      {activeTab === 'doctor' && item?.enabled && !tripped && pluginId === 'quiteer-plugin-feishu-tables' && <FeishuPage onConnected={() => void runDoctor()} />}
 
       {/* Tab Content: Editable Config Form */}
       {activeTab === 'config' && (

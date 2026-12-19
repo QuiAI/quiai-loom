@@ -2,11 +2,17 @@
 
 先在项目根目录运行 `shadow-check status --project . --json`，确认 `ok: true`、`result.projectRoot` 和 `result.runtimePath`。部分插件命令会尝试启动 daemon，排查离线问题时应先记录原始状态。
 
-## 手动体检会改哪些开关
+## 启用时自动检查依赖
 
-在「插件市场」点「体检已启用插件」或在详情里点「重新体检」时，确认缺少必需组件或必填配置的已启用插件会自动停用。先核对「管理范围」。全局只修改默认开关，工作区只修改所选目录的开关。配置、授权和缓存会保留。补齐后可重新体检，再手动启用。
+在插件详情页启用、切换图谱引擎或使用角色向导时，Loom 会自动检查当前插件的运行组件和配置。缺少必需项时，开关保持启用，详情页显示「已启用 · 未就绪」。批量启用时可在向导里逐项处理。
 
-例如，缺少 Sentry 的组织标识，或找不到任何可用的 Web / Electron 验证组件，都可能触发停用。浏览器未打开、网络超时、暂时无法验证权限和普通提醒不会触发。刷新插件列表和后台检查也不会改开关。
+- Context7、DBHub、Web / Electron 验收、Graphify 和 CodeGraph 缺少运行组件时，点击「一键安装运行环境」。Quiteer Pilot 提供「一键安装 qpilot」。
+- 飞书首次扫码登录时会安装 CLI。Flutter / Dart 需要本机 SDK，已有 SDK 时可在「插件配置」中填写路径。账号授权、数据库地址和 Sentry 配置需要单独完成。
+- 启用本身不会下载组件。安装完成后会自动复查。需要再次检查时可点「Doctor 自检」。
+
+命令行运行 `shadow-check plugin enable context7 --project . --json` 后，查看 `result.enabled` 确认开关状态，查看 `result.doctor.status` 和 `result.doctor.checks` 确认各项依赖。若缺少 Context7 MCP，可运行 `shadow-check plugin resources install context7 --json`，再运行 `shadow-check plugin doctor context7 --project . --json`。
+
+## 按需停用缺少必需项的插件
 
 CLI 默认只体检。要在确认缺少必需项时一起停用，显式加 `--disable-missing`。例如在全局范围检查 Sentry。
 

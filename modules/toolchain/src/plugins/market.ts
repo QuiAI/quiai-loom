@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   globalPluginMode, isPluginId, parseLoomPluginManifest, PluginDoctorError, PluginError, PluginRuntimeManager,
 } from '@shadow/protocol';
-import type { PluginCommandName, PluginCommandResult, PluginDoctorCheck, PluginInvocation, PluginRuntimeAdapter, PluginRuntimeContext } from '@shadow/protocol';
+import type { PluginCommandName, PluginCommandResult, PluginDoctorCheck, PluginDoctorResult, PluginInvocation, PluginRuntimeAdapter, PluginRuntimeContext } from '@shadow/protocol';
 import { migrateFeishuCache } from '../../runtime/task-archive-paths.mjs';
 import type { ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { doctorFeishu, FEISHU_MANIFEST, FEISHU_PLUGIN_ID, runFeishuCommand } from './feishu-adapter.js';
@@ -143,7 +143,7 @@ export class PluginMarket {
   private readonly descriptorsOnly = new Set<string>();
 
   constructor(private readonly workspace: ShadowWorkspace, private readonly configRoot = path.join(os.homedir(), '.config', 'quiteer-loom'),
-    frontend?: { forceDefault?: boolean; doctor: () => PluginDoctorCheck[] },
+    private readonly frontend?: { forceDefault?: boolean; doctor: () => PluginDoctorCheck[]; onEnable?: () => Promise<void> },
     onInvocation?: (event: PluginInvocation) => void) {
     this.storage = marketStorage(workspace, configRoot);
     this.runtime = new PluginRuntimeManager(this.storage, { onInvocation });
@@ -409,14 +409,35 @@ export class PluginMarket {
     }
     const enabled = result.enabled ?? null;
     const applied = { workspaceUpdated: true, enabled };
+    // Enabling commits the switch. A missing prerequisite is a completed
+    // inspection, not a reason to roll back the switch or skip Harness sync.
+    let doctor: PluginDoctorResult | undefined;
+    let syncError: ReturnType<typeof pluginFailure> | undefined;
+    let harnessSync: 'completed' | 'not_required' | 'failed';
     try {
-      const harnessSync = await this.syncHarness();
-      return { ok: true, result, toggle: { ...applied, harnessSync } };
+      harnessSync = await this.syncHarness();
     } catch (error) {
-      const failure = pluginFailure(error);
-      return { ...failure, toggle: { ...applied, harnessSync: 'failed' },
-        message: `工作区已${enabled ? '启用' : '停用'}插件 ${id}，Harness 同步失败：${failure.message}` };
+      harnessSync = 'failed';
+      syncError = pluginFailure(error);
     }
+    const toggle = { ...applied, harnessSync };
+    if (enabled) {
+      try {
+        if (id === FRONTEND_LINT_ID || id === FRONTEND_TYPECHECK_ID) await this.frontend?.onEnable?.();
+        doctor = await this.runtime.doctor(id);
+      } catch (error) {
+        if (error instanceof PluginDoctorError) doctor = error.doctor;
+        else if (!syncError) {
+          const failure = pluginFailure(error);
+          return { ...failure, toggle, message: `插件已启用，依赖检查未完成。${failure.message}` };
+        }
+      }
+    }
+    if (syncError) {
+      return { ...syncError, toggle, doctor,
+        message: `工作区已${enabled ? '启用' : '停用'}插件 ${id}，Harness 同步失败：${syncError.message}` };
+    }
+    return { ok: true, result: doctor ? { ...result, doctor } : result, toggle };
   }
 
   private async syncHarness(): Promise<'completed' | 'not_required'> {

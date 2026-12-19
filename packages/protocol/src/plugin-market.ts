@@ -206,7 +206,7 @@ export interface PluginCommands {
   }>;
   plugin_schema: PluginCommand<ById & { caller?: 'mcp'; agent?: import('./protocol.js').AgentCaller; objectType?: string; pattern?: string }, { results: Record<string, string>[]; truncated: boolean }>;
   plugin_doctor: PluginCommand<ById & { disableMissing?: boolean }, PluginDoctorResult>;
-  plugin_enable: PluginCommand<ById & { switchConflicts?: boolean }, PluginRuntimeState>;
+  plugin_enable: PluginCommand<ById & { switchConflicts?: boolean }, PluginRuntimeState & { doctor: PluginDoctorResult }>;
   plugin_disable: PluginCommand<ById, PluginRuntimeState>;
   plugin_inherit: PluginCommand<ById, PluginRuntimeState>;
   plugin_config_get: PluginCommand<ById, PluginConfigResult>;

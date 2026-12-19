@@ -65,6 +65,29 @@ function globalFixture(t: TestContext) {
   return { ...f, global, local, service };
 }
 
+test('enable checks the new configuration once and returns missing dependencies without disabling', async t => {
+  const { workspace, config } = fixture(t);
+  const market = new PluginMarket(workspace, config);
+  let calls = 0;
+  market.runtime.register(manifest, { doctor: async () => {
+    calls++;
+    assert.equal(market.runtime.enabled('fixture'), true);
+    return [{ key: 'binary', label: 'Tool', status: 'fail', missingRequired: 'component' }];
+  } });
+  const command = (command: string) => market.command({ command, id: 'fixture' });
+  await command('plugin_disable');
+  assert.equal(calls, 0);
+  const enabled = await command('plugin_enable');
+  assert.ok(enabled.ok && 'doctor' in enabled.result);
+  assert.equal(enabled.result.doctor.status, 'fail');
+  assert.equal(enabled.result.doctor.checks[0].missingRequired, 'component');
+  assert.equal(market.runtime.enabled('fixture'), true);
+  assert.equal(market.runtime.state('fixture').consecutiveFailures, 0);
+  assert.equal(calls, 1);
+  await command('plugin_disable');
+  assert.equal(calls, 1);
+});
+
 test('global plugin defaults apply live, legacy workspace switches win and inherit preserves local secrets', async t => {
   const { global, local, config, workspace } = globalFixture(t);
   const id = 'context7';

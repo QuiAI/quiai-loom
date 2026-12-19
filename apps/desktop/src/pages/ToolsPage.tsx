@@ -92,8 +92,8 @@ export function ToolsPage() {
                   <span className="truncate text-sm font-medium">{p.name}</span>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {p.category && <Badge>{p.category}</Badge>}
-                    <Badge tone={p.enabled && p.circuitOpen ? 'danger' : p.conflict ? 'warning' : p.enabled ? 'ok' : 'neutral'}>
-                      {p.enabled && p.circuitOpen ? '已熔断' : p.conflict ? '待选择' : p.engineName ?? (p.enabled ? '已启用' : '已停用')}
+                    <Badge tone={p.enabled && p.circuitOpen ? 'danger' : p.conflict || (p.enabled && p.doctorStatus === 'fail') ? 'warning' : p.enabled ? 'ok' : 'neutral'}>
+                      {p.enabled && p.circuitOpen ? '已熔断' : p.conflict ? '待选择' : p.enabled && p.doctorStatus === 'fail' ? '未就绪' : p.engineName ?? (p.enabled ? '已启用' : '已停用')}
                     </Badge>
                   </div>
                 </div>
@@ -107,7 +107,7 @@ export function ToolsPage() {
       {plugins.status === 'loading' && <StateBanner kind="loading" message="读取插件市场..." />}
       {plugins.status === 'empty' && <StateBanner kind="empty" message={plugins.message ?? '暂无可用插件'} />}
       {plugins.status === 'error' && <StateBanner kind="error" message={`插件读取失败：${plugins.error}`} />}
-      <OnboardingModal open={wizardOpen} onClose={() => setWizardOpen(false)} />
+      {wizardOpen && <OnboardingModal key={projectRoot} onClose={() => setWizardOpen(false)} />}
     </div>
   );
 }

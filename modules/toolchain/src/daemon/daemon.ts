@@ -139,6 +139,7 @@ export class ShadowToolchainDaemon {
     return this.pluginMarket ??= new PluginMarket(this.workspace, undefined, {
       forceDefault: this.options.enableLint === true || this.options.enableTypecheck === true ||
         Boolean(this.options.oxlintBinary || this.options.ts7Binary || this.options.vueTscBinary),
+      onEnable: () => this.restartFrontendDiagnostics(),
       doctor: () => this.frontendDiagnostics?.doctor() ?? [{
         key: 'runtime', label: 'Frontend diagnostics', status: this.frontendError && this.frontendError !== 'Frontend diagnostics circuit is open.' ? 'fail' : 'warn',
         detail: this.frontendError ?? 'Frontend diagnostics are disabled for this workspace.',
@@ -237,6 +238,13 @@ export class ShadowToolchainDaemon {
     this.workspace.clearPid();
     await this.unlock?.();
     this.unlock = undefined;
+  }
+
+  private async restartFrontendDiagnostics(): Promise<void> {
+    this.frontendDiagnostics?.stop();
+    this.frontendDiagnostics = undefined;
+    if (this.running) await this.startFrontendDiagnostics();
+    await this.syncFrontendWatcher();
   }
 
   private async startFrontendDiagnostics(): Promise<void> {
@@ -369,11 +377,10 @@ export class ShadowToolchainDaemon {
             this.frontendDiagnostics = undefined;
           }
           const result = await this.market.command(raw);
-          if (result.ok || result.toggle?.workspaceUpdated || command === 'plugin_cache_clear') {
-            this.frontendDiagnostics?.stop();
-            this.frontendDiagnostics = undefined;
-            if (this.running) await this.startFrontendDiagnostics();
-            await this.syncFrontendWatcher();
+          // The enable hook already restarted the engines before inspecting them.
+          const restarted = result.toggle?.workspaceUpdated && result.toggle.enabled;
+          if (!restarted && (result.ok || result.toggle?.workspaceUpdated || command === 'plugin_cache_clear')) {
+            await this.restartFrontendDiagnostics();
           }
           if (result.ok && this.frontendError) {
             const failure = pluginFailure(new PluginError('PLUGIN_RUNTIME_UNAVAILABLE', this.frontendError));

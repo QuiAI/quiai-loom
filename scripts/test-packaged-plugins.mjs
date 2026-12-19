@@ -46,7 +46,10 @@ try {
   const status = () => plugin('status').plugins;
   assert.ok(status().every(p => !p.consecutiveFailures));
   const pilot = 'quiteer-pilot';
-  plugin('enable', pilot);
+  const enabled = plugin('enable', pilot);
+  assert.equal(enabled.enabled, true);
+  assert.ok(enabled.doctor.checks.some(check => check.key === 'qpilot-binary'));
+  assert.equal(plugin('list').find(p => p.manifest.id === pilot).doctor.status, enabled.doctor.status);
   const counter = path.join(home, '.config/quiteer-loom/plugin-settings', path.basename(path.dirname(path.dirname(
     status().find(p => p.id === pilot).cachePath))), pilot + '.failures');
   fs.writeFileSync(counter, '3');

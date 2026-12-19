@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import type { PluginDoctorResult } from '@shadow/protocol';
+import { needsManagedRuntime, PluginRuntimeSetup } from '@/components/PluginRuntimeSetup';
 import { Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { pluginsBridge } from '@/bridge/plugins';
@@ -10,50 +13,99 @@ import { useAppStore } from '@/stores/useAppStore';
 const ROLE_PRESETS = [
   { id: 'general-product', label: '通用办公 / 产品', desc: '聚焦飞书多维表格、飞书任务与蓝湖原型同步', plugins: ['quiteer-plugin-feishu-tables', 'lanhu-design'] },
   { id: 'qa-verify', label: '测试验收', desc: '飞书、蓝湖、Web/Electron 验收与端口雷达', plugins: ['quiteer-plugin-feishu-tables', 'lanhu-design', 'web-electron-verify', 'port-radar'] },
-  { id: 'frontend', label: '前端开发', desc: '前端诊断、端口雷达、Git 安全、AI 接入、Context7、蓝湖、Sentry', plugins: ['frontend-diagnostics', 'port-radar', 'git-safety', 'ai-harness', 'context7', 'lanhu-design', 'sentry-observability'] },
-  { id: 'backend-fullstack', label: '后端 / 全栈', desc: '全栈诊断、DBHub、Sentry。图谱引擎可在「代码图谱」中选择。', plugins: ['frontend-diagnostics', 'dbhub', 'port-radar', 'git-safety', 'ai-harness', 'context7', 'sentry-observability'] },
+  { id: 'frontend', label: '前端开发', desc: '前端诊断、端口雷达、Git 安全、AI 接入、Context7、蓝湖、Sentry（全局）', plugins: ['frontend-lint', 'frontend-typecheck', 'port-radar', 'git-safety', 'ai-harness', 'context7', 'lanhu-design', 'sentry-observability'] },
+  { id: 'backend-fullstack', label: '后端 / 全栈', desc: '全栈诊断、DBHub、Sentry（全局）。图谱引擎可在「代码图谱」中选择。', plugins: ['frontend-lint', 'frontend-typecheck', 'dbhub', 'port-radar', 'git-safety', 'ai-harness', 'context7', 'sentry-observability'] },
   { id: 'client-cross', label: '跨端客户端', desc: 'Flutter/Dart + Web/Electron + 端口雷达 + Git 安全 + AI 接入', plugins: ['flutter-dart', 'web-electron-verify', 'port-radar', 'git-safety', 'ai-harness'] },
 ];
 
-export function OnboardingModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+interface Outcome {
+  id: string;
+  name: string;
+  report?: PluginDoctorResult;
+  warning?: string;
+}
+
+function needsAttention({ warning, report }: Outcome) {
+  return !!warning || !report || report.circuitOpen || report.checks.some(c => c.status === 'fail');
+}
+
+export function OnboardingModal({ onClose }: { onClose: () => void }) {
   const { projectRoot, plugins, refreshPlugins } = useAppStore();
   const [selected, setSelected] = useState('frontend');
-  const [applying, setApplying] = useState(false);
-
-  const registered = new Set(plugins.status === 'ready' ? plugins.data.map((p) => p.id) : []);
+  const [checking, setChecking] = useState('');
+  const [results, setResults] = useState<Outcome[]>([]);
   const preset = ROLE_PRESETS.find((r) => r.id === selected) ?? ROLE_PRESETS[0];
+  const issues = results.filter(needsAttention);
+  const scope = (id: string) => id === 'sentry-observability' ? '' : projectRoot;
+
+  async function recheck(id: string) {
+    try {
+      const report = await pluginsBridge.doctor(scope(id), id);
+      setResults(rows => rows.map(row => row.id === id ? { ...row, report } : row));
+    } catch (error) {
+      setResults(rows => rows.map(row => row.id === id
+        ? { ...row, report: undefined, warning: '安装后复查失败，' + String(error) } : row));
+    }
+    if (useAppStore.getState().projectRoot === projectRoot) await refreshPlugins();
+  }
 
   const handleApply = async () => {
-    if (!projectRoot) {
-      toast.error('请先选择工作区');
-      return;
-    }
-    setApplying(true);
-    let ok = 0;
-    try {
-      for (const pid of preset.plugins) {
-        if (registered.size > 0 && !registered.has(pid)) continue;
-        await pluginsBridge.setEnabled(projectRoot, pid, true).catch(() => undefined);
-        ok++;
+    if (!projectRoot || plugins.status !== 'ready' || checking) return;
+    const rows: Outcome[] = [];
+    for (const id of preset.plugins) {
+      if (useAppStore.getState().projectRoot !== projectRoot) return;
+      const plugin = plugins.data.find(p => p.id === id);
+      const name = plugin?.name ?? id;
+      setChecking(name);
+      try {
+        if (!plugin) throw new Error('插件未注册');
+        const { report, warning } = await pluginsBridge.setEnabled(scope(id), id, true);
+        rows.push({ id, name, warning, report: report ?? await pluginsBridge.doctor(scope(id), id) });
+      } catch (err) {
+        rows.push({ id, name, warning: err instanceof Error ? err.message : String(err) });
       }
-      await refreshPlugins();
-      toast.success(`已按「${preset.label}」启用 ${ok} 个推荐插件`);
+      setResults([...rows]);
+    }
+    await refreshPlugins();
+    setChecking('');
+    if (!rows.some(needsAttention)) {
+      toast.success(`已按「${preset.label}」启用 ${rows.length} 个插件，依赖检查完成`);
       onClose();
-    } finally {
-      setApplying(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && !applying && onClose()}>
-      <DialogContent className="max-w-lg">
+    <Dialog open onOpenChange={next => !next && !checking && onClose()}>
+      <DialogContent className="max-w-lg" hideClose={!!checking}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Sparkles className="h-4 w-4" />
             按角色一键装配插件
           </DialogTitle>
         </DialogHeader>
-        <div className="space-y-2">
+        {checking || results.length ? (
+          <div className="max-h-[65vh] space-y-3 overflow-auto" aria-live="polite">
+            <p className="text-xs text-[var(--fg-muted)]">
+              {checking ? `正在启用并检查「${checking}」…` : `共 ${results.length} 项，${issues.length} 项需要处理`}
+            </p>
+            {issues.map(({ id, name, report, warning }) => (
+              <div key={id} className="space-y-2 rounded-lg border border-[var(--border)] p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <strong>{name}</strong>
+                  {!checking && <Link className="underline" to={'/tools/' + id} onClick={onClose}>查看详情与配置</Link>}
+                </div>
+                {warning && <p className="text-[var(--danger-fg)]">{warning}</p>}
+                {report?.circuitOpen && <p>已熔断，请在详情页解除熔断。</p>}
+                {report?.checks.filter(c => c.status === 'fail').map(c => (
+                  <p key={c.key} className="text-[var(--fg-muted)]">{c.detail || c.label || c.key}</p>
+                ))}
+                {report && needsManagedRuntime(id, report.checks) && (
+                  <PluginRuntimeSetup id={id} checking={!!checking} onInstalled={() => recheck(id)} />
+                )}
+              </div>
+            ))}
+          </div>
+        ) : <div className="space-y-2">
           {ROLE_PRESETS.map((r) => (
             <button
               key={r.id}
@@ -70,12 +122,13 @@ export function OnboardingModal({ open, onClose }: { open: boolean; onClose: () 
               <p className="mt-1 text-[var(--fg-muted)]">{r.desc}</p>
             </button>
           ))}
-        </div>
+        </div>}
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={applying}>取消</Button>
-          <Button variant="primary" onClick={() => void handleApply()} disabled={applying || !projectRoot}>
-            {applying ? '装配中…' : '一键启用所选方案'}
-          </Button>
+          <Button variant="outline" onClick={onClose} disabled={!!checking}>{results.length ? '完成' : '取消'}</Button>
+          {!results.length && <Button variant="primary" onClick={() => void handleApply()}
+            disabled={!!checking || !projectRoot || plugins.status !== 'ready'}>
+            {checking ? '检查中…' : '一键启用所选方案'}
+          </Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

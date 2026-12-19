@@ -47,7 +47,7 @@ function displayValue(value: unknown): string {
   return String(value);
 }
 
-export function FeishuPage() {
+export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
   const { projectRoot } = useAppStore();
   const [session, setSession] = useState<FeishuSessionState>({ loggedIn: false });
   const [loadingSession, setLoadingSession] = useState(false);
@@ -117,6 +117,7 @@ export function FeishuPage() {
         }),
       });
       setSession(res);
+      if (res.loggedIn) onConnected?.();
       setAuthProgress({ stage: '', qr: '', url: '', message: '' });
       toast.success(`飞书已连接${res.userName ? `：${res.userName}` : ''}`);
     } catch (err) {
@@ -323,7 +324,7 @@ export function FeishuPage() {
               )}
               <Button variant="primary" size="sm" disabled={loginBusy} onClick={() => void handleQrLogin('lark-cli')}>
                 {loginBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />}
-                {loginBusy ? '等待扫码授权…' : '飞书扫码登录'}
+                {loginBusy ? '等待扫码授权…' : session.cliInstalled ? '飞书扫码登录' : '一键安装飞书 CLI 并扫码登录'}
               </Button>
             </div>
           )}

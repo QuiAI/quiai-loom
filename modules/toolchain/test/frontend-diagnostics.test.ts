@@ -151,7 +151,11 @@ test('frontend plugin recommends a detected project, switches real IPC diagnosti
     await plugin('cache_clear');
     assert.equal(fs.existsSync(path.join(running.cachePath, '.oxlintrc.json')), false);
 
-    await plugin('enable');
+    const enabled = await plugin<{ doctor: { checks: { key: string; status: string; detail?: string }[] } }>('enable');
+    // The initial scan may still be running, but the previous disabled engine must never be reported.
+    const lint = enabled.doctor.checks.find(check => check.key === 'lint');
+    assert.ok(lint?.status === 'pass' || (lint?.status === 'warn' && lint.detail === 'running'),
+      JSON.stringify(enabled.doctor));
     await plugin('disable');
     assert.equal((await ipc.health()).engines.lint.status, 'disabled');
     await plugin('enable');
