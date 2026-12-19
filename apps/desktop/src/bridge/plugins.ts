@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import type { AsyncState } from './types';
 
 function errText(err: unknown): string {
@@ -46,7 +46,22 @@ function unwrapResult(raw: unknown): Record<string, unknown> {
   return obj;
 }
 
+export interface ResourceProgress {
+  stage: 'download' | 'extract' | 'verify' | 'dependencies' | 'probe';
+  percent?: number;
+  part?: number;
+  parts?: number;
+}
+
 export const pluginsBridge = {
+  async resources(action: 'status' | 'install' | 'cancel', id?: string, onProgress?: (event: ResourceProgress) => void) {
+    const progress = onProgress ? new Channel<string>(line => onProgress(JSON.parse(line))) : null;
+    const raw = await invoke<string>('plugin_resources', { action, id, progress });
+    const result = unwrapResult(JSON.parse(raw));
+    if (!Array.isArray(result.items)) throw new Error('运行组件状态返回异常。');
+    return result.items as Array<{ id: string; target: string; available?: string; version?: string }>;
+  },
+
   async list(projectRoot: string): Promise<AsyncState<MarketplacePlugin[]>> {
     try {
       const raw = await invoke<unknown>('plugin_list', { projectRoot });

@@ -25,7 +25,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
     let wake;
     window.activity = next => { calls = next; revision++; wake?.(); };
     const ok = result => JSON.stringify({ ok: true, result });
-    window.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => {
+    window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, args) => {
       if (cmd === 'db_get_all_settings') return JSON.parse(localStorage.getItem('settings') || '{}');
       if (cmd === 'db_set_setting') {
         const settings = JSON.parse(localStorage.getItem('settings') || '{}');
@@ -47,6 +47,30 @@ test('exclusive graph engines, independent services, scoped library and live-onl
         }
         localStorage.setItem(args.id, cmd === 'plugin_enable' ? 'on' : 'off');
         return { ok: true };
+      }
+      if (cmd === 'plugin_doctor' && ['graphify', 'codegraph'].includes(args.id)) {
+        const keys = args.id === 'graphify' ? ['python', 'graphify'] : ['codegraph', 'git'];
+        const checks = keys.map(key => ({ key, label: key,
+          status: args.id === 'graphify' && !localStorage.graphReady || key === 'git' && window.noGit ? 'fail' : 'pass' }));
+        return checks.some(c => c.status === 'fail')
+          ? { ok: false, code: 'PLUGIN_DOCTOR_FAILED', doctor: { checks } } : { ok: true, result: { checks } };
+      }
+      if (cmd === 'plugin_resources') {
+        if (args.action === 'install') {
+          if (args.id !== 'graphify') throw new Error('unexpected install');
+          if (!window.attempted) { window.attempted = true; throw new Error('下载连接中断'); }
+          args.progress.onmessage(JSON.stringify({ stage: 'download', percent: 36 }));
+          await new Promise(resolve => { window.completeInstall = resolve; });
+          localStorage.graphReady = 'yes';
+        }
+        return JSON.stringify({ ok: true, items: [{ id: 'graphify', target: 'darwin-arm64', available: '0.9.129' }] });
+      }
+      if (cmd === 'plugin_data' && args.id === 'graphify') {
+        const action = args.input.args[0];
+        if (action === 'build') window.graphBuilt = true;
+        const result = action === 'god-nodes' ? [{ node: { id: 'init', source_file: 'app.ts' }, degree: 3 }]
+          : { nodes: 4, edges: 5, builtAt: window.graphBuilt ? '2026-12-01T01:00:00Z' : null };
+        return { ok: true, result: { ok: true, result } };
       }
       if (cmd === 'plugin_data' && args.id === 'codegraph') {
         const [action, symbol] = args.input.args;
@@ -162,12 +186,32 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   await page.evaluate(() => { window.graphBusy = false; });
   await engine('Graphify').click();
   await selected('Graphify');
-  await page.getByText(/shadow-check plugin run graphify build/).waitFor();
+  await button('一键安装运行环境').waitFor();
+  assert.equal(await button('重启').count(), 0);
+  assert.equal(await button('构建 / 更新图谱').count(), 0);
+  await button('一键安装运行环境').click();
+  await page.getByText('下载连接中断').waitFor();
+  await button('重试安装').click();
+  await page.getByText('正在下载运行组件 · 36%').waitFor();
+  await page.evaluate(() => window.completeInstall());
+  await page.getByText('运行环境已就绪').waitFor();
+  await button('查看关键节点').click();
+  await page.getByText('当前工作区还没有图谱，请先构建图谱。').waitFor();
+  await button('构建 / 更新图谱').click();
+  await page.getByText(/4 个节点 · 5 条关系/).waitFor();
+  await button('查看关键节点').click();
+  await page.getByText('3 条连接').waitFor();
   assert.equal(await button('全量建图').count(), 0);
   await page.goto(base + '/tools/graphify');
   await page.reload();
   await selected('Graphify');
+  await page.evaluate(() => { window.noGit = true; });
   await engine('CodeGraph CLI').click();
+  await page.getByText('git', { exact: true }).waitFor();
+  assert.equal(await button('一键安装运行环境').count(), 0);
+  assert.equal(await button('全量建图').count(), 0);
+  await page.evaluate(() => { window.noGit = false; });
+  await button('Doctor 自检').click();
   await button('全量建图').waitFor();
   await engine('关闭图谱').click();
   await selected('关闭图谱');

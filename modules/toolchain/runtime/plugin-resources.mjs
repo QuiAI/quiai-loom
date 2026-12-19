@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const resourceIds = ['dbhub', 'context7', 'web-electron-verify', 'graphify'];
+export const resourceIds = ['dbhub', 'context7', 'web-electron-verify', 'graphify', 'codegraph'];
 export const platformKey = process.platform + '-' + process.arch;
 export const resourceBase = () => path.join(os.homedir(), '.config', 'quiteer-loom', 'tools', 'plugin-resources');
 export const validDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);

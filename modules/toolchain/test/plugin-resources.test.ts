@@ -252,3 +252,26 @@ test('cancel interrupts a stalled download, cleans up and allows retry from anot
   remote.download = original;
   assert.equal(status(await run('install', id)).version, first.asset.version);
 });
+
+test('all desktop release platforms advertise both engines without network access', async () => {
+  for (const target of ['darwin-arm64', 'darwin-x64', 'win32-x64', 'linux-x64']) {
+    const resources = resourceManager({ target, request: async () => { throw new Error('unexpected network'); } });
+    const list = await resources.run('status');
+    assert.equal(list.find(p => p.id === 'graphify')?.available, '0.9.129');
+    assert.equal(list.find(p => p.id === 'codegraph')?.available, '1.6.7');
+  }
+});
+
+test('pinned graph downloads reject corrupt archives before extraction and keep settings untouched', async t => {
+  const { base } = fixture(t);
+  for (const id of ['graphify', 'codegraph']) {
+    const stages: string[] = [];
+    const manager = resourceManager({ base, target: 'darwin-arm64', async request(url) {
+      assert.ok(url.startsWith(id === 'graphify' ? 'https://github.com/astral-sh/' : 'https://registry.npmjs.org/@colbymchenry/'));
+      return new Response('corrupt');
+    } });
+    await assert.rejects(manager.run('install', id, event => stages.push(event.stage)), /完整性校验失败/);
+    assert.ok(!stages.includes('extract'));
+    assert.deepEqual(fs.readdirSync(path.join(base, id)), []);
+  }
+});

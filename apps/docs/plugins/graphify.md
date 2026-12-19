@@ -12,15 +12,19 @@ description: 用 Graphify 在工作树外构建本地代码图谱，查询关联
 
 选择工作区，在「插件 → 代码图谱」中选择 Graphify。体检会优先查找已有的 Python 3.11.5 至 3.14、Graphify 0.9.129 和 Leiden 后端。
 
-缺少兼容环境时，Windows x64 用户可在「插件市场 → 下载组件」获取包含 Python、Graphify 和 Leiden 的运行组件。下载需要联网，后续可在「插件详情 → 运行组件」检查更新或回退。
+如果自检未通过，点击「一键安装运行环境」。Loom 会下载和校验独立的 Python、Graphify 和 Leiden，完成后自动自检。无需手动安装 Python、pip 或 uv。Windows x64 使用已签名清单中的整包，macOS 和 Linux 使用固定的 Python 发行包与经过哈希校验的 PyPI 二进制包。首次安装需要联网，失败后可重试。
+
+自检通过后，点击「构建 / 更新图谱」，完成后点击「查看关键节点」。可在「图谱状态」核对上次建图时间。
 
 同一用户的工作区共享运行组件。建图读取当前工作树，使用 `--code-only` 模式，输出保存在工作区的外置插件缓存中。
 
 ## 一步验证
 
-在目标项目根目录切换到 Graphify 并建图。
+CLI 用户可执行以下命令。已有兼容环境时可跳过第一行。
 
 ```sh
+shadow-check plugin resources install graphify --json
+shadow-check plugin doctor graphify --json
 shadow-check plugin enable graphify --switch --json
 shadow-check plugin run graphify build --json
 ```

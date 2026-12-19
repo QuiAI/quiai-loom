@@ -4,12 +4,13 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
+import { managedResourceRoot } from '../../../toolchain/runtime/plugin-resources.mjs';
 import path from 'node:path';
 
 const lockfile = createRequire(new URL('../../../toolchain/package.json', import.meta.url))('proper-lockfile');
 const version = '1.6.7';
-const shim = process.env.QUITEER_CODEGRAPH_CLI || path.join(os.homedir(), '.config', 'quiteer-loom',
-  'tools', 'codegraph', 'node_modules', '@colbymchenry', 'codegraph', 'npm-shim.js');
+const home = managedResourceRoot('codegraph') ?? path.join(os.homedir(), '.config', 'quiteer-loom', 'tools', 'codegraph');
+const shim = process.env.QUITEER_CODEGRAPH_CLI || path.join(home, 'node_modules', '@colbymchenry', 'codegraph', 'npm-shim.js');
 const cache = process.env.QUITEER_PLUGIN_CACHE_DIR;
 const env = {
   PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: cache, USERPROFILE: cache,
@@ -159,8 +160,8 @@ function main(args) {
       { key: 'codegraph', label: 'CodeGraph CLI', status: ok ? 'pass' : 'fail',
         detail: ok ? version : '需要匹配当前平台的 CodeGraph CLI 运行组件。',
         ...(!ok && { missingRequired: 'component', installCmd:
-          'npm install --ignore-scripts --prefix "$HOME/.config/quiteer-loom/tools/codegraph" @colbymchenry/codegraph@' + version }) },
-      { key: 'git', label: 'Git 工作区', status: git ? 'pass' : 'fail', detail: git ? '可读取文件清单' : '需要 Git 工作区' },
+          'shadow-check plugin resources install codegraph --json' }) },
+      { key: 'git', label: 'Git 工作区', status: git ? 'pass' : 'fail', detail: git ? '可读取文件清单' : '请确认已安装 Git，并选择具体的 Git 仓库目录。' },
     ];
   }
   const simple = ['build', 'sync', 'status'].includes(action);

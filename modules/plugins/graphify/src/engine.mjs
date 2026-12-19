@@ -98,7 +98,10 @@ export function pythonCandidates(env = process.env, managed = managedResourceRoo
       if (fs.existsSync(existing)) candidates.push([existing, []]);
     }
   }
-  if (managed) candidates.push([path.join(managed, 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3'), ['-s']]);
+  // Explicit overrides come first. Otherwise prefer the verified installation
+  // over PATH shims such as the macOS developer tools stub.
+  if (managed) candidates.splice(env.QUITEER_GRAPHIFY_PYTHON ? 1 : 0, 0,
+    [path.join(managed, 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3'), ['-s']]);
   return candidates;
 }
 
@@ -122,12 +125,12 @@ export async function diagnose(cwd, signal) {
       {
         key: 'python', label: 'Python', status: python?.supported ? 'pass' : 'fail', version: python?.python,
         ...(!inconclusive && !python && { missingRequired: 'component' }),
-        ...(!python?.supported && { detail: '未找到兼容的 Python 3.11.5–3.14，请下载 Graphify 运行资源。' }),
+        ...(!python?.supported && { detail: '未检测到可用的 Python 3.11.5–3.14。安装运行环境时会一并提供。' }),
       },
       {
         key: 'graphify', label: 'Graphify CLI (graphifyy)', status: graphify?.leiden ? 'pass' : 'fail', version: graphify?.graphify,
         ...(!inconclusive && python?.supported && !graphify && { missingRequired: 'component' }),
-        ...(!graphify?.leiden && { detail: '缺少 Graphify ' + PIN + ' 或 Leiden 组件，请在插件市场下载运行资源。' }),
+        ...(!graphify?.leiden && { detail: '缺少 Graphify ' + PIN + ' 或 Leiden 组件。' }),
       },
     ],
   };

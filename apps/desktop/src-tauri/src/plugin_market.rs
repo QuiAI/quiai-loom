@@ -63,7 +63,14 @@ async fn call(
             return unavailable(&message);
         }
         let endpoint = resolve_workspace_endpoint(&project_root, None);
-        send_ndjson_request_with_timeout(&endpoint.socket_path, &request.to_string(), 310_000)
+        let timeout = if request["params"]["id"] == "graphify"
+            && request["params"]["input"]["args"][0] == "build"
+        {
+            435_000
+        } else {
+            310_000
+        };
+        send_ndjson_request_with_timeout(&endpoint.socket_path, &request.to_string(), timeout)
             .map(|raw| decode_reply(&raw))
             .unwrap_or_else(|_| unavailable("插件请求未收到响应，请检查守护进程并核对操作结果"))
     })

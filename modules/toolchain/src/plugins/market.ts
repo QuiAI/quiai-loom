@@ -541,8 +541,12 @@ export class PluginMarket {
   }
 
   async desktopData(id: unknown, input: unknown) {
-    if (id === 'codegraph') {
+    if (id === 'codegraph' || id === 'graphify') {
       const args = (input as { args?: unknown } | null)?.args;
+      if (id === 'graphify' && (!Array.isArray(args) || args.length !== 1 ||
+        !['build', 'status', 'god-nodes'].includes(args[0]))) {
+        return pluginFailure(new PluginError('INVALID_PLUGIN_REQUEST', '不支持的 Graphify 操作。'));
+      }
       return this.command({ command: 'plugin_cli', id, args }, 'desktop');
     }
     if (id === 'quiteer-pilot') {

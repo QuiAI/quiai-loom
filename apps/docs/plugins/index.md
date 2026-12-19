@@ -30,11 +30,13 @@ description: 对照 Quiteer Loom 内置工作区插件的用途、依赖、权�
 
 ## 下载和管理运行组件
 
-首批托管组件支持 **Windows x64**，覆盖 Context7、Graphify、DBHub 和 Web / Electron 验证。Loom 优先复用本机已有的兼容安装。如果缺少组件，在「插件市场 → 下载组件」从 GitHub 获取。其他平台可继续使用已有的兼容环境。
+代码图谱支持 macOS（Apple 芯片和 Intel）、Windows x64、Linux x64。选择引擎后，缺少依赖时点击「一键安装运行环境」。下载、校验和自检在同一页完成。安装失败可重试，或取消后稍后再装。组件位于用户目录下的 `~/.config/quiteer-loom/tools/plugin-resources/`，同一用户的工作区共享组件和版本。
 
-在「插件详情 → 运行组件」点击「检查更新」。有上一版本时可点「回退」。同一用户的所有工作区共享下载的组件，更新和回退也会影响这些工作区。密钥、数据库连接和业务缓存不会随组件共享。下载后仍需单独核对授权、数据库连接和 CDP 端口。
+Context7、DBHub 和 Web / Electron 验证的托管包支持 Windows x64。其他平台可继续使用已有的兼容环境。
 
-命令行可用 `shadow-check plugin resources status --json` 查看本地组件，用 `shadow-check plugin resources check --json` 联网检查更新。以下命令按需单独执行，示例中的 `context7` 可替换为 `graphify`、`dbhub` 或 `web-electron-verify`。
+更新和回退会影响共享组件的工作区。密钥、数据库连接和业务缓存不会随组件共享。下载后仍需单独核对授权、数据库连接和 CDP 端口。
+
+命令行可用 `shadow-check plugin resources status --json` 查看本地组件，用 `shadow-check plugin resources check --json` 联网检查更新。以下命令按需单独执行，示例中的 `context7` 可替换为 `graphify`、`codegraph`、`dbhub` 或 `web-electron-verify`。
 
 | 操作 | CLI |
 | --- | --- |
@@ -85,7 +87,7 @@ description: 对照 Quiteer Loom 内置工作区插件的用途、依赖、权�
 
 #### [CodeGraph CLI](/plugins/codegraph) · `codegraph`
 
-- **入口与依赖**　「插件 → 代码图谱 → CodeGraph CLI」。需要 Git 和单独安装的 CodeGraph CLI 1.6.7。
+- **入口与依赖**　「插件 → 代码图谱 → CodeGraph CLI」。需要 Git 工作区，可按提示安装 CodeGraph CLI 1.6.7。
 - **权限与联网**　安装需要联网。建图和查询使用工作树外的本地快照，代码变更后需要同步。
 - **最短验收**　启用后运行 `shadow-check plugin run codegraph build --json`，再用 `callers` 查询实际符号。
 

@@ -5,6 +5,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 import lockfile from 'proper-lockfile';
+import { graphRecipe, prepareGraphRuntime, verifyGraphRuntime } from './graph-resources.mjs';
 import { installedResource, platformKey, readPointer, resourceBase, resourceIds, validDigest } from './plugin-resources.mjs';
 
 const origin = 'https://github.com/TaiAiAc/quiteer-loom-assets/releases/';
@@ -109,13 +110,15 @@ function checkEntry(root, item) {
     context7: () => pkg('@upstash/context7-mcp', item.version, 'dist/index.js'),
     'web-electron-verify': () => pkg('@playwright/cli', pw, 'playwright-cli.js')
       && pkg('chrome-devtools-mcp', devtools, 'out/Default/gen/src/bin/chrome-devtools-mcp.js'),
+    codegraph: () => item.version === '1.6.7' && pkg('@colbymchenry/codegraph', item.version, 'npm-shim.js')
+      && pkg('@colbymchenry/codegraph-' + item.target, item.version, item.target.startsWith('win32-') ? 'node.exe' : 'bin/codegraph'),
     graphify: () => item.version === '0.9.129' && file(item.target.startsWith('win32-') ? 'python/python.exe' : 'python/bin/python3'),
   };
   requireValue(valid[item.id]?.(), '资源包与当前插件的版本或入口不匹配。');
 }
 
-async function github(url, signal, range) {
-  const hosts = ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'];
+async function fetchResource(url, signal, range) {
+  const hosts = ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'registry.npmjs.org'];
   for (let i = 0; i < 5; i++) {
     const target = new URL(url);
     requireValue(target.protocol === 'https:' && hosts.includes(target.host) && !target.username && !target.password, '资源下载地址不受信任。');
@@ -126,7 +129,7 @@ async function github(url, signal, range) {
     if (response.ok) return response;
     await response.body?.cancel();
     const next = response.headers.get('location');
-    if (response.status < 300 || response.status >= 400 || !next) throw new Error('无法从 GitHub 获取资源（HTTP ' + response.status + '）。');
+    if (response.status < 300 || response.status >= 400 || !next) throw new Error('无法从 ' + target.host + ' 获取资源（HTTP ' + response.status + '）。');
     url = new URL(next, target);
   }
   throw new Error('资源下载重定向次数过多。');
@@ -153,7 +156,7 @@ export async function* downloadParts(request, url, signal, bytes, partSize = 4 *
     const expected = 'bytes ' + start + '-' + end + '/' + bytes;
     if (response.status !== 206 || response.headers.get('content-range') !== expected) {
       await response.body?.cancel();
-      throw new Error('GitHub 返回的资源分段不匹配，请重试。');
+      throw new Error('下载的资源分段不匹配，请重试。');
     }
     try {
       for await (const chunk of response.body) {
@@ -169,8 +172,8 @@ export async function* downloadParts(request, url, signal, bytes, partSize = 4 *
   }
 }
 
-async function download(item, url, raw, signal, progress, request) {
-  const hash = createHash('sha256');
+async function downloadArchive(item, url, raw, signal, progress, request, algorithm = 'sha256') {
+  const hash = createHash(algorithm);
   // Large bundles can take more than ten minutes. Time out a stalled connection
   // independently of the overall safety limit while continuing to accept slow data.
   const stalled = new AbortController();
@@ -194,8 +197,12 @@ async function download(item, url, raw, signal, progress, request) {
     await pipeline(Readable.from(parts, { objectMode: false }), meter,
       fs.createWriteStream(raw, { flags: 'wx', mode: 0o600 }), { signal: network });
   } finally { clearTimeout(idle); }
-  requireValue(received === item.bytes && hash.digest('hex') === item.sha256, '资源包完整性校验失败，已停止安装。');
   progress({ stage: 'verify' });
+  requireValue(received === item.bytes && hash.digest('hex') === item[algorithm], '资源包完整性校验失败，已停止安装。');
+}
+
+async function download(item, url, raw, signal, progress, request) {
+  await downloadArchive(item, url, raw, signal, progress, request);
   let bytes = 0;
   const limit = new Transform({
     transform(chunk, _, done) {
@@ -216,7 +223,7 @@ function rank(tag) {
 
 // Only the CLI creates a production manager. The injected transport and trust root are for isolated tests.
 export function resourceManager({
-  base = resourceBase(), target = platformKey, key = publicKey, request = github,
+  base = resourceBase(), target = platformKey, key = publicKey, request = fetchResource,
   bundled = new URL('./plugin-catalog-v1.json', import.meta.url),
 } = {}) {
   const cache = path.join(base, 'catalog-v1.json');
@@ -256,11 +263,15 @@ export function resourceManager({
       return next;
     } finally { await release(); }
   }
+  function findAsset(current, id) {
+    const signed = current?.assets.find(item => item.id === id && item.target === target);
+    return signed ? { ...signed, archives: undefined } : graphRecipe(id, target);
+  }
   function list() {
     const current = catalog();
     return resourceIds.map(id => {
       const dir = path.join(base, id);
-      const entry = current?.assets.find(item => item.id === id && item.target === target);
+      const entry = findAsset(current, id);
       const { active, previous } = readPointer(dir);
       const installed = installedResource(dir, id, active, target);
       const backup = installedResource(dir, id, previous, target);
@@ -309,24 +320,52 @@ export function resourceManager({
         return list();
       }
       const current = catalog() ?? await check();
-      const item = current.assets.find(item => item.id === id && item.target === target);
+      const item = findAsset(current, id);
       requireValue(item, '当前系统和架构尚无已验证的资源包。');
-      const cached = installedResource(dir, id, item.sha256, target);
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60 * 60_000)]);
+      const graph = id === 'graphify' || id === 'codegraph';
+      stage = fs.mkdtempSync(path.join(dir, '.tmp-'));
+      const validate = async root => {
+        checkEntry(root, item);
+        if (graph) {
+          progress({ stage: 'probe' });
+          await verifyGraphRuntime(root, id, stage, signal);
+        }
+        cancelled();
+      };
+      let cached = installedResource(dir, id, item.sha256, target);
       if (cached) {
-        checkEntry(cached.root, item);
-      } else {
-        stage = fs.mkdtempSync(path.join(dir, '.tmp-'));
-        const raw = path.join(stage, 'resource');
-        const url = origin + 'download/' + current.tag + '/' + encodeURIComponent(item.file);
-        await download(item, url, raw, AbortSignal.any([controller.signal, AbortSignal.timeout(60 * 60_000)]), progress, request);
-        cancelled();
-        progress({ stage: 'extract' });
+        try { await validate(cached.root); }
+        catch (error) {
+          if (!graph || signal.aborted) throw error;
+          cached = undefined; // Repair a broken installation from verified artifacts.
+        }
+      }
+      if (!cached) {
         const dest = path.join(stage, 'package');
-        extractBundle(raw + '.decoded', dest, cancelled);
-        checkEntry(dest, item);
-        cancelled();
+        if (item.archives) {
+          await prepareGraphRuntime(item, stage, dest, (archive, raw, index) =>
+            downloadArchive(archive, archive.url, raw, signal,
+              event => progress({ ...event, part: index + 1, parts: item.archives.length }),
+              request, archive.sha512 ? 'sha512' : 'sha256'), signal, progress);
+        } else {
+          const raw = path.join(stage, 'resource');
+          const url = origin + 'download/' + current.tag + '/' + encodeURIComponent(item.file);
+          await download(item, url, raw, signal, progress, request);
+          cancelled();
+          progress({ stage: 'extract' });
+          extractBundle(raw + '.decoded', dest, cancelled);
+        }
+        await validate(dest);
         atomicJson(path.join(dest, '.installed.json'), item);
-        fs.renameSync(dest, path.join(dir, item.sha256));
+        const final = path.join(dir, item.sha256);
+        const damaged = path.join(stage, 'damaged');
+        if (graph && fs.lstatSync(final, { throwIfNoEntry: false })?.isDirectory()) fs.renameSync(final, damaged);
+        try { fs.renameSync(dest, final); }
+        catch (error) {
+          if (fs.existsSync(damaged)) fs.renameSync(damaged, final);
+          throw error;
+        }
       }
       cancelled();
       if (item.sha256 !== active) atomicJson(pointer, { active: item.sha256, previous: active });
@@ -357,7 +396,7 @@ export async function resourceCli(argv) {
   } catch (error) {
     const message = error.code === 'ELOCKED' ? '此插件正在安装，请稍后再试。'
       : error.name === 'TimeoutError' || error.name === 'AbortError' ? '下载超时，请稍后重试。'
-      : error.message === 'fetch failed' ? '无法连接 GitHub，请检查网络后重试。' : error.message;
+      : error.message === 'fetch failed' ? '无法连接组件下载服务，请检查网络后重试。' : error.message;
     const result = { ok: false, incomplete: true, code: 'PLUGIN_RESOURCE_ERROR', message };
     console.log(JSON.stringify(result));
     console.error(message);

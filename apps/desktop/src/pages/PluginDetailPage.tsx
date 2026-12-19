@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { pluginsBridge } from '@/bridge/plugins';
+import { GraphRuntimeSetup, useGraphJobs } from '@/components/GraphRuntimeSetup';
+import { GraphifyPanel } from '@/components/GraphifyPanel';
 import { GraphEnginePicker } from '@/components/GraphEnginePicker';
 import { graphSelection, isGraphEngine } from '@/lib/graphEngines';
 import { CodeGraphPanel } from '@/components/CodeGraphPanel';
@@ -70,6 +72,9 @@ function BackToMarket() {
 
 function PluginDetails({ pluginId }: { pluginId: string }) {
   const graph = isGraphEngine(pluginId);
+  const graphJob = useGraphJobs(state => graph ? state[pluginId] : undefined);
+  const installing = !!graphJob?.progress;
+  const graphRevision = graphJob?.revision ?? 0;
   const { plugins, projectRoot, refreshPlugins } = useAppStore();
   const item = plugins.status === 'ready' ? plugins.data.find((p) => p.id === pluginId) : undefined;
 
@@ -79,6 +84,11 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
 
   const [doctorChecks, setDoctorChecks] = useState<DoctorCheck[] | null>(null);
   const [doctorRaw, setDoctorRaw] = useState('');
+  const graphKeys = pluginId === 'graphify' ? ['python', 'graphify'] : ['codegraph', 'git'];
+  const graphReady = graph && busy !== 'doctor' && !installing && graphKeys.every(key =>
+    doctorChecks?.some(check => check.key === key && check.status === 'pass'));
+  const needsRuntime = graph && doctorChecks?.some(check =>
+    check.status === 'fail' && check.key !== 'git' && graphKeys.includes(check.key ?? ''));
 
   const [configValues, setConfigValues] = useState<Record<string, unknown>>({});
   const [configLoaded, setConfigLoaded] = useState(false);
@@ -90,6 +100,7 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
     if (doctorInFlightRef.current) return;
     doctorInFlightRef.current = true;
     setBusy('doctor');
+    setDoctorRaw('');
     try {
       const res = (await pluginsBridge.doctor(projectRoot, pluginId)) as {
         checks?: DoctorCheck[];
@@ -106,6 +117,7 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
       }
       setActiveTab('doctor');
     } catch (err) {
+      setDoctorChecks(null);
       toast.error(`自检失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       doctorInFlightRef.current = false;
@@ -180,14 +192,14 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
 
   // Auto-load doctor checks when entering a plugin detail page
   useEffect(() => {
-    if (pluginId === 'sentry-observability' || pluginId === 'dbhub' || pluginId.includes('feishu')) return;
+    if (installing || pluginId === 'sentry-observability' || pluginId === 'dbhub' || pluginId.includes('feishu')) return;
     setDoctorChecks(null);
     setDoctorRaw('');
     setConfigLoaded(false);
     setLogRows(null);
     setLogsText('');
     void runDoctor();
-  }, [pluginId, runDoctor]);
+  }, [pluginId, runDoctor, graphRevision, installing]);
 
   if (pluginId === 'sentry-observability') {
     return (
@@ -238,8 +250,8 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
               {!graph && <Badge tone={item?.enabled ? 'ok' : 'neutral'}>{item?.enabled ? '已启用' : '已停用'}</Badge>}
             </div>
             <p className="mt-1 text-xs text-[var(--fg-muted)]">
-              {pluginId === 'graphify' ? '在项目目录执行下方命令建图，再用 god-nodes 查看关键节点。'
-                : graph ? '首次使用请运行全量建图，源码变化后可增量更新。' : item?.description ?? pluginId}
+              {graph ? graphReady ? '运行环境已就绪' : busy === 'doctor' ? '正在检查运行环境…'
+                : '请先完成下方环境检查。' : item?.description ?? pluginId}
             </p>
           </div>
         </div>
@@ -256,7 +268,7 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
           >
             {item?.enabled ? '停用' : '启用'}
           </Button>}
-          <Button
+          {!graph && <Button
             variant="outline"
             size="sm"
             disabled={busy !== null}
@@ -264,7 +276,7 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
           >
             <RotateCcw className="h-3.5 w-3.5" />
             重启
-          </Button>
+          </Button>}
           {pluginId === 'quiteer-pilot' && (
             <>
               <Button
@@ -303,7 +315,7 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
               </Button>
             </>
           )}
-          <Button
+          {(!graph || graphReady) && <Button
             variant="outline"
             size="sm"
             disabled={busy !== null}
@@ -311,28 +323,21 @@ function PluginDetails({ pluginId }: { pluginId: string }) {
           >
             <Trash2 className="h-3.5 w-3.5" />
             清缓存
-          </Button>
+          </Button>}
         </div>
       </Card>
 
-      {pluginId === 'codegraph' && item?.enabled && projectRoot && (
-        <CodeGraphPanel key={projectRoot} projectRoot={projectRoot} />
-      )}
-
-      {pluginId === 'graphify' && (
-        <Card className="space-y-2">
-          <h2 className="text-sm font-semibold">建图与查询</h2>
-          <pre className="overflow-x-auto text-xs leading-relaxed">{`shadow-check plugin run graphify build --json
-shadow-check plugin run graphify god-nodes --json`}</pre>
-        </Card>
-      )}
+      {(needsRuntime || installing) && <GraphRuntimeSetup id={pluginId} checking={busy === 'doctor'} />}
+      {graphReady && item?.enabled && projectRoot && (pluginId === 'graphify'
+        ? <GraphifyPanel projectRoot={projectRoot} />
+        : <CodeGraphPanel projectRoot={projectRoot} />)}
 
       {/* Action Tabs */}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant={activeTab === 'doctor' ? 'primary' : 'outline'}
           size="sm"
-          disabled={busy === 'doctor'}
+          disabled={busy === 'doctor' || installing}
           onClick={() => void runDoctor()}
         >
           {busy === 'doctor' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Stethoscope className="h-3.5 w-3.5" />}
@@ -341,7 +346,7 @@ shadow-check plugin run graphify god-nodes --json`}</pre>
         <Button
           variant={activeTab === 'config' ? 'primary' : 'outline'}
           size="sm"
-          disabled={busy === 'config'}
+          disabled={busy === 'config' || installing}
           onClick={() => void loadConfig()}
         >
           {busy === 'config' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <SlidersHorizontal className="h-3.5 w-3.5" />}
@@ -350,7 +355,7 @@ shadow-check plugin run graphify god-nodes --json`}</pre>
         <Button
           variant={activeTab === 'logs' ? 'primary' : 'outline'}
           size="sm"
-          disabled={busy === 'logs'}
+          disabled={busy === 'logs' || installing}
           onClick={() => void loadLogs()}
         >
           {busy === 'logs' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Terminal className="h-3.5 w-3.5" />}
@@ -359,7 +364,7 @@ shadow-check plugin run graphify god-nodes --json`}</pre>
         <Button
           variant="ghost"
           size="sm"
-          disabled={busy !== null}
+          disabled={busy !== null || installing}
           onClick={() =>
             void runLifecycle('熔断恢复', async () => {
               await pluginsBridge.recover(projectRoot, pluginId);
@@ -397,7 +402,7 @@ shadow-check plugin run graphify god-nodes --json`}</pre>
                     {c.version && <Badge tone="ok">{c.version}</Badge>}
                   </div>
                   {c.detail && <div className="pl-6 text-[var(--fg-muted)]">{c.detail}</div>}
-                  {c.installCmd && (
+                  {c.installCmd && !graph && (
                     <div className="ml-6 mt-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 font-mono text-[11px]">
                       {c.installCmd}
                     </div>

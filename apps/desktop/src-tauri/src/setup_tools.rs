@@ -518,7 +518,7 @@ pub fn plugin_resources(
         ("status" | "check", None) => {}
         (
             "install" | "rollback" | "cancel",
-            Some(name @ ("dbhub" | "context7" | "graphify" | "web-electron-verify")),
+            Some(name @ ("dbhub" | "context7" | "graphify" | "codegraph" | "web-electron-verify")),
         ) => args.push(name),
         _ => return Err("无效的插件资源请求".to_owned()),
     }

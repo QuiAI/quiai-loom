@@ -12,8 +12,8 @@ export interface ResourceStatus {
 }
 
 export type ResourceProgress =
-  | { stage: 'download'; received: number; total: number; percent: number }
-  | { stage: 'verify' | 'extract' };
+  | { stage: 'download'; part?: number; parts?: number; received: number; total: number; percent: number }
+  | { stage: 'verify' | 'extract' | 'dependencies' | 'probe' };
 
 type ResourceRequest = (url: string, signal: AbortSignal, range?: string) => Promise<Response>;
 export function downloadParts(request: ResourceRequest, url: string, signal: AbortSignal,

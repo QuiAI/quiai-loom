@@ -13,7 +13,7 @@ export const graphEngines = [
     id: 'graphify',
     name: 'Graphify',
     useCase: '理解架构与模块关系',
-    description: '通过命令行建图，按连接关系聚类，查找关键节点、相邻节点和最短路径。',
+    description: '在桌面建图并查看关键节点，也可通过命令行查询相邻节点和最短路径。',
     update: '查询读取上次建图结果，源码变化后需重新建图。',
     requires: 'Python 3.11.5–3.14 · Graphify 0.9.129 · Leiden',
   },

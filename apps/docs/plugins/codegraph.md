@@ -8,15 +8,17 @@ description: 在 Git 工作区外构建 CodeGraph 索引，查询调用方、被
 
 ## 安装与验证
 
-准备 Git 和 npm。首次在终端安装独立组件，下面的命令可用于 macOS、Linux 和 Windows PowerShell。
+在「插件 → 代码图谱」选择 CodeGraph CLI，缺少组件时点击「一键安装运行环境」。Loom 会从 npm 仓库获取与平台匹配的 CLI 和运行时，校验后自动自检。无需预装 npm。如果 Git 工作区检查失败，请确认本机有 Git 并选中具体的仓库目录。安装引擎不会初始化或改动仓库。
+
+CLI 用户也可在终端安装。
 
 ```sh
-npm install --ignore-scripts --prefix "$HOME/.config/quiteer-loom/tools/codegraph" @colbymchenry/codegraph@1.6.7
+shadow-check plugin resources install codegraph --json
 ```
 
 也可以在启动守护进程前将 `QUITEER_CODEGRAPH_CLI` 设为已安装包的 `npm-shim.js` 绝对路径。插件会检查版本和平台组件，关闭上游遥测与自动下载。无需在项目中运行 `codegraph init` 或安装 MCP。
 
-在 Git 工作区打开「插件 → 代码图谱」，选择 CodeGraph CLI，检查自检结果后点击「全量建图」。也可以在项目目录运行以下命令。
+自检通过后点击「全量建图」。也可以在项目目录运行以下命令。
 
 ```sh
 shadow-check plugin doctor codegraph --json

@@ -57,7 +57,7 @@ test('an executable that rejects the probe cannot establish a missing Python or 
   assert.ok(body.checks.every((item: { missingRequired?: string }) => !item.missingRequired));
 });
 
-test('Graphify reuses existing Python tools and falls back to a self-contained runtime', t => {
+test('Graphify prefers its managed runtime, honors explicit overrides and can reuse existing Python tools', t => {
   const { dir, project } = fixture(t);
   const tool = path.join(dir, 'graphifyy', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
   const managed = path.join(dir, 'runtime');
@@ -65,7 +65,8 @@ test('Graphify reuses existing Python tools and falls back to a self-contained r
   fs.mkdirSync(path.dirname(tool), { recursive: true });
   fs.writeFileSync(tool, '');
   const candidates = pythonCandidates({ UV_TOOL_DIR: dir }, managed);
-  assert.deepEqual(candidates.slice(-2), [[tool, []], [executable, ['-s']]]);
+  assert.deepEqual(candidates[0], [executable, ['-s']]);
+  assert.deepEqual(candidates.at(-1), [tool, []]);
   assert.deepEqual(pythonCandidates({ QUITEER_GRAPHIFY_PYTHON: tool }, managed), [[tool, []], [executable, ['-s']]]);
   assert.deepEqual(fs.readdirSync(project), []);
 });

@@ -693,3 +693,15 @@ test('a malformed duplicate descriptor cannot shadow a bundled plugin', async t 
   const market = new PluginMarket(workspace, config);
   assert.ok((await market.command({ command: 'plugin_enable', id: 'context7' })).ok);
 });
+
+test('desktop graph actions are limited to building and reading the active Graphify graph', async t => {
+  const { workspace, config } = fixture(t);
+  const market = new PluginMarket(workspace, config);
+  assert.equal((await market.desktopData('graphify', { args: ['status'] })).ok, false);
+  market.runtime.enable('graphify', true);
+  for (const args of [['cache', 'clear'], ['build', '--project', '/tmp'], ['doctor'], ['query']]) {
+    assert.equal((await market.desktopData('graphify', { args })).ok, false);
+  }
+  const status = await market.desktopData('graphify', { args: ['status'] });
+  assert.ok(status.ok && JSON.stringify(status.result).includes('"builtAt":null'));
+});
