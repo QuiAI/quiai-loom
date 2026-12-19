@@ -1,5 +1,6 @@
 import lockfile from 'proper-lockfile';
 import fs from 'node:fs';
+import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +36,18 @@ import { createLanhuScheduler, handleGlobalSources, deleteConfiguredSource, form
 import { listAllTodos } from '../tools/all-todos.js';
 import { isGlobalServiceRoot, ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { projectContext, traceOperation } from '../../runtime/operation-history.mjs';
+
+// Prefer the installed/bundled shadow-check path on disk so agents do not need it on PATH.
+function cliCommand(): string {
+  try {
+    const state = JSON.parse(fs.readFileSync(
+      path.join(os.homedir(), '.config', 'quiteer-loom', 'harness', 'state.json'), 'utf8')) as { binary?: unknown };
+    if (typeof state.binary === 'string' && path.isAbsolute(state.binary) && fs.existsSync(state.binary)) {
+      return `"${state.binary}"`;
+    }
+  } catch { /* Fall back to a PATH lookup. */ }
+  return 'shadow-check';
+}
 
 export interface DaemonOptions {
   projectRoot: string;
@@ -544,7 +557,8 @@ export class ShadowToolchainDaemon {
       if (status === 'disabled' || status === 'circuit_open') {
         return { enabled: false, compactText: '' };
       }
-      let summary = 'Graphify 图谱门禁已激活；跨模块改动前优先运行 `shadow-check plugin run graphify query <keyword>` 或 `god-nodes`。';
+      const cli = cliCommand();
+      let summary = `Graphify 图谱门禁已激活；跨模块探索或改动前优先调用 MCP 工具 \`get_repo_map\` / \`read_code_skeleton\` / \`get_file_impact\`，或运行 \`${cli} plugin run graphify query <keyword>\` / \`god-nodes\`。`;
       let note = 'gate-ready';
       try {
         const probe = Promise.race([
@@ -558,7 +572,7 @@ export class ShadowToolchainDaemon {
           const communities = r.communityCount ?? r.communities;
           if (typeof nodes === 'number') {
             note = `${nodes} nodes` + (typeof communities === 'number' ? ` · ${communities} clusters` : '');
-            summary = `Graphify 图谱就绪（${note}）；跨模块探索优先用 \`shadow-check plugin run graphify query <keyword>\` 或 \`god-nodes\`。`;
+            summary = `Graphify 图谱就绪（${note}）；跨模块探索优先调用 MCP 工具 \`get_repo_map\` / \`read_code_skeleton\` / \`get_file_impact\`，或运行 \`${cli} plugin run graphify query <keyword>\` / \`god-nodes\`。`;
           }
         }
       } catch {
@@ -611,29 +625,30 @@ export class ShadowToolchainDaemon {
       };
       const isDataSource = (id: string) => Object.prototype.hasOwnProperty.call(dataSourceKeywords, id);
 
+      const cli = cliCommand();
       const gateDirectives: Record<string, string> = {
         graphify:
-          'Graphify 知识图谱门禁已开启；跨模块改动前优先运行 `shadow-check plugin run graphify query <keyword>` 或 `god-nodes`。',
+          `Graphify 知识图谱门禁已开启；跨模块探索或改动前优先调用 MCP 工具 \`get_repo_map\` / \`read_code_skeleton\` / \`get_file_impact\`，或运行 \`${cli} plugin run graphify query <keyword>\` / \`god-nodes\`。`,
         'quiteer-pilot':
-          'Quiteer Pilot 桌面验收门禁已开启；涉及 Electron / Windows GUI 界面验收时必须调用 `qpilot` / `shadow-check plugin run quiteer-pilot`，禁止盲猜 UI 状态。',
+          `Quiteer Pilot 桌面验收门禁已开启；涉及 Electron / Windows GUI 界面验收时必须调用 \`qpilot\` / \`${cli} plugin run quiteer-pilot\`，禁止盲猜 UI 状态。`,
         'web-electron-verify':
-          'Playwright 验收门禁已开启；Web / Electron 端到端与视觉回归验收必须运行 `shadow-check plugin run web-electron-verify`。',
+          `Playwright 验收门禁已开启；Web / Electron 端到端与视觉回归验收必须运行 \`${cli} plugin run web-electron-verify\`。`,
         'frontend-lint':
-          'Oxlint 代码检查门禁已开启；改动前端代码后必须经由 `get_diagnostics` / `trigger_lint` 校验零错误。',
+          `Oxlint 代码检查门禁已开启；改动前端代码后必须经由 MCP \`trigger_lint\` / \`get_diagnostics\` 或 \`${cli} --fresh\` 校验零错误。`,
         'frontend-typecheck':
-          'TypeScript / Vue 类型检查门禁已开启；改动代码后必须经由 `get_diagnostics` 确认零类型报错。',
+          `TypeScript / Vue 类型检查门禁已开启；改动代码后必须经由 MCP \`get_diagnostics\` 或 \`${cli} --fresh\` 确认零类型报错。`,
         'frontend-diagnostics':
-          '前端诊断门禁已开启；改动代码后必须通过 `get_diagnostics` / `trigger_lint` 校验零报错。',
+          '前端诊断门禁已开启；改动代码后必须通过 MCP `get_diagnostics` / `trigger_lint` 校验零报错。',
         context7:
-          'Context7 依赖文档门禁已命中；查询第三方库 API 必须优先走 `shadow-check plugin run context7`，禁止凭旧记忆猜写法。',
+          `Context7 依赖文档门禁已命中；查询第三方库 API 必须优先走 \`${cli} plugin run context7\`，禁止凭旧记忆猜写法。`,
         'lanhu-design':
-          '蓝湖设计稿门禁已命中；涉及页面样式、切图或接口文档时必须优先读取蓝湖数据源 (`pull_source` / `shadow-check sources pull lanhu`)。',
+          `蓝湖设计稿门禁已命中；涉及页面样式、切图或接口文档时必须优先读取蓝湖数据源 (\`pull_source\` / \`${cli} sources pull lanhu\`)。`,
         'feishu-tables':
           '飞书多维表格与任务门禁已命中；涉及需求单、任务或表数据时必须先读取飞书数据源，禁止凭记忆编造字段。',
         dbhub:
-          'DBHub 数据库门禁已命中；查表结构与只读 SQL 必须经由 `shadow-check plugin run dbhub`，禁止手猜 Schema。',
+          `DBHub 数据库门禁已命中；查表结构与只读 SQL 必须经由 \`${cli} plugin run dbhub\`，禁止手猜 Schema。`,
         'flutter-dart':
-          'Flutter / Dart 诊断门禁已开启；改动 Dart 代码后必须经由 `shadow-check plugin run flutter-dart` 校验。',
+          `Flutter / Dart 诊断门禁已开启；改动 Dart 代码后必须经由 \`${cli} plugin run flutter-dart\` 校验。`,
         sentry:
           'Sentry 告警门禁已命中；排查线上报错前必须先拉取对应 Sentry Issue 堆栈上下文。',
         'git-safety':
@@ -704,7 +719,7 @@ export class ShadowToolchainDaemon {
         }
       }
       if (graphifyMeta) {
-        gateDirectives.graphify = `Graphify 知识图谱就绪 (${graphifyMeta})；跨模块架构探索必须先走 \`shadow-check plugin run graphify query <keyword>\` 或 \`god-nodes\`。`;
+        gateDirectives.graphify = `Graphify 知识图谱就绪 (${graphifyMeta})；跨模块架构探索必须先走 MCP \`get_repo_map\` / \`read_code_skeleton\` / \`get_file_impact\` 或 \`${cli} plugin run graphify query <keyword>\`。`;
       }
 
       const activeIds = basePlugins.map((item) => item.manifest.id);
@@ -714,7 +729,7 @@ export class ShadowToolchainDaemon {
           const id = item.manifest.id;
           const rule =
             gateDirectives[id] ??
-            `${item.manifest.name || id} 插件门禁已开启；相关任务必须优先调用 \`shadow-check plugin run ${id}\` 获取准确结果。`;
+            `${item.manifest.name || id} 插件门禁已开启；相关任务必须优先调用 \`${cli} plugin run ${id}\` 获取准确结果。`;
           return `  · [${id}] ${rule}`;
         }),
       ];

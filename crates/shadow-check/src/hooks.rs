@@ -52,19 +52,39 @@ pub(crate) fn extract_files_from_hook_payload(raw_stdin: &str) -> Vec<String> {
         }
     };
 
-    for key in ["file_path", "path", "Path", "target_file", "TargetFile"] {
+    for key in [
+        "file_path",
+        "path",
+        "Path",
+        "target_file",
+        "TargetFile",
+        "targetFile",
+        "absolute_path",
+        "AbsolutePath",
+    ] {
         if let Some(s) = val.get(key).and_then(|v| v.as_str()) {
             push_unique(s);
         }
     }
-    if let Some(tool_input) = val.get("tool_input") {
-        for key in ["file_path", "path", "Path", "target_file", "TargetFile"] {
-            if let Some(s) = tool_input.get(key).and_then(|v| v.as_str()) {
+    // Claude-style tool_input and Antigravity toolCall.args payloads.
+    for input in [val.get("tool_input"), val.get("toolCall").and_then(|c| c.get("args"))] {
+        let Some(input) = input else { continue };
+        for key in [
+            "file_path",
+            "path",
+            "Path",
+            "target_file",
+            "TargetFile",
+            "targetFile",
+            "absolute_path",
+            "AbsolutePath",
+        ] {
+            if let Some(s) = input.get(key).and_then(|v| v.as_str()) {
                 push_unique(s);
             }
         }
         for patch_key in ["patch", "input", "diff"] {
-            if let Some(patch_str) = tool_input.get(patch_key).and_then(|v| v.as_str()) {
+            if let Some(patch_str) = input.get(patch_key).and_then(|v| v.as_str()) {
                 for f in extract_files_from_patch_text(patch_str) {
                     push_unique(&f);
                 }
@@ -201,7 +221,10 @@ pub(crate) fn is_redundant_lint_command(raw_stdin: &str) -> bool {
     let Ok(value) = parse_json(raw_stdin.trim()) else {
         return shell_runs_lint(raw_stdin, 0);
     };
-    let input = value.get("tool_input").unwrap_or(&value);
+    let input = value
+        .get("tool_input")
+        .or_else(|| value.get("toolCall").and_then(|call| call.get("args")))
+        .unwrap_or(&value);
     let Some(command) = ["command", "CommandLine", "cmd"]
         .iter()
         .find_map(|key| input.get(key))
@@ -228,6 +251,18 @@ pub(crate) fn read_stdin_if_piped() -> String {
     let mut buf = String::new();
     let _ = io::stdin().read_to_string(&mut buf);
     buf
+}
+
+pub(crate) fn is_antigravity_agent(agent: &str) -> bool {
+    matches!(agent.to_ascii_lowercase().as_str(), "antigravity" | "gemini")
+}
+
+pub(crate) fn hook_event_name(raw_stdin: &str) -> Option<String> {
+    parse_json(raw_stdin.trim())
+        .ok()?
+        .get("hookEventName")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_owned())
 }
 
 #[cfg(test)]
@@ -320,5 +355,36 @@ mod tests {
             extract_files_from_hook_payload(payload),
             vec!["src/App.vue".to_string(), "src/utils/new.ts".to_string()]
         );
+    }
+
+    #[test]
+    fn parses_antigravity_tool_call_payloads() {
+        assert_eq!(
+            extract_files_from_hook_payload(
+                r#"{"hookEventName":"PreToolUse","toolCall":{"name":"write_file","args":{"TargetFile":"src/App.vue"}}}"#
+            ),
+            vec!["src/App.vue".to_string()]
+        );
+        assert_eq!(
+            extract_files_from_hook_payload(
+                r#"{"toolCall":{"args":{"Path":"src/components/user-card.vue"}}}"#
+            ),
+            vec!["src/components/user-card.vue".to_string()]
+        );
+        assert!(is_redundant_lint_command(
+            r#"{"hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"pnpm typecheck"}}}"#
+        ));
+        assert!(is_redundant_lint_command(
+            r#"{"toolCall":{"args":{"CommandLine":"pnpm exec eslint src/App.vue"}}}"#
+        ));
+        assert!(!is_redundant_lint_command(
+            r#"{"toolCall":{"args":{"CommandLine":"git status"}}}"#
+        ));
+        assert_eq!(
+            hook_event_name(r#"{"hookEventName":"PostToolUse"}"#).as_deref(),
+            Some("PostToolUse")
+        );
+        assert!(is_antigravity_agent("antigravity"));
+        assert!(!is_antigravity_agent("claude-code"));
     }
 }

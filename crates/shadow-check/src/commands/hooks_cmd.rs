@@ -1,7 +1,8 @@
 use crate::admin_ops;
 use crate::cli::{CliOptions, Subcommand};
 use crate::hooks::{
-    extract_files_from_hook_payload, is_redundant_lint_command, read_stdin_if_piped,
+    extract_files_from_hook_payload, is_antigravity_agent, is_redundant_lint_command,
+    read_stdin_if_piped,
 };
 use crate::rpc::{encode_string_array, hook_session_id, make_request_id};
 use shadow_core::ipc::{send_ndjson_request, send_ndjson_request_with_timeout};
@@ -32,15 +33,22 @@ pub(crate) fn managed_hook_options(mut opts: CliOptions) -> Option<CliOptions> {
         if disabled.is_some_and(|items| items.iter().any(|v| v.as_str() == Some(group))) {
             return None;
         }
+        if !shadow_core::workspace::plugin_is_enabled(&home, project, "ai-harness") {
+            return None;
+        }
+        if is_antigravity_agent(&opts.caller) {
+            // Antigravity runs hook commands from the directory holding hooks.json,
+            // not from the workspace; the managed state selects the active project.
+            opts.project_root = project.to_string();
+            return Some(opts);
+        }
         let Ok(cwd) = std::fs::canonicalize(&opts.project_root) else {
             return None;
         };
         let Ok(root) = std::fs::canonicalize(project) else {
             return None;
         };
-        if !cwd.starts_with(&root)
-            || !shadow_core::workspace::plugin_is_enabled(&home, project, "ai-harness")
-        {
+        if !cwd.starts_with(&root) {
             return None;
         }
         opts.project_root = project.to_string();
@@ -53,7 +61,11 @@ pub(crate) fn run_source_prompt(opts: &CliOptions) -> ExitCode {
     let Ok(hook) = parse_json(&input) else {
         return ExitCode::SUCCESS;
     };
-    let Some(prompt) = hook.get("prompt").and_then(JsonValue::as_str) else {
+    let Some(prompt) = hook
+        .get("prompt")
+        .or_else(|| hook.get("lastUserInput"))
+        .and_then(JsonValue::as_str)
+    else {
         return ExitCode::SUCCESS;
     };
     if prompt.trim().is_empty() {
@@ -168,62 +180,113 @@ pub(crate) fn run_source_prompt(opts: &CliOptions) -> ExitCode {
 
     if !context_parts.is_empty() {
         let combined = context_parts.join("\n\n");
-        println!(
-            r#"{{"hookSpecificOutput":{{"hookEventName":"UserPromptSubmit","additionalContext":{}}}}}"#,
-            escape_json_string(&combined)
-        );
+        if is_antigravity_agent(&opts.caller) {
+            println!(
+                r#"{{"injectSteps":[{{"systemMessage":{{"systemMessage":{}}}}}]}}"#,
+                escape_json_string(&combined)
+            );
+        } else {
+            println!(
+                r#"{{"hookSpecificOutput":{{"hookEventName":"UserPromptSubmit","additionalContext":{}}}}}"#,
+                escape_json_string(&combined)
+            );
+        }
     }
     ExitCode::SUCCESS
 }
 
+fn antigravity_allow() -> ExitCode {
+    // An empty decision keeps Antigravity's normal permission flow untouched.
+    println!("{{}}");
+    ExitCode::SUCCESS
+}
+
+fn deny_tool(antigravity: bool, reason: &str) -> ExitCode {
+    if antigravity {
+        println!(
+            r#"{{"decision":"deny","reason":{}}}"#,
+            escape_json_string(reason)
+        );
+        return ExitCode::SUCCESS;
+    }
+    eprintln!("{}", reason);
+    ExitCode::from(2)
+}
+
 pub(crate) fn guard(opts: &CliOptions) -> ExitCode {
     let stdin_buf = read_stdin_if_piped();
+    let antigravity = is_antigravity_agent(&opts.caller);
     if is_redundant_lint_command(&stdin_buf) {
-        eprintln!("[Quiteer Loom Guard] Skip slow full lint/tsc; use `shadow-check --fresh` or MCP `get_diagnostics` instead.");
-        return ExitCode::from(2);
+        return deny_tool(
+            antigravity,
+            "[Quiteer Loom Guard] Skip slow full lint/tsc; use `shadow-check --fresh` or MCP `get_diagnostics` instead.",
+        );
     }
     // v0.2.0 跨会话文件互斥锁校验：若目标文件被其他活跃会话锁定，毫秒级硬拦截（退出码 2）
     let target_files = extract_files_from_hook_payload(&stdin_buf);
-    if !target_files.is_empty() {
-        let session_id = hook_session_id().unwrap_or_else(|| opts.caller.clone());
-        let ep = resolve_workspace_endpoint(&opts.project_root, opts.cache_dir.as_deref());
-        let req = format!(
-            r#"{{"id":{},"method":"acquire_file_locks","params":{{"sessionId":{},"caller":{},"files":{}}}}}"#,
-            escape_json_string(&make_request_id("lockacq")),
-            escape_json_string(&session_id),
-            escape_json_string(&opts.caller),
-            encode_string_array(&target_files)
-        );
-        if let Ok(raw) = send_ndjson_request(&ep.socket_path, &req) {
-            if let Ok(v) = parse_json(&raw) {
-                if v.get("error")
-                    .and_then(|e| e.get("code"))
-                    .and_then(JsonValue::as_str)
-                    == Some("PLUGIN_DISABLED")
-                {
-                    return ExitCode::SUCCESS;
+    if target_files.is_empty() {
+        return if antigravity {
+            antigravity_allow()
+        } else {
+            ExitCode::SUCCESS
+        };
+    }
+    let session_id = hook_session_id().unwrap_or_else(|| opts.caller.clone());
+    let ep = resolve_workspace_endpoint(&opts.project_root, opts.cache_dir.as_deref());
+    let req = format!(
+        r#"{{"id":{},"method":"acquire_file_locks","params":{{"sessionId":{},"caller":{},"files":{}}}}}"#,
+        escape_json_string(&make_request_id("lockacq")),
+        escape_json_string(&session_id),
+        escape_json_string(&opts.caller),
+        encode_string_array(&target_files)
+    );
+    if let Ok(raw) = send_ndjson_request(&ep.socket_path, &req) {
+        if let Ok(v) = parse_json(&raw) {
+            if v.get("error")
+                .and_then(|e| e.get("code"))
+                .and_then(JsonValue::as_str)
+                == Some("PLUGIN_DISABLED")
+            {
+                return if antigravity {
+                    antigravity_allow()
+                } else {
+                    ExitCode::SUCCESS
+                };
+            }
+            if v.get("result")
+                .and_then(|r| r.get("ok"))
+                .and_then(|b| b.as_bool())
+                != Some(true)
+            {
+                let compact = v
+                    .get("result")
+                    .and_then(|r| r.get("compactText"))
+                    .and_then(|s| s.as_str());
+                if antigravity {
+                    let reason = compact
+                        .map(str::to_owned)
+                        .or_else(|| {
+                            v.get("error")
+                                .map(|_| format!("Lock acquisition failed: {}", raw))
+                        })
+                        .unwrap_or_else(|| "文件被其他活跃会话锁定，请稍后重试。".to_owned());
+                    return deny_tool(true, &reason);
                 }
-                if v.get("result")
-                    .and_then(|r| r.get("ok"))
-                    .and_then(|b| b.as_bool())
-                    != Some(true)
-                {
-                    if v.get("error").is_some() {
-                        eprintln!("Lock acquisition failed: {}", raw);
-                    }
-                    if let Some(msg) = v
-                        .get("result")
-                        .and_then(|r| r.get("compactText"))
-                        .and_then(|s| s.as_str())
-                    {
-                        eprintln!("{}", msg);
-                    }
-                    return ExitCode::from(2);
+                if v.get("error").is_some() {
+                    eprintln!("Lock acquisition failed: {}", raw);
                 }
+                if let Some(msg) = compact {
+                    eprintln!("{}", msg);
+                }
+                return ExitCode::from(2);
             }
         }
     }
-    ExitCode::SUCCESS
+    if antigravity {
+        antigravity_allow()
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 pub(crate) fn bootstrap(opts: &CliOptions) -> ExitCode {
@@ -334,12 +397,14 @@ pub(crate) fn bootstrap(opts: &CliOptions) -> ExitCode {
             }
         }
     }
-    println!(
-        "{}",
-        lines.join(
-            "
-"
-        )
-    );
+    let body = lines.join("\n");
+    if is_antigravity_agent(&opts.caller) {
+        println!(
+            r#"{{"injectSteps":[{{"systemMessage":{{"systemMessage":{}}}}}]}}"#,
+            escape_json_string(&body)
+        );
+    } else {
+        println!("{}", body);
+    }
     ExitCode::SUCCESS
 }

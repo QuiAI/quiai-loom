@@ -61,6 +61,17 @@ test('startup installs six clients, off survives another startup, and an open MC
   assert.equal((await run('sync')).agents.length, 6);
   const installed = JSON.parse(fs.readFileSync(buddy, 'utf8'));
   assert.equal(installed.mcpServers['shadow-toolchain'].args.at(-1), 'workbuddy');
+  const agyHooks = JSON.parse(fs.readFileSync(path.join(home, '.gemini/config/hooks.json'), 'utf8'));
+  assert.equal(agyHooks.hooks, undefined);
+  const managedHooks = agyHooks['quiteer-loom'];
+  assert.equal(managedHooks.SessionStart.length, 1);
+  assert.equal(managedHooks.SessionStart[0].type, 'command');
+  assert.match(managedHooks.SessionStart[0].command, /bootstrap --agent antigravity --loom-managed/);
+  assert.match(managedHooks.PreToolUse[0].matcher, /run_command/);
+  assert.match(managedHooks.PreToolUse[0].matcher, /edit_file/);
+  assert.match(managedHooks.PostToolUse[0].hooks[0].command, /--fresh --agent antigravity --loom-managed/);
+  assert.equal(managedHooks.PostToolUse[0].hooks[0].timeout, 60);
+  assert.equal(managedHooks.UserPromptSubmit, undefined);
   assert.deepEqual(installed.mcpServers.personal, original.mcpServers.personal);
   assert.deepEqual(fs.readdirSync(path.dirname(buddy)).filter(file => file.endsWith('hooks.json')), []);
   const cursor = path.join(home,'.cursor','mcp.json');
@@ -253,6 +264,36 @@ test('sync replaces Loom launchers and hooks once while preserving unrelated set
     if (format === 'hooks' || format === 'json') assert.match(first.text, /echo keep/);
     assert.equal(editConfig(format, first.text, first.claims, desired).text, first.text);
   }
+});
+
+test('Antigravity hooks migrate legacy wrapper and remove only managed entries', () => {
+  const desired = {
+    SessionStart: { type: 'command', command: '"C:\\bin\\shadow-check.exe" bootstrap --agent antigravity --loom-managed' },
+    PreToolUse: { matcher: 'Bash|run_command', hooks: [{ type: 'command', command: '"C:\\bin\\shadow-check.exe" guard --agent antigravity --loom-managed' }] },
+    PostToolUse: { matcher: 'edit_file', hooks: [{ type: 'command', command: '"C:\\bin\\shadow-check.exe" --fresh --agent antigravity --loom-managed', timeout: 60 }] },
+  };
+  const legacy = JSON.stringify({
+    hooks: {
+      SessionStart: [{ hooks: [{ type: 'command', command: desired.SessionStart.command }] }],
+      PreToolUse: [{ matcher: 'x', hooks: [{ type: 'command', command: desired.PreToolUse.hooks[0].command }] }],
+      PostToolUse: [{ hooks: [{ type: 'command', command: desired.PostToolUse.hooks[0].command }] }],
+    },
+    personal: { SessionStart: [{ type: 'command', command: 'echo keep' }] },
+  });
+  const first = editConfig('agy-hooks', legacy, {}, desired);
+  assert.deepEqual(first.conflicts, []);
+  const doc = JSON.parse(first.text);
+  assert.equal(doc.hooks, undefined);
+  assert.deepEqual(doc.personal, { SessionStart: [{ type: 'command', command: 'echo keep' }] });
+  assert.deepEqual(Object.keys(doc['quiteer-loom']), ['SessionStart', 'PreToolUse', 'PostToolUse']);
+  assert.equal(editConfig('agy-hooks', first.text, first.claims, desired).text, first.text);
+  const restored = JSON.parse(editConfig('agy-hooks', first.text, first.claims, {}).text);
+  assert.equal(restored['quiteer-loom'], undefined);
+  assert.deepEqual(restored.personal, { SessionStart: [{ type: 'command', command: 'echo keep' }] });
+  const fresh = editConfig('agy-hooks', '', {}, desired);
+  const named = editConfig('agy-hooks', JSON.stringify({ custom: { Stop: [{ type: 'command', command: 'echo bye' }] } }), {}, desired);
+  assert.equal(JSON.parse(named.text).custom.Stop[0].command, 'echo bye');
+  assert.equal(JSON.parse(fresh.text)['quiteer-loom'].SessionStart[0].command, desired.SessionStart.command);
 });
 
 test('desktop verifies complete clients, skips personal settings and only updates missing files', async t => {

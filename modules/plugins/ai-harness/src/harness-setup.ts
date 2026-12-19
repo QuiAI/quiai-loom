@@ -23,15 +23,29 @@ function hooks(agent: string, binary: string): Fields {
   // These paths are installed by Loom. Quote them for the client's command shell.
   if (process.platform === 'win32' && /[%!\r\n"]/u.test(binary)) throw new Error('CLI 路径无法安全用于 Windows 命令钩子。');
   const exe = process.platform === 'win32' ? '"' + binary + '"' : "'" + binary.replaceAll("'", "'\\''") + "'";
+  const command = (sub: string) => exe + ' ' + sub + ' --agent ' + agent + ' --loom-managed';
+  if (agent === 'antigravity') {
+    // Antigravity hooks use named top-level entries. SessionStart expects flat
+    // handlers, while PreToolUse/PostToolUse group handlers under a matcher.
+    const edit = 'Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file|multi_replace_file_content|multi_edit|create_file|apply_patch';
+    const handler = (sub: string, timeout?: number) => ({
+      type: 'command', command: command(sub), ...(timeout ? { timeout } : {}),
+    });
+    return {
+      SessionStart: handler('bootstrap'),
+      PreToolUse: { matcher: 'Bash|run_command|' + edit, hooks: [handler('guard')] },
+      PostToolUse: { matcher: edit, hooks: [handler('--fresh', 60)] },
+    };
+  }
   const hook = (event: string, sub: string, matcher?: string) => ({
-    ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: exe + ' ' + sub + ' --agent ' + agent + ' --loom-managed',
+    ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: command(sub),
       ...(event === 'UserPromptSubmit' ? { timeout: 310 } : {}) }],
   });
-  const edit = agent === 'codex' ? 'apply_patch' : agent === 'antigravity' ? 'Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file' : 'Edit|Write|MultiEdit';
-  const shell = agent === 'antigravity' ? 'Bash|run_command' : 'Bash';
+  const edit = agent === 'codex' ? 'apply_patch' : 'Edit|Write|MultiEdit';
+  const shell = 'Bash';
   return { SessionStart: hook('SessionStart', 'bootstrap'), PreToolUse: hook('PreToolUse', 'guard', agent === 'codex' ? 'shell|exec_command|apply_patch' : shell + '|' + edit),
     PostToolUse: hook('PostToolUse', '--fresh', edit),
-    ...(agent === 'antigravity' ? {} : { UserPromptSubmit: hook('UserPromptSubmit', 'source-prompt') }) };
+    UserPromptSubmit: hook('UserPromptSubmit', 'source-prompt') };
 }
 function clientConfigs(includeMissing = false) {
   const home = os.homedir();
@@ -51,7 +65,7 @@ function clientConfigs(includeMissing = false) {
   if (includeMissing || fs.existsSync(path.join(home, '.cursor'))) add('cursor', path.join(home, '.cursor/mcp.json'), 'json');
   if (includeMissing || fs.existsSync(path.join(home, '.gemini'))) {
     add('antigravity', path.join(home, '.gemini/config/mcp_config.json'), 'json');
-    add('antigravity', path.join(home, '.gemini/config/hooks.json'), 'hooks');
+    add('antigravity', path.join(home, '.gemini/config/hooks.json'), 'agy-hooks');
   }
   if (includeMissing || fs.statSync(path.join(home, '.workbuddy'), { throwIfNoEntry: false })?.isDirectory()) {
     add('workbuddy', path.join(home, '.workbuddy/mcp.json'), 'json');
@@ -74,12 +88,13 @@ function pluginEntries(format: Format, contributions: Record<string, Contributio
 function targets(binary: string, entry: string, contributions: Record<string, Contribution>, detected?: HarnessHost['desktopAgents']) {
   const plans = new Map<string, Target>();
   if (!fs.existsSync(entry)) throw new Error('缺少已编译的 Loom MCP 入口。');
+  const isHookFormat = (format: Format) => format === 'hooks' || format === 'agy-hooks';
   function add(agent: string, file: string, format: Format) {
     const mcp = { command: process.execPath, args: [entry, agent] };
-    const desired = format === 'hooks' ? hooks(agent, binary)
+    const desired = isHookFormat(format) ? hooks(agent, binary)
       : format === 'dsh' ? { mcp: { insert: [{ id: 'quiteer-loom', name: '@deepseek-ai/dsh-mcp-client',
         config: { serverName: 'loom', transport: 'stdio', ...mcp, toolCallTimeoutMs: 310_000 } }] } } : { mcp };
-    if (format !== 'hooks') {
+    if (!isHookFormat(format)) {
       Object.assign(desired, { plugins: pluginEntries(format, contributions) });
     }
     plans.set(path.resolve(file), { agent, format, desired });
@@ -156,7 +171,7 @@ export async function configureHarness(host: HarnessHost, action: HarnessAction,
           const original = read(file);
           const edit = editHostConfig(plan.format, original ?? '', previous?.fields ?? {}, plan.desired, false, true);
           if (edit.conflicts.length || previous?.manualProject) throw new Error('已有个人配置');
-          if (plan.format === 'hooks' && path.isAbsolute(binary) && !fs.existsSync(binary)) throw new Error('找不到本地服务组件');
+          if ((plan.format === 'hooks' || plan.format === 'agy-hooks') && path.isAbsolute(binary) && !fs.existsSync(binary)) throw new Error('找不到本地服务组件');
           if (!previous || previous.agent !== plan.agent || previous.format !== plan.format ||
               original !== edit.text || !Object.keys(previous.fields).length) blocked.add(plan.agent);
           ready.add(plan.agent);
@@ -212,7 +227,7 @@ export async function configureHarness(host: HarnessHost, action: HarnessAction,
         if (batch && (failedClients.has(plan.agent) || (!client?.disconnect && verified.includes(plan.agent)))) continue;
         try {
           assertExternalConfig(state.project, file);
-          if (plan.format === 'hooks' && Object.keys(plan.desired).length && path.isAbsolute(binary) && !fs.existsSync(binary)) throw new Error('找不到随包 Hook CLI。');
+          if ((plan.format === 'hooks' || plan.format === 'agy-hooks') && Object.keys(plan.desired).length && path.isAbsolute(binary) && !fs.existsSync(binary)) throw new Error('找不到随包 Hook CLI。');
           const before = read(file);
           const previous = journal.files[file];
           const manual = 'manualProject' in plan ? previous?.manualProject : undefined;

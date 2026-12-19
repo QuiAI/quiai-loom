@@ -1,5 +1,7 @@
 use crate::cli::CliOptions;
-use crate::hooks::{extract_files_from_hook_payload, read_stdin_if_piped};
+use crate::hooks::{
+    extract_files_from_hook_payload, hook_event_name, is_antigravity_agent, read_stdin_if_piped,
+};
 use crate::output::{diagnostic_failure, handle_unreachable};
 use crate::rpc::{
     build_get_diagnostics_req, build_trigger_lint_req, make_request_id, run_required_query,
@@ -38,6 +40,21 @@ pub(crate) fn ipc_check(opts: &CliOptions, socket_path: &str) -> ExitCode {
 
 pub(crate) fn run(opts: CliOptions, socket_path: &str) -> ExitCode {
     let raw_stdin = read_stdin_if_piped();
+    // Antigravity PostToolUse hooks must print a JSON object and keep the tool result intact.
+    let antigravity_post = opts.fresh_lint
+        && !opts.json_output
+        && is_antigravity_agent(&opts.caller)
+        && hook_event_name(&raw_stdin).as_deref() == Some("PostToolUse");
+    let code = run_with_stdin(opts, socket_path, raw_stdin);
+    if antigravity_post {
+        println!("{{}}");
+        ExitCode::SUCCESS
+    } else {
+        code
+    }
+}
+
+fn run_with_stdin(opts: CliOptions, socket_path: &str, raw_stdin: String) -> ExitCode {
     let effective_caller = if opts.caller == "hook-cli" && raw_stdin.contains("apply_patch") {
         "codex".to_string()
     } else {

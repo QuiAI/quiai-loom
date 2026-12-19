@@ -7,7 +7,10 @@ const { applyEdits, modify, parse }: typeof import('jsonc-parser') = toolchainRe
 const { parse: parseToml }: typeof import('smol-toml') = toolchainRequire('smol-toml');
 const { isSeq, parseDocument }: typeof import('yaml') = toolchainRequire('yaml');
 
-export type Format = 'json' | 'hooks' | 'toml' | 'dsh';
+export type Format = 'json' | 'hooks' | 'agy-hooks' | 'toml' | 'dsh';
+
+export const AGY_HOOK_NAME = 'quiteer-loom';
+const HOOK_FORMATS = new Set<Format>(['hooks', 'agy-hooks']);
 export type Fields = Record<string, unknown>;
 export interface Edit { text: string; claims: Fields; conflicts: string[] }
 
@@ -69,6 +72,63 @@ export function editConfig(format: Format, input: string, owned: Fields, desired
       }
       if (!found && want) text = set(text, ['hooks', event, -1], want);
       if (want) claims[event] = want; else delete claims[event];
+    }
+  } else if (format === 'agy-hooks') {
+    const root = json(text);
+    // Older Loom builds wrote Claude-style hooks under a top-level "hooks" key,
+    // which Antigravity rejects as an invalid named hook.
+    if (object(root.hooks)) {
+      const legacy = root.hooks;
+      for (const event of Object.keys(legacy)) {
+        const list = legacy[event];
+        if (!Array.isArray(list)) continue;
+        const kept: unknown[] = [];
+        for (const row of list) {
+          if (object(row) && Array.isArray(row.hooks)) {
+            const others = row.hooks.filter((hook: unknown) => !loomHook(hook));
+            if (others.length) kept.push({ ...row, hooks: others });
+          } else if (!loomHook(row)) kept.push(row);
+        }
+        if (kept.length) legacy[event] = kept; else delete legacy[event];
+      }
+      if (!Object.keys(legacy).length) delete root.hooks;
+    }
+    const existing = root[AGY_HOOK_NAME];
+    if (existing !== undefined && !object(existing)) throw new Error(AGY_HOOK_NAME + ' Hook 格式无效。');
+    const entry = object(existing) ? existing : (Object.keys(desired).length ? {} : undefined);
+    if (entry) {
+      for (const event of new Set([...Object.keys(owned), ...Object.keys(desired)])) {
+        const list = entry[event] ?? [];
+        if (!Array.isArray(list)) throw new Error(event + ' 格式无效。');
+        const want = desired[event];
+        const grouped = event === 'PreToolUse' || event === 'PostToolUse';
+        const nextList: unknown[] = [];
+        let replaced = false;
+        for (const row of list) {
+          const managed = same(row, owned[event]);
+          const ours = managed || (grouped
+            ? object(row) && Array.isArray(row.hooks) && row.hooks.some((hook: unknown) => loomHook(hook))
+            : loomHook(row));
+          if (!ours) { nextList.push(row); continue; }
+          if ((!want || strict) && !managed) { conflicts.push(event); nextList.push(row); continue; }
+          if (grouped && !managed) {
+            const others = (row as Fields).hooks as unknown[];
+            const kept = others.filter((hook: unknown) => !loomHook(hook));
+            if (kept.length) { nextList.push({ ...(row as Fields), hooks: kept }); continue; }
+          }
+          if (!replaced && want) { nextList.push(want); replaced = true; }
+        }
+        if (!replaced && want) nextList.push(want);
+        if (nextList.length) entry[event] = nextList; else delete entry[event];
+      }
+      if (Object.keys(entry).length) root[AGY_HOOK_NAME] = entry; else delete root[AGY_HOOK_NAME];
+    }
+    for (const event of new Set([...Object.keys(owned), ...Object.keys(desired)])) {
+      if (desired[event]) claims[event] = desired[event]; else delete claims[event];
+    }
+    if (!conflicts.length) {
+      const next = JSON.stringify(root, null, 2);
+      if (next !== text) text = next;
     }
   } else if (format === 'toml') {
     const servers = parseToml(text).mcp_servers;
@@ -140,8 +200,8 @@ export function editConfig(format: Format, input: string, owned: Fields, desired
 
 /** Reconcile all entries in memory before the host file is replaced once. */
 export function editHostConfig(format: Format, original: string, owned: Fields, desired: Fields, pluginsOnly = false, strict = false): Edit {
-  if (pluginsOnly && format === 'hooks') return { text: original, claims: {}, conflicts: [] };
-  if (format === 'hooks') return editConfig(format, original, owned, desired, undefined, strict);
+  if (pluginsOnly && HOOK_FORMATS.has(format)) return { text: original, claims: {}, conflicts: [] };
+  if (HOOK_FORMATS.has(format)) return editConfig(format, original, owned, desired, undefined, strict);
   const { plugins: before = {}, ...coreOwned } = owned;
   const { plugins: after = {}, ...coreDesired } = desired;
   if (!object(before) || !object(after)) throw new Error('Invalid plugin claims.');

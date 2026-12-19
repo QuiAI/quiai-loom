@@ -238,9 +238,9 @@ pub fn ensure_daemon_with_cache(project_root: &str, cache: Option<&str>) -> bool
 
 const GOLDEN_RULES_MD: &str = "# Quiteer Loom 全局协作协议
 - 查询项目链接：每次相关提问或追问都调用 pull_source 或 shadow-check pull，引用当次结果。拉取失败时说明原因，历史包仅供人工查档。
-- 查栈：开局优先跑 `shadow-check context`（或 `get_project_context`），读目录用 `shadow-check map --focus <dir>`，读文件骨架用 `shadow-check skim <file>`。
-- 防改崩与防覆盖：动公共模块前跑 `shadow-check impact <file>`；多文件重构前先 `shadow-check snapshot`；多会话并行时遵守 PreToolUse 跨会话文件互斥锁。
-- 质检：改完 `.ts/.vue` 跑 `shadow-check <files> --fresh`，改 Electron/Tauri 通信跑 `shadow-check ipc-check`，不跑冷启动全量 `eslint`/`vue-tsc`。
+- 查栈：开局优先跑 `shadow-check context`（或 MCP `get_project_context`），读目录/图谱用 MCP `get_repo_map`，读文件骨架用 `read_code_skeleton`，动公共模块前用 `get_file_impact`（或 `shadow-check map` / `skim` / `impact`）。
+- 工程门禁：改动后必须通过 MCP `trigger_lint` / `get_diagnostics`（或 `shadow-check --fresh`）校验；GUI 验收用 `qpilot`，Web/Electron 验收用 `shadow-check plugin run web-electron-verify`，不得跳过门禁。
+- 防改崩与防覆盖：多文件重构前先 `create_snapshot`（或 `shadow-check snapshot`）；多会话并行时遵守 PreToolUse 跨会话文件互斥锁。
 - 零侵入：绝不修改宿主 `eslint`/`tsconfig` 迁就 AI，不起阻塞的 `dev` 服务抢端口。
 - 止损：同一文件同一错误连修 2 次未过，立刻暂停并汇报卡点，严禁原地打转。
 ";
@@ -370,6 +370,46 @@ pub fn run_setup(
     };
 
     let build_hooks_json = |agent_name: &str, matcher_edit: &str, matcher_pre: &str| -> String {
+        if agent_name == "antigravity" {
+            let shell_project = format!("\"{}\"", project_root.replace('"', "\\\""));
+            let command = |sub: &str| {
+                escape_json_string(&format!(
+                    "shadow-check {} --agent antigravity --project {}",
+                    sub, shell_project
+                ))
+            };
+            return format!(
+                r#"{{
+  "quiteer-loom": {{
+    "SessionStart": [
+      {{ "type": "command", "command": {} }}
+    ],
+    "PreToolUse": [
+      {{
+        "matcher": {},
+        "hooks": [
+          {{ "type": "command", "command": {} }}
+        ]
+      }}
+    ],
+    "PostToolUse": [
+      {{
+        "matcher": {},
+        "hooks": [
+          {{ "type": "command", "command": {}, "timeout": 60 }}
+        ]
+      }}
+    ]
+  }}
+}}
+"#,
+                command("bootstrap"),
+                escape_json_string(matcher_pre),
+                command("guard"),
+                escape_json_string(matcher_edit),
+                command("--fresh")
+            );
+        }
         let prompt_hook = if matches!(agent_name, "claude-code" | "codex") {
             format!(
                 r#""UserPromptSubmit":[{{"hooks":[{{"type":"command","command":"shadow-check source-prompt --agent {}","timeout":310}}]}}],"#,
@@ -497,9 +537,14 @@ pub fn run_setup(
             "antigravity" => {
                 let mcp_p = home.join(".gemini/config/mcp_config.json");
                 let hooks_p = home.join(".gemini/config/hooks.json");
-                plans.push(crate::config_merge::plan(&hooks_p, |_| Ok(build_hooks_json("antigravity",
-                    "Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file",
-                    "Bash|run_command|Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file")))?);
+                let hooks_content = build_hooks_json(
+                    "antigravity",
+                    "Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file|multi_replace_file_content|multi_edit|create_file|apply_patch",
+                    "Bash|run_command|Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file|multi_replace_file_content|multi_edit|create_file|apply_patch",
+                );
+                plans.push(crate::config_merge::plan(&hooks_p, |old| {
+                    crate::config_merge::merge_agy_hooks(old, &hooks_content)
+                })?);
                 plans.push(crate::config_merge::plan(&mcp_p, |_| {
                     Ok(build_mcp_json("antigravity"))
                 })?);

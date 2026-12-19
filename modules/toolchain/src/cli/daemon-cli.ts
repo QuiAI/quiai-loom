@@ -129,13 +129,22 @@ async function runHeadlessSetup(projectRoot: string, target = 'all', disableFlag
     },
   });
 
+  const buildAgyHooks = (preMatcher: string, postMatcher: string) => {
+    const project = '"' + projectRoot.replaceAll('"', '\\"') + '"';
+    const command = (sub: string) => `shadow-check ${sub} --agent antigravity --project ${project}`;
+    return {
+      SessionStart: { type: 'command', command: command('bootstrap') },
+      PreToolUse: { matcher: preMatcher, hooks: [{ type: 'command', command: command('guard') }] },
+      PostToolUse: { matcher: postMatcher, hooks: [{ type: 'command', command: command('--fresh'), timeout: 60 }] },
+    };
+  };
   const buildHooksObj = (agent: string, preMatcher: string, postMatcher: string) => ({
-    hooks: {
-      ...(['claude-code', 'codex'].includes(agent) ? { UserPromptSubmit: [{ hooks: [{ type: 'command', command: `shadow-check source-prompt --agent ${agent}`, timeout: 310 }] }] } : {}),
-      SessionStart: [{ hooks: [{ type: 'command', command: `shadow-check bootstrap --agent ${agent}` }] }],
-      PreToolUse: [{ matcher: preMatcher, hooks: [{ type: 'command', command: `shadow-check guard --agent ${agent}` }] }],
-      PostToolUse: [{ matcher: postMatcher, hooks: [{ type: 'command', command: `shadow-check --fresh --agent ${agent}` }] }],
-    },
+      hooks: {
+        ...(['claude-code', 'codex'].includes(agent) ? { UserPromptSubmit: [{ hooks: [{ type: 'command', command: `shadow-check source-prompt --agent ${agent}`, timeout: 310 }] }] } : {}),
+        SessionStart: [{ hooks: [{ type: 'command', command: `shadow-check bootstrap --agent ${agent}` }] }],
+        PreToolUse: [{ matcher: preMatcher, hooks: [{ type: 'command', command: `shadow-check guard --agent ${agent}` }] }],
+        PostToolUse: [{ matcher: postMatcher, hooks: [{ type: 'command', command: `shadow-check --fresh --agent ${agent}` }] }],
+      },
   });
 
   function outsideProject(file: string) {
@@ -176,18 +185,18 @@ async function runHeadlessSetup(projectRoot: string, target = 'all', disableFlag
       const p1 = path.join(home, '.gemini', 'config', 'mcp_config.json');
       const p2 = path.join(home, '.gemini', 'config', 'hooks.json');
       writeConfig(p1, JSON.stringify(buildMcpObj('antigravity'), null, 2));
-      writeConfig(
-        p2,
-        JSON.stringify(
-          buildHooksObj(
-            'antigravity',
-            'Bash|run_command|Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file',
-            'Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file',
-          ),
-          null,
-          2,
+      const beforeHooks = fs.existsSync(p2) ? fs.readFileSync(p2, 'utf8') : null;
+      const hooks = editConfig(
+        'agy-hooks',
+        beforeHooks ?? '',
+        {},
+        buildAgyHooks(
+          'Bash|run_command|Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file|multi_replace_file_content|multi_edit|create_file|apply_patch',
+          'Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file|multi_replace_file_content|multi_edit|create_file|apply_patch',
         ),
       );
+      if (hooks.conflicts.length) throw new Error('已有其他 Loom Hook：' + hooks.conflicts.join(', '));
+      writeConfig(p2, hooks.text, beforeHooks);
       written.push(p1, p2);
     } else if (agent === 'codex') {
       const p1 = path.join(codexHome, 'config.toml');
