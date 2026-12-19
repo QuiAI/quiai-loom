@@ -9,10 +9,10 @@
 | 通用办公 / 产品 | `general-product` | 飞书 CLI、蓝湖原型 |
 | 测试验收 | `qa-verify` | 飞书 CLI、蓝湖原型、Web / Electron 验证、端口雷达 |
 | 前端开发 | `frontend` | 前端项目诊断、端口雷达、Git 安全、AI 接入、Context7、蓝湖原型、Sentry |
-| 后端 / 全栈 | `backend-fullstack` | 前端项目诊断、DBHub、端口雷达、Git 安全、AI 接入、Context7、Graphify、Sentry |
+| 后端 / 全栈 | `backend-fullstack` | 前端项目诊断、DBHub、端口雷达、Git 安全、AI 接入、Context7、Sentry |
 | 跨端客户端 | `client-cross` | Flutter / Dart、Web / Electron 验证、端口雷达、Git 安全、AI 接入 |
 
-预设只决定插件组合。外部账号授权、数据库连接和调试环境需要分别准备。[查看每个插件的依赖与权限](../plugins/)
+预设保留当前工作区的图谱选择。需要时可在[代码图谱](../plugins/#代码图谱)中选择 CodeGraph CLI 或 Graphify。外部账号授权、数据库连接和调试环境需要分别准备。[查看每个插件的依赖与权限](../plugins/)
 
 ## 7 类岗位用法
 

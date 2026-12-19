@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { pluginsBridge } from '@/bridge/plugins';
+import { GraphEnginePicker } from '@/components/GraphEnginePicker';
+import { graphSelection, isGraphEngine } from '@/lib/graphEngines';
 import { CodeGraphPanel } from '@/components/CodeGraphPanel';
 import { PluginIcon } from '@/components/PluginIcon';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
@@ -45,6 +47,29 @@ interface DoctorCheck {
 export function PluginDetailPage() {
   const { id = '' } = useParams();
   const pluginId = decodeURIComponent(id);
+  const { plugins, projectRoot } = useAppStore();
+  if (!isGraphEngine(pluginId)) return <PluginDetails key={pluginId} pluginId={pluginId} />;
+
+  const { active } = graphSelection(plugins.status === 'ready' ? plugins.data : []);
+  return (
+    <div className="mx-auto flex max-w-5xl flex-col gap-4" key={projectRoot}>
+      <BackToMarket />
+      <GraphEnginePicker />
+      {active && projectRoot && <PluginDetails key={active.id} pluginId={active.id} />}
+    </div>
+  );
+}
+
+function BackToMarket() {
+  return (
+    <Link to="/tools" className="inline-flex items-center gap-1.5 self-start text-xs text-[var(--fg-muted)] hover:text-[var(--fg)]">
+      <ArrowLeft className="h-3.5 w-3.5" /> 返回插件市场
+    </Link>
+  );
+}
+
+function PluginDetails({ pluginId }: { pluginId: string }) {
+  const graph = isGraphEngine(pluginId);
   const { plugins, projectRoot, refreshPlugins } = useAppStore();
   const item = plugins.status === 'ready' ? plugins.data.find((p) => p.id === pluginId) : undefined;
 
@@ -167,9 +192,7 @@ export function PluginDetailPage() {
   if (pluginId === 'sentry-observability') {
     return (
       <div className="space-y-3">
-        <Link to="/tools" className="inline-flex items-center gap-1 text-xs text-[var(--fg-muted)] hover:text-[var(--fg)]">
-          <ArrowLeft className="h-3.5 w-3.5" /> 返回插件市场
-        </Link>
+        <BackToMarket />
         <SentryPage />
       </div>
     );
@@ -177,9 +200,7 @@ export function PluginDetailPage() {
   if (pluginId === 'dbhub') {
     return (
       <div className="space-y-3">
-        <Link to="/tools" className="inline-flex items-center gap-1 text-xs text-[var(--fg-muted)] hover:text-[var(--fg)]">
-          <ArrowLeft className="h-3.5 w-3.5" /> 返回插件市场
-        </Link>
+        <BackToMarket />
         <DatabasePage />
       </div>
     );
@@ -187,9 +208,7 @@ export function PluginDetailPage() {
   if (pluginId.includes('feishu') && item?.enabled) {
     return (
       <div className="space-y-3">
-        <Link to="/tools" className="inline-flex items-center gap-1 text-xs text-[var(--fg-muted)] hover:text-[var(--fg)]">
-          <ArrowLeft className="h-3.5 w-3.5" /> 返回插件市场
-        </Link>
+        <BackToMarket />
         <Button variant="outline" size="sm" disabled={busy !== null}
           onClick={() => void runLifecycle('停用插件', () => pluginsBridge.setEnabled(projectRoot, pluginId, false))}>
           停用
@@ -205,31 +224,27 @@ export function PluginDetailPage() {
   );
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-4">
-      <div className="flex items-center justify-between gap-2">
-        <Link
-          to="/tools"
-          className="inline-flex items-center gap-1.5 text-xs text-[var(--fg-muted)] transition hover:text-[var(--fg)]"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          返回插件市场
-        </Link>
-      </div>
+    <div className={graph ? 'contents' : 'mx-auto flex max-w-5xl flex-col gap-4'}>
+      {!graph && <BackToMarket />}
 
       <Card className="flex flex-wrap items-start justify-between gap-3 p-5">
         <div className="flex items-start gap-3">
           <PluginIcon pluginId={pluginId} className="h-10 w-10" />
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg font-semibold tracking-tight">{item?.name ?? pluginId}</h1>
-              {item?.version && <Badge tone="neutral">v{item.version}</Badge>}
-              <Badge tone={item?.enabled ? 'ok' : 'neutral'}>{item?.enabled ? '已启用' : '已停用'}</Badge>
+              {graph ? <h2 className="text-sm font-semibold">{item?.name}</h2>
+                : <h1 className="text-lg font-semibold tracking-tight">{item?.name ?? pluginId}</h1>}
+              {item?.version && <Badge tone="neutral">{graph && '插件 '}v{item.version}</Badge>}
+              {!graph && <Badge tone={item?.enabled ? 'ok' : 'neutral'}>{item?.enabled ? '已启用' : '已停用'}</Badge>}
             </div>
-            <p className="mt-1 text-xs text-[var(--fg-muted)]">{item?.description ?? pluginId}</p>
+            <p className="mt-1 text-xs text-[var(--fg-muted)]">
+              {pluginId === 'graphify' ? '在项目目录执行下方命令建图，再用 god-nodes 查看关键节点。'
+                : graph ? '首次使用请运行全量建图，源码变化后可增量更新。' : item?.description ?? pluginId}
+            </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button
+          {!graph && <Button
             variant={item?.enabled ? 'outline' : 'primary'}
             size="sm"
             disabled={busy !== null}
@@ -240,7 +255,7 @@ export function PluginDetailPage() {
             }
           >
             {item?.enabled ? '停用' : '启用'}
-          </Button>
+          </Button>}
           <Button
             variant="outline"
             size="sm"
@@ -302,6 +317,14 @@ export function PluginDetailPage() {
 
       {pluginId === 'codegraph' && item?.enabled && projectRoot && (
         <CodeGraphPanel key={projectRoot} projectRoot={projectRoot} />
+      )}
+
+      {pluginId === 'graphify' && (
+        <Card className="space-y-2">
+          <h2 className="text-sm font-semibold">建图与查询</h2>
+          <pre className="overflow-x-auto text-xs leading-relaxed">{`shadow-check plugin run graphify build --json
+shadow-check plugin run graphify god-nodes --json`}</pre>
+        </Card>
       )}
 
       {/* Action Tabs */}

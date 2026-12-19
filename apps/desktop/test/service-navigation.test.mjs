@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 
-test('independent services, scoped library and live-only monitor', {
+test('exclusive graph engines, independent services, scoped library and live-only monitor', {
   skip: !process.env.QUITEER_BROWSER_PATH && 'Set QUITEER_BROWSER_PATH to Chrome',
 }, async t => {
   const server = await preview({ root: 'apps/desktop', configFile: false, preview: { host: '127.0.0.1', port: 0 } });
@@ -35,9 +35,16 @@ test('independent services, scoped library and live-only monitor', {
       if (cmd === 'read_workspaces_registry') return '[{"id":"a","name":"甲","path":"/tmp/a"}]';
       if (cmd === 'query_daemon_health') return ok({ pid: 1, projectHash: 'a' });
       if (cmd === 'plugin_list') return { ok: true, result: [
-        ['quiteer-plugin-feishu-tables', '飞书 CLI'], ['lanhu-design', '蓝湖原型'], ['git-safety', 'Git 安全'], ['codegraph', 'CodeGraph CLI'],
-      ].map(([id, name]) => ({ manifest: { id, name }, enabled: localStorage.getItem(id) !== 'off' })) };
+        ['quiteer-plugin-feishu-tables', '飞书 CLI'], ['lanhu-design', '蓝湖原型'], ['git-safety', 'Git 安全'],
+        ['codegraph', 'CodeGraph CLI'], ['graphify', 'Graphify'],
+      ].map(([id, name]) => ({ manifest: { id, name },
+        enabled: (localStorage.getItem(id) ?? (id === 'graphify' ? 'off' : 'on')) === 'on' })) };
       if (cmd === 'plugin_enable' || cmd === 'plugin_disable') {
+        if (cmd === 'plugin_enable' && ['graphify', 'codegraph'].includes(args.id)) {
+          if (!args.switchConflicts) return { ok: false, message: 'PLUGIN_CONFLICT' };
+          if (window.graphBusy) return { ok: false, message: '图谱正在建图' };
+          localStorage.setItem(args.id === 'graphify' ? 'codegraph' : 'graphify', 'off');
+        }
         localStorage.setItem(args.id, cmd === 'plugin_enable' ? 'on' : 'off');
         return { ok: true };
       }
@@ -124,7 +131,20 @@ test('independent services, scoped library and live-only monitor', {
   assert.equal(saved.releaseVersion, 'unassigned');
   await link('插件').click();
   const marketCard = id => page.locator('a[href="#/tools/' + id + '"]');
-  await marketCard('codegraph').click();
+  const graphCard = page.getByRole('link', { name: /代码图谱/ });
+  const search = page.getByPlaceholder('搜索插件名称或 ID…');
+  for (const term of ['graphify', 'CodeGraph']) {
+    await search.fill(term);
+    await graphCard.waitFor();
+    assert.equal(await graphCard.count(), 1);
+  }
+  await search.fill('');
+  assert.equal(await marketCard('graphify').count(), 0);
+  await graphCard.click();
+  const engine = name => page.getByRole('radio', { name, exact: true });
+  const selected = name => page.getByRole('radio', { name, exact: true, checked: true }).waitFor();
+  await selected('CodeGraph CLI');
+  await page.getByText('理解架构与模块关系').waitFor();
   await button('全量建图').click();
   await page.getByText('索引已就绪 · 2 个文件 · 4 个节点 · 3 条关系').waitFor();
   await page.getByLabel('代码符号').fill('load');
@@ -134,6 +154,36 @@ test('independent services, scoped library and live-only monitor', {
   await button('两层影响范围').click();
   await page.getByText('源码已变化，请同步').waitFor();
   assert.equal(await page.getByText(/client.ts:2/).count(), 0);
+  await page.evaluate(() => { window.graphBusy = true; });
+  await engine('Graphify').click();
+  await page.getByText('图谱正在建图').waitFor();
+  await selected('CodeGraph CLI');
+  await page.evaluate(() => { window.graphBusy = false; });
+  await engine('Graphify').click();
+  await selected('Graphify');
+  await page.getByText(/shadow-check plugin run graphify build/).waitFor();
+  assert.equal(await button('全量建图').count(), 0);
+  await page.goto(base + '/tools/graphify');
+  await page.reload();
+  await selected('Graphify');
+  await engine('CodeGraph CLI').click();
+  await button('全量建图').waitFor();
+  await engine('关闭图谱').click();
+  await selected('关闭图谱');
+  assert.equal(await button('全量建图').count(), 0);
+  await link('插件').click();
+  await graphCard.getByText('已停用').waitFor();
+  await button('全部插件').click();
+  assert.equal(await graphCard.count(), 0);
+  await page.evaluate(() => {
+    localStorage.setItem('graphify', 'on');
+    localStorage.setItem('codegraph', 'on');
+  });
+  await page.reload();
+  await graphCard.getByText('待选择').click();
+  await page.getByText(/旧配置同时启用了两个引擎/).waitFor();
+  await engine('Graphify').click();
+  await selected('Graphify');
   await link('插件').click();
   for (const [id, name] of [['quiteer-plugin-feishu-tables', '飞书'], ['lanhu-design', '蓝湖']]) {
     await marketCard(id).click();

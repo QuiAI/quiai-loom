@@ -543,6 +543,34 @@ test('invalid namespaces and duplicate registrations leave the accepted plugin a
   assert.equal(runtime.has('other'), false);
 });
 
+test('code graph engines are opt-in and switch exclusively per workspace, including legacy dual enablement', async t => {
+  const { workspace, config, project, cache } = fixture(t);
+  const market = new PluginMarket(workspace, config);
+  const command = (...args: string[]) => market.command(parsePluginArgs(args).params);
+  const engines = ['codegraph', 'graphify'];
+  const active = () => engines.filter(id => market.runtime.enabled(id));
+  assert.deepEqual(active(), []);
+  assert.ok((await command('enable', 'graphify')).ok);
+  for (const id of engines) {
+    const conflict = await command('enable', id);
+    assert.ok(!conflict.ok && conflict.incomplete && conflict.code === 'PLUGIN_CONFLICT');
+    assert.deepEqual(active(), engines.filter(other => other !== id));
+    assert.ok((await command('enable', id, '--switch')).ok);
+    assert.deepEqual(active(), [id]);
+  }
+  const storage = new LocalPluginStorage(project, cache, path.join(config, 'plugin-settings', workspace.paths.projectHash));
+  storage.write('codegraph', { ...storage.read('codegraph', false), enabled: true });
+  assert.deepEqual(active(), engines);
+  for (const id of engines) {
+    await assert.rejects(market.runtime.execute(id, 'query', 'test', async () => null), { code: 'PLUGIN_CONFLICT' });
+  }
+  assert.ok((await command('enable', 'codegraph', '--switch')).ok);
+  assert.deepEqual(active(), ['codegraph']);
+  assert.ok((await command('disable', 'codegraph')).ok);
+  assert.deepEqual(active(), []);
+  assert.deepEqual(fs.readdirSync(project), []);
+});
+
 test('one-sided conflicts block both directions; explicit switch requires all writers idle', async t => {
   const { workspace, config } = fixture(t);
   for (const [id, conflictsWith] of [['first', ['second']], ['second', []]] as const) {

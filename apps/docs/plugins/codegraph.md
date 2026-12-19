@@ -4,7 +4,7 @@ description: 在 Git 工作区外构建 CodeGraph 索引，查询调用方、被
 
 # CodeGraph CLI
 
-要查「谁调用了这个函数」或「改它可能影响什么」，可以启用 CodeGraph。需要查最短路径、社区聚类或高连接节点时，可继续使用 [Graphify](/plugins/graphify)。两者独立启停，默认均关闭。
+要查「谁调用了这个函数」或「改它可能影响什么」，可以启用 CodeGraph。需要查最短路径、社区聚类或高连接节点时，可继续使用 [Graphify](/plugins/graphify)。两个引擎[按工作区互斥](/plugins/#代码图谱)，默认关闭。切换后保留各自的索引。
 
 ## 安装与验证
 
@@ -16,11 +16,11 @@ npm install --ignore-scripts --prefix "$HOME/.config/quiteer-loom/tools/codegrap
 
 也可以在启动守护进程前将 `QUITEER_CODEGRAPH_CLI` 设为已安装包的 `npm-shim.js` 绝对路径。插件会检查版本和平台组件，关闭上游遥测与自动下载。无需在项目中运行 `codegraph init` 或安装 MCP。
 
-在 Git 工作区打开「插件 → CodeGraph CLI」，运行自检，启用后点击「全量建图」。也可以在项目目录运行以下命令。
+在 Git 工作区打开「插件 → 代码图谱」，选择 CodeGraph CLI，检查自检结果后点击「全量建图」。也可以在项目目录运行以下命令。
 
 ```sh
 shadow-check plugin doctor codegraph --json
-shadow-check plugin enable codegraph --json
+shadow-check plugin enable codegraph --switch --json
 shadow-check plugin run codegraph build --json
 shadow-check plugin run codegraph status --json
 ```

@@ -30,6 +30,7 @@ export interface MarketplacePlugin {
   recommended: boolean;
   runtimeMode?: string;
   status?: string;
+  conflictsWith?: string[];
   matchedStacks: string[];
   configSchema?: PluginConfigSchemaField[];
 }
@@ -86,6 +87,7 @@ export const pluginsBridge = {
             configSchema: Array.isArray(m.configSchema)
               ? (m.configSchema as PluginConfigSchemaField[])
               : undefined,
+            conflictsWith: Array.isArray(m.conflictsWith) ? m.conflictsWith.map(String) : [],
             matchedStacks: Array.isArray(r.matchedStacks)
               ? r.matchedStacks.map(String)
               : [],
@@ -97,9 +99,9 @@ export const pluginsBridge = {
     }
   },
 
-  async setEnabled(projectRoot: string, id: string, enable: boolean): Promise<void> {
+  async setEnabled(projectRoot: string, id: string, enable: boolean, switchConflicts = false): Promise<void> {
     const cmd = enable ? 'plugin_enable' : 'plugin_disable';
-    const raw = await invoke<unknown>(cmd, { projectRoot, id });
+    const raw = await invoke<unknown>(cmd, { projectRoot, id, ...(enable && { switchConflicts }) });
     unwrapResult(raw);
   },
 

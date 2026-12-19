@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { monitorBridge } from '@/bridge/monitor';
 import { PluginIcon } from '@/components/PluginIcon';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { marketEntries } from '@/lib/graphEngines';
 import { serviceEnabled } from '@/lib/sourceSections';
 import { useAppStore } from '@/stores/useAppStore';
 
@@ -86,12 +87,12 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       },
     }));
 
-    const pluginItems: PaletteAction[] = pluginList.filter(p => p.enabled).map((p) => ({
+    const pluginItems: PaletteAction[] = marketEntries(pluginList).filter(p => p.enabled).map((p) => ({
       id: `plugin-${p.id}`,
       pluginId: p.id,
       group: '插件',
       label: p.name,
-      hint: '已启用',
+      hint: p.engineName ?? '已启用',
       run: () => navigate(`/tools/${encodeURIComponent(p.id)}`),
     }));
 

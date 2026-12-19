@@ -6,11 +6,11 @@ description: 用 Graphify 在工作树外构建本地代码图谱，查询关联
 
 ## 场景
 
-接手陌生仓库时，用 `graphify` 找连接最多的节点，再沿着关系定位源文件。插件使用本地代码解析与 Leiden 聚类，查询读取最近一次成功构建的图谱。
+接手陌生仓库时，用 `graphify` 找连接最多的节点，再沿着关系定位源文件。插件使用本地代码解析与 Leiden 聚类，查询读取最近一次成功构建的图谱。需要跟踪函数调用或增量同步时，可切换到 [CodeGraph CLI](/plugins/codegraph)。两个引擎[按工作区互斥](/plugins/#代码图谱)，默认关闭。切换后保留各自的索引。
 
 ## 依赖
 
-在「插件市场」选择工作区，打开「AI 接入与知识 → Graphify」。体检会优先查找已有的 Python 3.11.5 至 3.14、Graphify 0.9.129 和 Leiden 后端。
+选择工作区，在「插件 → 代码图谱」中选择 Graphify。体检会优先查找已有的 Python 3.11.5 至 3.14、Graphify 0.9.129 和 Leiden 后端。
 
 缺少兼容环境时，Windows x64 用户可在「插件市场 → 下载组件」获取包含 Python、Graphify 和 Leiden 的运行组件。下载需要联网，后续可在「插件详情 → 运行组件」检查更新或回退。
 
@@ -18,10 +18,11 @@ description: 用 Graphify 在工作树外构建本地代码图谱，查询关联
 
 ## 一步验证
 
-启用插件，在目标项目根目录运行。
+在目标项目根目录切换到 Graphify 并建图。
 
 ```sh
-shadow-check plugin graphify build --json
+shadow-check plugin enable graphify --switch --json
+shadow-check plugin run graphify build --json
 ```
 
 核对 `scope` 指向目标目录，再看 `builtAt`、`nodes`、`edges` 和 `diagnostics`。首次构建为全量，后续可复用已有图谱。要强制重建，在 `build` 后加 `--full`。

@@ -1,12 +1,12 @@
 ---
-description: 对照 Quiteer Loom 12 个内置工作区插件的用途、依赖、权限、联网时机、桌面入口和最短验收命令。
+description: 对照 Quiteer Loom 内置工作区插件的用途、依赖、权限、联网时机、桌面入口和最短验收命令。
 ---
 
-# 12 个内置插件
+# 内置插件
 
-打开左侧「插件市场」，从下方四类中挑选需要的插件，也可以从[岗位与预设](/guide/roles)开始。仓库里的 `plugins/antigravity` 是客户端接入包，不计入这 12 个插件。
+打开左侧「插件市场」，从下方四类中挑选需要的插件，也可以从[岗位与预设](/guide/roles)开始。仓库里的 `plugins/antigravity` 是客户端接入包，不计入工作区插件。
 
-左侧进入「插件市场」时，**管理范围默认是全局**。飞书 CLI、蓝湖原型、Context7、DBHub、Flutter / Dart、Web / Electron 验证、Sentry 和端口雷达支持全局开关。AI 接入、前端项目诊断、Git 安全和 Graphify 需要先选工作区。
+左侧进入「插件市场」时，**管理范围默认是全局**。飞书 CLI、蓝湖原型、Context7、DBHub、Flutter / Dart、Web / Electron 验证、Sentry 和端口雷达支持全局开关。AI 接入、前端项目诊断、Git 安全和代码图谱需要先选工作区。
 
 在「管理范围」中选择工作区和目录，再调整开关或应用岗位预设。底栏的当前工作区不会跟着切换。已单独设置的开关不受全局更改影响，在「插件详情」中点击「跟随全局开关」可恢复。开关的跟随关系不会复制连接、密钥或缓存。
 
@@ -14,7 +14,7 @@ description: 对照 Quiteer Loom 12 个内置工作区插件的用途、依赖�
 
 - **工作台**　先选当前仓库，从「已启用工具」进入插件。要修改其他仓库的开关，请回到「插件市场」核对管理范围。
 - **独立页面**　飞书和蓝湖可分别从「插件」打开或固定到侧栏。Sentry 和 DBHub 点「进入数据页」，分别查询异常事件和数据库结构。首次查询前先配置凭据并完成体检。
-- **插件详情**　Context7、Graphify、前端项目诊断、Flutter / Dart、Web / Electron 验证、端口雷达和 Git 安全在详情中查看配置与可用操作。需要 Agent 调用时，按下方各插件说明核对 CLI 或 MCP 入口。
+- **插件详情**　Context7、代码图谱、前端项目诊断、Flutter / Dart、Web / Electron 验证、端口雷达和 Git 安全在详情中查看配置与可用操作。需要 Agent 调用时，按下方各插件说明核对 CLI 或 MCP 入口。
 - **监控**　打开「监控 → 服务与插件运行态」查看运行情况。工具无法使用时，先区分服务离线、插件停用和缺少凭据，再看[恢复步骤](/guide/plugin-recovery)。
 
 ## 分清三个状态
@@ -72,15 +72,26 @@ description: 对照 Quiteer Loom 12 个内置工作区插件的用途、依赖�
 - **权限与联网**　本地只读依赖清单。下载组件和查询上游文档时需要联网。
 - **最短验收**　`shadow-check plugin context7 scan --json` 核对识别出的清单和库名。
 
-### [CodeGraph CLI](/plugins/codegraph) · `codegraph`
+### 代码图谱
 
-- **入口与依赖**　「插件 → CodeGraph CLI」。需要 Git 和单独安装的 CodeGraph CLI 1.6.7。
+在「插件 → 代码图谱」为当前工作区选择引擎。新工作区默认关闭。切换会停用原引擎，两个索引分别保留在工作树外。旧配置如同时启用了两者，请重新选择一个引擎或关闭图谱。
+
+| 想完成的任务 | 选择引擎 | 在项目目录执行 |
+| --- | --- | --- |
+| 查调用方、被调用方和两层影响范围 | [CodeGraph CLI](/plugins/codegraph) | `shadow-check plugin enable codegraph --switch --json` |
+| 找模块聚类、关键节点和最短路径 | [Graphify](/plugins/graphify) | `shadow-check plugin enable graphify --switch --json` |
+
+不带 `--switch` 时，如另一个引擎已启用，命令会返回 `PLUGIN_CONFLICT` 并保留原选择。引擎忙碌时请等当前操作结束再切换。要关闭图谱，可点击「关闭图谱」，或执行 `shadow-check plugin disable <当前引擎 ID> --json`。
+
+#### [CodeGraph CLI](/plugins/codegraph) · `codegraph`
+
+- **入口与依赖**　「插件 → 代码图谱 → CodeGraph CLI」。需要 Git 和单独安装的 CodeGraph CLI 1.6.7。
 - **权限与联网**　安装需要联网。建图和查询使用工作树外的本地快照，代码变更后需要同步。
 - **最短验收**　启用后运行 `shadow-check plugin run codegraph build --json`，再用 `callers` 查询实际符号。
 
-### [Graphify](/plugins/graphify) · `graphify`
+#### [Graphify](/plugins/graphify) · `graphify`
 
-- **入口与依赖**　「插件市场 → Graphify → 插件详情 → 环境体检」。优先复用已有环境，托管组件包含 Python、Graphify 0.9.129 和 Leiden 后端。
+- **入口与依赖**　「插件 → 代码图谱 → Graphify → Doctor 自检」。优先复用已有环境，托管组件包含 Python、Graphify 0.9.129 和 Leiden 后端。
 - **权限与联网**　读取工作树，写入外置图谱缓存。下载组件需要联网，建图和查询在本地完成。
 - **最短验收**　`shadow-check plugin graphify build --json` 检查建图范围、节点数和边数。
 

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { RefreshCw, Search, Sparkles } from 'lucide-react';
 import { OnboardingModal } from '@/components/OnboardingModal';
+import { marketEntries } from '@/lib/graphEngines';
 import { serviceEnabled, services, type Service } from '@/lib/sourceSections';
 import { ServicePin } from '@/components/ServicePin';
 import { PluginIcon } from '@/components/PluginIcon';
@@ -14,7 +15,7 @@ export function ToolsPage() {
   const [onlyEnabled, setOnlyEnabled] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
 
-  const pluginList = plugins.status === 'ready' ? plugins.data : [];
+  const pluginList = useMemo(() => plugins.status === 'ready' ? marketEntries(plugins.data) : [], [plugins]);
   const activeServices = (Object.keys(services) as Service[]).filter(service => serviceEnabled(service, pluginList));
   const enabledCount = pluginList.filter((p) => p.enabled).length;
 
@@ -34,7 +35,7 @@ export function ToolsPage() {
           <h1 className="text-lg font-semibold tracking-tight">工具与插件市场</h1>
           <p className="text-xs text-[var(--fg-muted)]">
             {plugins.status === 'ready'
-              ? `${pluginList.length} 个内置插件 · ${enabledCount} 个已启用`
+              ? `${pluginList.length} 个插件入口 · ${enabledCount} 个已启用`
               : '插件市场与外部工具'}
           </p>
         </div>
@@ -91,7 +92,9 @@ export function ToolsPage() {
                   <span className="truncate text-sm font-medium">{p.name}</span>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {p.category && <Badge>{p.category}</Badge>}
-                    <Badge tone={p.enabled ? 'ok' : 'neutral'}>{p.enabled ? '已启用' : '已停用'}</Badge>
+                    <Badge tone={p.conflict ? 'warning' : p.enabled ? 'ok' : 'neutral'}>
+                      {p.conflict ? '待选择' : p.engineName ?? (p.enabled ? '已启用' : '已停用')}
+                    </Badge>
                   </div>
                 </div>
                 <p className="mt-1 line-clamp-2 text-xs text-[var(--fg-muted)]">{p.description ?? p.id}</p>

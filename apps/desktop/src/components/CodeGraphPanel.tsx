@@ -44,7 +44,7 @@ export function CodeGraphPanel({ projectRoot }: { projectRoot: string }) {
   return (
     <Card className="space-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">代码图谱</h2>
+        <h2 className="text-sm font-semibold">建图与查询</h2>
         <div className="flex gap-2">
           {(['status', 'build', 'sync'] as const).map(action => (
             <Button key={action} size="sm" variant="outline" disabled={!!pending} onClick={() => void run(action)}>
@@ -53,7 +53,7 @@ export function CodeGraphPanel({ projectRoot }: { projectRoot: string }) {
           ))}
         </div>
       </div>
-      <p className="text-xs text-[var(--fg-muted)]">首次使用请全量建图，修改代码后可增量更新。索引保存在工作区外，静态分析结果请对照源码核实。</p>
+      <p className="text-xs text-[var(--fg-muted)]">索引保存在工作区外。动态调用和同名符号可能影响静态分析结果，请对照源码核实。</p>
       <form className="flex flex-wrap items-center gap-2" onSubmit={e => {
         e.preventDefault();
         if (!pending && symbol.trim()) void run('query', symbol);

@@ -568,7 +568,8 @@ export class ShadowToolchainDaemon {
     this.ipcServer.register('graphify_gate', async (rawParams) => {
       const t0 = Date.now();
       const params = (rawParams ?? {}) as { caller?: AgentCaller };
-      if (!this.market.runtime.has('graphify')) {
+      if (!this.market.runtime.has('graphify') ||
+          (this.market.runtime.has('codegraph') && this.market.runtime.enabled('codegraph'))) {
         return { enabled: false, compactText: '' };
       }
       const { status } = this.market.runtime.state('graphify', 0);
@@ -618,8 +619,10 @@ export class ShadowToolchainDaemon {
       const phase = params.phase ?? 'session_start';
       const callerKey = String(params.caller ?? 'hook-cli').trim().toLowerCase();
       const allPlugins = this.market.runtime.list(new Set());
+      // Legacy workspaces may have enabled both engines before they were exclusive.
+      const enabledIds = new Set(allPlugins.filter(item => item.enabled).map(item => item.manifest.id));
       const active = allPlugins.filter((item) => {
-        if (!item.enabled) return false;
+        if (!item.enabled || item.manifest.conflictsWith?.some(id => enabledIds.has(id))) return false;
         const { status } = this.market.runtime.state(item.manifest.id, 0);
         return status !== 'disabled' && status !== 'circuit_open';
       });
