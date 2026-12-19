@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { sourceSection, sectionLabels, sourceKinds, type SourceSection } from '@/lib/sourceSections';
 import {
   AlertTriangle,
   BookOpen,
@@ -39,13 +39,6 @@ import {
   type WorkspaceSourceItem,
 } from '@/bridge/sources';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import {
   Dialog,
   DialogContent,
@@ -91,14 +84,6 @@ function isOlderThan24h(ts?: number): boolean {
   return Boolean(ts && Date.now() - ts > 24 * 3_600_000);
 }
 
-function detectKind(url: string, explicit?: string): string {
-  if (explicit && explicit !== 'custom') return explicit;
-  if (/lanhuapp\.com/i.test(url)) return 'lanhu';
-  if (/feishu\.cn|larksuite\.com/i.test(url)) return 'feishu-table';
-  if (/mastergo\.com/i.test(url)) return 'mastergo';
-  return explicit || 'custom';
-}
-
 function sourceUrl(s: UnifiedSource): string {
   return s.scope === 'workspace' ? s.item.url : s.entry.url;
 }
@@ -107,8 +92,8 @@ function sourceTitle(s: UnifiedSource): string {
   return s.scope === 'workspace' ? s.item.label || s.item.alias : s.entry.label || s.entry.alias;
 }
 
-function sourceKind(s: UnifiedSource): string {
-  return detectKind(sourceUrl(s), s.scope === 'workspace' ? s.item.kind : s.entry.kind);
+function sourceKind(s: UnifiedSource): SourceSection {
+  return sourceSection(s.scope === 'workspace' ? s.item : s.entry);
 }
 
 /** Group flat "Module / Sub / PageName" Lanhu titles into collapsible folder groups. */
@@ -130,13 +115,16 @@ function buildPageGroups(pages: LanhuCatalogPage[]): PageGroup[] {
   }));
 }
 
-export function LanhuLibraryPage() {
+export function SourceWorkbench({ section, onOpen }: {
+  section: SourceSection;
+  onOpen?: (url: string) => void;
+}) {
   const { projectRoot } = useAppStore();
   const [wsSources, setWsSources] = useState<WorkspaceSourceItem[]>([]);
   const [globalSources, setGlobalSources] = useState<LibrarySourceEntry[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
-  const [kindFilter, setKindFilter] = useState<'all' | 'lanhu' | 'feishu' | 'api-doc' | 'other'>('all');
   const [selectedKey, setSelectedKey] = useState('');
   const [showManageSources, setShowManageSources] = useState(false);
   const [sourceSearch, setSourceSearch] = useState('');
@@ -146,7 +134,6 @@ export function LanhuLibraryPage() {
   const [newAlias, setNewAlias] = useState('');
   const [newLabel, setNewLabel] = useState('');
   const [newUrl, setNewUrl] = useState('');
-  const [newKind, setNewKind] = useState<'lanhu' | 'feishu-table' | 'api-doc' | 'custom'>('lanhu');
   const [adding, setAdding] = useState(false);
 
   // Lanhu catalog, tree & preview state
@@ -194,22 +181,14 @@ export function LanhuLibraryPage() {
     () => [
       ...wsSources.map((item) => ({ key: `ws:${item.alias}`, scope: 'workspace' as const, item })),
       ...globalSources.map((entry) => ({ key: `gl:${entry.id}`, scope: 'global' as const, entry })),
-    ],
-    [globalSources, wsSources],
+    ].filter(s => sourceKind(s) === section),
+    [globalSources, wsSources, section],
   );
 
   const filteredSources = useMemo(() => {
     const q = sourceSearch.trim().toLowerCase();
-    return allSources.filter((s) => {
-      const k = sourceKind(s);
-      if (kindFilter === 'lanhu' && k !== 'lanhu') return false;
-      if (kindFilter === 'feishu' && !k.includes('feishu')) return false;
-      if (kindFilter === 'api-doc' && k !== 'api-doc') return false;
-      if (kindFilter === 'other' && (k === 'lanhu' || k.includes('feishu') || k === 'api-doc')) return false;
-      if (!q) return true;
-      return `${sourceTitle(s)} ${sourceUrl(s)} ${k}`.toLowerCase().includes(q);
-    });
-  }, [allSources, kindFilter, sourceSearch]);
+    return allSources.filter(s => `${sourceTitle(s)} ${sourceUrl(s)}`.toLowerCase().includes(q));
+  }, [allSources, sourceSearch]);
 
   useEffect(() => {
     if (filteredSources.length === 0) {
@@ -227,24 +206,17 @@ export function LanhuLibraryPage() {
   const loadSources = useCallback(async () => {
     setLoading(true);
     try {
-      const [ws, gl] = await Promise.all([
+      const [ws, gl] = await Promise.allSettled([
         projectRoot ? sourcesBridge.querySources(projectRoot) : Promise.resolve([]),
         sourcesBridge.listGlobalSources(),
       ]);
-      setWsSources(ws);
-      setGlobalSources(gl);
-      const mergedKeys = [...ws.map((w) => `ws:${w.alias}`), ...gl.map((g) => `gl:${g.id}`)];
-      if (mergedKeys.length > 0 && !mergedKeys.includes(selectedKey)) {
-        const firstLanhuWs = ws.find((w) => detectKind(w.url, w.kind) === 'lanhu');
-        const firstLanhuGl = gl.find((g) => detectKind(g.url, g.kind) === 'lanhu');
-        setSelectedKey(firstLanhuWs ? `ws:${firstLanhuWs.alias}` : firstLanhuGl ? `gl:${firstLanhuGl.id}` : mergedKeys[0]);
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      setWsSources(ws.status === 'fulfilled' ? ws.value : []);
+      setGlobalSources(gl.status === 'fulfilled' ? gl.value : []);
+      setLoadError([ws, gl].flatMap(result => result.status === 'rejected' ? [String(result.reason)] : []).join(' · '));
     } finally {
       setLoading(false);
     }
-  }, [projectRoot, selectedKey]);
+  }, [projectRoot]);
 
   useEffect(() => {
     void loadSources();
@@ -334,7 +306,7 @@ export function LanhuLibraryPage() {
           void runLanhuOp('page', { pageUrl: firstCached.url }, true);
         }
       });
-    } else if (activeSource && activeSource.scope === 'workspace' && !sourceKind(activeSource).includes('feishu')) {
+    } else if (activeSource && activeSource.scope === 'workspace' && ['api-doc', 'scenario'].includes(activeSource.item.kind ?? '')) {
       docInFlightRef.current = true;
       void sourcesBridge
         .inspectDocument(projectRoot, activeSource.item.alias, 'read')
@@ -372,8 +344,17 @@ export function LanhuLibraryPage() {
     }
     const cleanUrl = newUrl.trim();
     const cleanAlias = newAlias.trim() || `src-${Date.now().toString(36)}`;
-    if (!cleanUrl) {
-      toast.error('请粘贴蓝湖或文档 URL');
+    if (!URL.canParse(cleanUrl) || !['https:', 'http:'].includes(new URL(cleanUrl).protocol)) {
+      toast.error('请粘贴完整的 HTTP 或 HTTPS 链接');
+      return;
+    }
+    const detected = sourceSection({ url: cleanUrl });
+    if (detected !== 'other' && detected !== section) {
+      toast.error('链接与当前分类不符，请在对应页面添加。');
+      return;
+    }
+    if (wsSources.some(item => item.alias.toLowerCase() === cleanAlias.toLowerCase())) {
+      toast.error('此工作区已有同名资料源，请更换别名。');
       return;
     }
     setAdding(true);
@@ -382,13 +363,14 @@ export function LanhuLibraryPage() {
         alias: cleanAlias,
         label: newLabel.trim() || cleanAlias,
         url: cleanUrl,
-        kind: detectKind(cleanUrl, newKind),
+        kind: sourceKinds[section],
       });
       toast.success(`已添加资料源：${newLabel.trim() || cleanAlias}`);
       setNewAlias('');
       setNewLabel('');
       setNewUrl('');
       setShowAdd(false);
+      setSourceSearch('');
       await loadSources();
       setSelectedKey(`ws:${cleanAlias}`);
     } catch (err) {
@@ -487,43 +469,19 @@ export function LanhuLibraryPage() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className={`flex min-h-0 flex-col gap-3 ${section === 'feishu' ? '' : 'h-full'}`}>
       {/* Compact Single-Row Source Switcher & Actions Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-          <div className="inline-flex shrink-0 items-center rounded-md border border-[var(--border)] bg-[var(--surface)] p-0.5 text-xs">
-            {(
-              [
-                ['all', '全部'],
-                ['lanhu', '蓝湖'],
-                ['feishu', '飞书'],
-                ['api-doc', '接口文档'],
-                ['other', '其他'],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setKindFilter(k)}
-                className={`whitespace-nowrap rounded px-2 py-1 text-xs transition ${
-                  kindFilter === k
-                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                    : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
+          <h2 className="shrink-0 text-sm font-semibold">{sectionLabels[section]}{section === 'feishu' && '链接'}</h2>
           <Select value={selectedKey} onValueChange={setSelectedKey}>
-            <SelectTrigger className="min-w-[220px] max-w-[360px] flex-1 font-medium">
+            <SelectTrigger aria-label={`选择${sectionLabels[section]}资料源`} className="min-w-[220px] max-w-[360px] flex-1 font-medium">
               <SelectValue placeholder="暂无资料源…" />
             </SelectTrigger>
             <SelectContent>
               {filteredSources.map((s) => (
                 <SelectItem key={s.key} value={s.key}>
-                  [{sourceKind(s) === 'lanhu' ? '蓝湖' : sourceKind(s) === 'api-doc' ? '接口文档' : sourceKind(s).includes('feishu') ? '飞书' : sourceKind(s)}] {sourceTitle(s)}
+                  {sourceTitle(s)}
                   {s.scope === 'global' ? ' (全局)' : ''}
                 </SelectItem>
               ))}
@@ -532,6 +490,9 @@ export function LanhuLibraryPage() {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {onOpen && activeSource && (
+            <Button size="sm" onClick={() => onOpen(sourceUrl(activeSource))}>打开链接</Button>
+          )}
           {isLanhu && (
             <>
               <Button
@@ -642,7 +603,7 @@ export function LanhuLibraryPage() {
                     强制刷新已勾页面
                   </button>
                 )}
-                {activeSource && activeSource.scope === 'workspace' && (
+                {activeSource?.scope === 'workspace' && (isLanhu || ['api-doc', 'scenario'].includes(activeSource.item.kind ?? '')) && (
                   <>
                     <button
                       type="button"
@@ -684,7 +645,7 @@ export function LanhuLibraryPage() {
                   className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left hover:bg-[var(--surface)]"
                 >
                   <ListFilter className="h-3.5 w-3.5" />
-                  管理全部资料源 ({allSources.length})
+                  管理资料源 ({allSources.length})
                 </button>
                 {activeSource && activeSource.scope === 'workspace' && (
                   <button
@@ -718,19 +679,12 @@ export function LanhuLibraryPage() {
         </div>
       </div>
 
+      {loadError && <StateBanner kind="error" message={loadError} />}
+
       {/* Collapsible Add Source Panel */}
       {showAdd && (
         <Card className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-12">
-          <select
-            value={newKind}
-            onChange={(e) => setNewKind(e.target.value as 'lanhu' | 'feishu-table' | 'api-doc' | 'custom')}
-            className="h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs sm:col-span-2"
-          >
-            <option value="lanhu">蓝湖原型</option>
-            <option value="feishu-table">飞书文档/表</option>
-            <option value="api-doc">API 文档</option>
-            <option value="custom">其他文档</option>
-          </select>
+          <span className="self-center text-xs text-[var(--fg-muted)] sm:col-span-2">{sectionLabels[section]}</span>
           <input
             value={newLabel}
             onChange={(e) => setNewLabel(e.target.value)}
@@ -746,7 +700,7 @@ export function LanhuLibraryPage() {
           <input
             value={newUrl}
             onChange={(e) => setNewUrl(e.target.value)}
-            placeholder="粘贴蓝湖项目链接或文档 URL…"
+            placeholder={`粘贴${sectionLabels[section]}链接…`}
             className="h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs sm:col-span-4"
           />
           <div className="flex items-center justify-end gap-1.5 sm:col-span-2">
@@ -764,7 +718,7 @@ export function LanhuLibraryPage() {
       {showManageSources && (
         <Card className="space-y-2 p-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold">全部资料源管理 ({allSources.length})</span>
+            <span className="text-xs font-semibold">资料源管理 ({allSources.length})</span>
             <div className="flex items-center gap-2">
               <input
                 value={sourceSearch}
@@ -772,7 +726,7 @@ export function LanhuLibraryPage() {
                 placeholder="筛选资料源…"
                 className="h-7 w-44 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs"
               />
-              <Button variant="ghost" size="sm" onClick={() => setShowManageSources(false)}>
+              <Button variant="ghost" size="sm" onClick={() => { setShowManageSources(false); setSourceSearch(''); }}>
                 <X className="h-3.5 w-3.5" />
               </Button>
             </div>
@@ -785,6 +739,7 @@ export function LanhuLibraryPage() {
                   key={s.key}
                   onClick={() => {
                     setSelectedKey(s.key);
+                    setSourceSearch('');
                     setShowManageSources(false);
                   }}
                   className={`flex cursor-pointer items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-xs ${
@@ -821,8 +776,8 @@ export function LanhuLibraryPage() {
       )}
 
       {/* Spacious 2-Pane Focus Workbench */}
-      {!activeSource ? (
-        <StateBanner kind="empty" message="暂无选中的资料源，请点击右上角「添加」绑定蓝湖或文档链接。" />
+      {section === 'feishu' || (!activeSource && loadError) ? null : !activeSource ? (
+        <StateBanner kind={loading ? 'loading' : 'empty'} message={loading ? '正在读取资料源…' : '暂无资料源，可点击「添加」登记链接。'} />
       ) : isLanhu ? (
         <div className="flex min-h-0 flex-1 gap-3">
           {/* Left Pane (Fixed 350px): Collapsible Grouped Directory Tree */}
@@ -1199,14 +1154,9 @@ export function LanhuLibraryPage() {
               <div className="text-xs text-[var(--fg-muted)]">{sourceUrl(activeSource)}</div>
             </div>
             <div className="flex items-center gap-2">
-              {sourceKind(activeSource).includes('feishu') && (
-                <Link to="/feishu">
-                  <Button variant="outline" size="sm">
-                    <Table2 className="h-3.5 w-3.5" />
-                    在飞书页读写表格
-                  </Button>
-                </Link>
-              )}
+              <Button variant="outline" size="sm" onClick={() => void sourcesBridge.openUrl(sourceUrl(activeSource))}>
+                <ExternalLink className="h-3.5 w-3.5" />打开原链接
+              </Button>
               {activeSource.scope === 'workspace' && (
                 <Button variant="primary" size="sm" disabled={busyAction !== null} onClick={() => void handleDocAction('refresh')}>
                   <RefreshCw className={`h-3.5 w-3.5 ${busyAction === 'refresh' ? 'animate-spin' : ''}`} />
@@ -1227,7 +1177,7 @@ export function LanhuLibraryPage() {
             </pre>
           ) : (
             <div className="flex flex-1 items-center justify-center text-xs text-[var(--fg-muted)]">
-              点击右上角「刷新正文」拉取文档内容
+              {activeSource.scope === 'global' ? '点击「打开原链接」查看内容。' : '点击「刷新正文」拉取文档内容。'}
             </div>
           )}
         </Card>

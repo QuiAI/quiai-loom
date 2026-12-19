@@ -1,3 +1,4 @@
+import type { ActivePluginCall } from '@shadow/protocol';
 import { useMemo } from 'react';
 import { Radio } from 'lucide-react';
 import type { TelemetryEventItem } from '@/bridge/monitor';
@@ -89,7 +90,7 @@ export function MechanicalLoomRig({
   selectedPlugin,
   onSelectCaller,
   onSelectPlugin,
-  replayActive,
+  activeCalls,
 }: {
   events: TelemetryEventItem[];
   plugins: MarketplacePlugin[];
@@ -101,7 +102,7 @@ export function MechanicalLoomRig({
   selectedPlugin: string | null;
   onSelectCaller: (caller: string | null) => void;
   onSelectPlugin: (pluginId: string | null) => void;
-  replayActive: boolean;
+  activeCalls: ActivePluginCall[] | null;
 }) {
   const pluginNameMap = useMemo(() => {
     const m = new Map<string, string>(Object.entries(PLUGIN_FALLBACK_NAMES));
@@ -109,7 +110,18 @@ export function MechanicalLoomRig({
     return m;
   }, [plugins]);
 
-  // Build top 6 Harnesses (left), top 6 Plugins (right), and caller->plugin edge weights
+  // Live calls have no historical event until they complete. Keep both endpoints
+  // visible, without increasing historical counts or fabricating activity.
+  const live = useMemo(() => {
+    const calls = (activeCalls ?? []).filter(call =>
+      (!selectedCaller || selectedCaller === call.caller) && (!selectedPlugin || selectedPlugin === call.pluginId));
+    return {
+      callers: new Set(calls.map(call => call.caller)),
+      plugins: new Set(calls.map(call => call.pluginId)),
+      count: calls.length,
+    };
+  }, [activeCalls, selectedCaller, selectedPlugin]);
+  const running = live.count > 0;
   const graph = useMemo(() => {
     const callerMap = new Map<string, { count: number; errors: number; lastTs: number }>();
     const pluginMap = new Map<string, { count: number; errors: number; lastTs: number }>();
@@ -140,32 +152,34 @@ export function MechanicalLoomRig({
       pairMap.set(pk, pair);
     }
 
+    for (const { caller, pluginId } of activeCalls ?? []) {
+      if (!callerMap.has(caller)) callerMap.set(caller, { count: 0, errors: 0, lastTs: 0 });
+      if (!pluginMap.has(pluginId)) pluginMap.set(pluginId, { count: 0, errors: 0, lastTs: 0 });
+      const key = `${caller}=>${pluginId}`;
+      if (!pairMap.has(key)) pairMap.set(key, { caller, pluginId, count: 0, errors: 0 });
+    }
     const callers = Array.from(callerMap.entries())
-      .sort((a, b) => b[1].count - a[1].count)
-      .slice(0, 6)
+      .sort((a, b) => Number(live.callers.has(b[0])) - Number(live.callers.has(a[0])) || b[1].count - a[1].count)
+      .slice(0, Math.max(6, live.callers.size))
       .map(([id, meta]) => ({ id, label: callerDisplayName(id), ...meta }));
 
     const pluginNodes = Array.from(pluginMap.entries())
-      .sort((a, b) => b[1].count - a[1].count)
-      .slice(0, 6)
+      .sort((a, b) => Number(live.plugins.has(b[0])) - Number(live.plugins.has(a[0])) || b[1].count - a[1].count)
+      .slice(0, Math.max(6, live.plugins.size))
       .map(([id, meta]) => ({ id, label: pluginNameMap.get(id) ?? id, ...meta }));
 
     const latest = events[0]
       ? {
           caller: callerDisplayName(events[0].caller || 'unknown'),
           tool: toolDisplayName(events[0].tool),
-          pluginId: inferMonitorPluginId(events[0]),
-          rawCaller: events[0].caller || 'unknown',
-          ts: Date.parse(events[0].timestamp) || 0,
         }
       : null;
 
-    const isHot = Boolean(replayActive || (latest && Date.now() - latest.ts < 3 * 60_000));
     const maxCaller = Math.max(1, ...callers.map((c) => c.count));
     const maxPlugin = Math.max(1, ...pluginNodes.map((p) => p.count));
 
-    return { callers, pluginNodes, pairs: Array.from(pairMap.values()), latest, isHot, maxCaller, maxPlugin };
-  }, [events, pluginNameMap, replayActive]);
+    return { callers, pluginNodes, pairs: Array.from(pairMap.values()), latest, maxCaller, maxPlugin };
+  }, [events, pluginNameMap, activeCalls, live]);
 
   // SVG layout coordinates (viewBox 920 x 340)
   const W = 920;
@@ -181,10 +195,10 @@ export function MechanicalLoomRig({
   };
 
   // Determine gear speed based on real daemon + activity state
-  const gearPlayState = daemonOnline ? 'running' : 'paused';
-  const mainGearDur = graph.isHot ? '7s' : '24s';
-  const subGearADur = graph.isHot ? '4.4s' : '15s';
-  const subGearBDur = graph.isHot ? '3.5s' : '12s';
+  const gearPlayState = running ? 'running' : 'paused';
+  const mainGearDur = '7s';
+  const subGearADur = '4.4s';
+  const subGearBDur = '3.5s';
 
   const activeCallerSet = useMemo(() => {
     if (selectedCaller) return new Set([selectedCaller]);
@@ -209,14 +223,14 @@ export function MechanicalLoomRig({
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Radio className={`h-4 w-4 ${daemonOnline ? 'text-[var(--neon)] animate-pulse' : 'text-[var(--fg-muted)]'}`} />
+          <Radio className={`h-4 w-4 ${running ? 'text-[var(--neon)] motion-safe:animate-pulse' : 'text-[var(--fg-muted)]'}`} />
           <h2 className="text-sm font-semibold tracking-tight">机械织机动态调度台</h2>
-          <Badge tone={daemonOnline ? (graph.isHot ? 'ok' : 'neutral') : 'danger'}>
-            {!daemonOnline ? '制动停机' : graph.isHot ? '高频运转中' : '低速巡航待命'}
+          <Badge tone={!daemonOnline ? 'danger' : running ? 'ok' : 'neutral'}>
+            {!daemonOnline ? '离线' : !activeCalls ? '实时状态不可用' : running ? `${live.count} 个调用中` : activeCalls.length ? '所选通道空闲' : '空闲'}
           </Badge>
           {graph.latest && (
             <span className="font-mono text-[11px] text-[var(--fg-muted)]">
-              最近脉冲：{graph.latest.caller} → {graph.latest.tool}
+              最近完成：{graph.latest.caller} → {graph.latest.tool}
             </span>
           )}
         </div>
@@ -249,7 +263,7 @@ export function MechanicalLoomRig({
             graph.callers.map((c) => {
               const selected = selectedCaller === c.id;
               const dimmed = activeCallerSet !== null && !activeCallerSet.has(c.id);
-              const isLatest = graph.latest?.rawCaller === c.id;
+              const calling = live.callers.has(c.id);
               return (
                 <button
                   key={c.id}
@@ -268,7 +282,7 @@ export function MechanicalLoomRig({
                     <CallerLogo
                       caller={c.id}
                       size="md"
-                      className={isLatest && daemonOnline ? 'ring-2 ring-[var(--neon)]/40' : ''}
+                      className={calling ? 'ring-2 ring-[var(--neon)]/40' : ''}
                     />
                     <span className="truncate font-semibold">{c.label}</span>
                   </div>
@@ -292,7 +306,7 @@ export function MechanicalLoomRig({
           >
             <defs>
               <radialGradient id="loomCoreGlow" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor="var(--neon)" stopOpacity={daemonOnline ? 0.22 : 0.04} />
+                <stop offset="0%" stopColor="var(--neon)" stopOpacity={running ? 0.22 : 0.04} />
                 <stop offset="100%" stopColor="var(--neon)" stopOpacity="0" />
               </radialGradient>
               <filter id="neonBlur" x="-30%" y="-30%" width="160%" height="160%">
@@ -316,25 +330,25 @@ export function MechanicalLoomRig({
               const y = yPos(idx, graph.callers.length);
               const midX = 165 + (idx % 2) * 26;
               const d = `M 16 ${y} L ${midX} ${y} L ${midX + 34} ${CY} L ${CX - 76} ${CY}`;
-              const active = activeCallerSet === null || activeCallerSet.has(c.id);
+              const active = live.callers.has(c.id);
               const weight = 1.4 + (c.count / graph.maxCaller) * 2.2;
               const dur = `${Math.max(1.2, 3.4 - (c.count / graph.maxCaller) * 1.8).toFixed(1)}s`;
               const pid = `c-left-${idx}`;
               return (
-                <g key={pid} opacity={active ? 1 : 0.14}>
+                <g key={c.id} opacity={active ? 1 : 0.38}>
                   <path d={d} fill="none" stroke="var(--border-strong)" strokeWidth={weight + 1.5} strokeLinejoin="round" />
                   <path
                     id={pid}
                     d={d}
                     fill="none"
-                    stroke={c.errors > 0 ? '#f59e0b' : 'var(--neon)'}
+                    stroke={active ? 'var(--neon)' : 'var(--border-strong)'}
                     strokeWidth={weight}
                     strokeLinejoin="round"
-                    className={daemonOnline && active ? 'loom-conduit-flow' : ''}
+                    className={active ? 'loom-conduit-flow' : ''}
                     style={{ '--flow-dur': dur } as React.CSSProperties}
                   />
-                  {daemonOnline && active && (
-                    <circle r={graph.isHot ? 3.8 : 2.8} fill={c.errors > 0 ? '#f59e0b' : 'var(--neon)'} filter="url(#neonBlur)">
+                  {active && (
+                    <circle className="motion-reduce:hidden" r={3.8} fill="var(--neon)" filter="url(#neonBlur)">
                       <animateMotion dur={dur} repeatCount="indefinite" rotate="auto">
                         <mpath href={`#${pid}`} />
                       </animateMotion>
@@ -349,25 +363,25 @@ export function MechanicalLoomRig({
               const y = yPos(idx, graph.pluginNodes.length);
               const midX = W - 165 - (idx % 2) * 26;
               const d = `M ${CX + 76} ${CY} L ${midX - 34} ${CY} L ${midX} ${y} L ${W - 16} ${y}`;
-              const active = activePluginSet === null || activePluginSet.has(p.id);
+              const active = live.plugins.has(p.id);
               const weight = 1.4 + (p.count / graph.maxPlugin) * 2.2;
               const dur = `${Math.max(1.2, 3.4 - (p.count / graph.maxPlugin) * 1.8).toFixed(1)}s`;
               const pid = `c-right-${idx}`;
               return (
-                <g key={pid} opacity={active ? 1 : 0.14}>
+                <g key={p.id} opacity={active ? 1 : 0.38}>
                   <path d={d} fill="none" stroke="var(--border-strong)" strokeWidth={weight + 1.5} strokeLinejoin="round" />
                   <path
                     id={pid}
                     d={d}
                     fill="none"
-                    stroke={p.errors > 0 ? '#f59e0b' : 'var(--neon)'}
+                    stroke={active ? 'var(--neon)' : 'var(--border-strong)'}
                     strokeWidth={weight}
                     strokeLinejoin="round"
-                    className={daemonOnline && active ? 'loom-conduit-flow' : ''}
+                    className={active ? 'loom-conduit-flow' : ''}
                     style={{ '--flow-dur': dur } as React.CSSProperties}
                   />
-                  {daemonOnline && active && (
-                    <circle r={graph.isHot ? 3.8 : 2.8} fill={p.errors > 0 ? '#f59e0b' : 'var(--neon)'} filter="url(#neonBlur)">
+                  {active && (
+                    <circle className="motion-reduce:hidden" r={3.8} fill="var(--neon)" filter="url(#neonBlur)">
                       <animateMotion dur={dur} repeatCount="indefinite" rotate="auto">
                         <mpath href={`#${pid}`} />
                       </animateMotion>
@@ -410,7 +424,7 @@ export function MechanicalLoomRig({
               <path
                 d={MAIN_GEAR}
                 fill="var(--surface-elevated)"
-                stroke={daemonOnline ? 'var(--neon)' : 'var(--border-strong)'}
+                stroke={running ? 'var(--neon)' : 'var(--border-strong)'}
                 strokeWidth="2"
                 className="loom-gear-cw"
                 style={{ '--gear-dur': mainGearDur, animationPlayState: gearPlayState } as React.CSSProperties}
@@ -463,7 +477,7 @@ export function MechanicalLoomRig({
             graph.pluginNodes.map((p) => {
               const selected = selectedPlugin === p.id;
               const dimmed = activePluginSet !== null && !activePluginSet.has(p.id);
-              const spinning = daemonOnline && !dimmed;
+              const spinning = live.plugins.has(p.id);
               return (
                 <button
                   key={p.id}
@@ -492,7 +506,7 @@ export function MechanicalLoomRig({
                         strokeWidth="1.4"
                         className="loom-gear-cw"
                         style={{
-                          '--gear-dur': graph.isHot ? '4s' : '14s',
+                          '--gear-dur': '4s',
                           animationPlayState: spinning ? 'running' : 'paused',
                         } as React.CSSProperties}
                       />

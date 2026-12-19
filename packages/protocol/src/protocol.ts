@@ -1,4 +1,5 @@
 import type { DiagnosticSeverity, DiagnosticSource, DiagnosticSummary, UnifiedDiagnostic } from './diagnostic.js';
+import type { ActivePluginCall } from './plugin-market.js';
 
 /**
  * IPC 通信协议（NDJSON over Unix Domain Socket / Windows Named Pipe）
@@ -199,6 +200,7 @@ export interface ConvergencePoint {
 }
 
 export interface TelemetrySnapshot {
+  activeCalls?: ActivePluginCall[];
   totalCalls: number;
   totalTokensSaved: number;
   avgLatencyMs: number;

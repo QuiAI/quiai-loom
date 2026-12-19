@@ -22,7 +22,8 @@ import {
   type FeishuSessionState,
   type FeishuTable,
 } from '@/bridge/feishu';
-import { sourcesBridge, type WorkspaceSourceItem } from '@/bridge/sources';
+import { SourceWorkbench } from '@/pages/SourceWorkbench';
+import { sourcesBridge } from '@/bridge/sources';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import {
   Dialog,
@@ -57,7 +58,6 @@ export function FeishuPage() {
   const [appId, setAppId] = useState('');
   const [appSecret, setAppSecret] = useState('');
 
-  const [feishuSources, setFeishuSources] = useState<WorkspaceSourceItem[]>([]);
   const [tableUrl, setTableUrl] = useState('');
   const [table, setTable] = useState<FeishuTable | null>(null);
   const [loadingTable, setLoadingTable] = useState(false);
@@ -83,21 +83,6 @@ export function FeishuPage() {
   useEffect(() => {
     void loadSession();
   }, [loadSession]);
-
-  useEffect(() => {
-    if (!projectRoot) {
-      setFeishuSources([]);
-      return;
-    }
-    void sourcesBridge
-      .querySources(projectRoot)
-      .then((list) =>
-        setFeishuSources(
-          list.filter((s) => /feishu\.cn|larksuite\.com/i.test(s.url) || s.kind?.includes('feishu')),
-        ),
-      )
-      .catch(() => setFeishuSources([]));
-  }, [projectRoot]);
 
   const STAGE_LABELS: Record<string, string> = {
     install: '正在高速安装飞书官方 CLI（lark-cli）…',
@@ -465,16 +450,7 @@ export function FeishuPage() {
           <span className="text-sm font-medium">飞书多维表格 / 电子表格 / 文档读写</span>
         </div>
 
-        {feishuSources.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-[var(--fg-muted)]">快捷资料源：</span>
-            {feishuSources.map((s) => (
-              <Button key={s.alias} variant="outline" size="sm" onClick={() => void handleLoadTable(s.url)}>
-                {s.label || s.alias}
-              </Button>
-            ))}
-          </div>
-        )}
+        <SourceWorkbench key={projectRoot} section="feishu" onOpen={url => void handleLoadTable(url)} />
 
         <div className="flex gap-2">
           <input

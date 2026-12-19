@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { RefreshCw, Search, Sparkles } from 'lucide-react';
 import { OnboardingModal } from '@/components/OnboardingModal';
+import { services, type Service } from '@/lib/sourceSections';
+import { ServicePin } from '@/components/ServicePin';
 import { PluginIcon } from '@/components/PluginIcon';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import { useAppStore } from '@/stores/useAppStore';
@@ -61,6 +63,18 @@ export function ToolsPage() {
             刷新
           </Button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap gap-3">
+        {(Object.keys(services) as Service[]).map(service => (
+          <div key={service} className="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1">
+            <Link to={`/${service}`} className="flex items-center gap-2 px-1 text-xs font-medium hover:underline">
+              <PluginIcon pluginId={service} framed={false} className="h-4 w-4" />
+              打开{services[service]}
+            </Link>
+            <ServicePin service={service} />
+          </div>
+        ))}
       </div>
 
       {!projectRoot && <StateBanner kind="empty" message="请先在左侧选择工作区" />}

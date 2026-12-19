@@ -1,6 +1,6 @@
 import type {
   LoomPluginManifest, PluginConfigResult, PluginConfigValue, PluginDoctorResult, PluginErrorCode, PluginFailure,
-  PluginInvocation, PluginListItem, PluginLogEntry, PluginRuntimeState, PluginStatusResult,
+  ActivePluginCall, PluginInvocation, PluginListItem, PluginLogEntry, PluginRuntimeState, PluginStatusResult,
 } from './plugin-market.js';
 import { globalPluginMode } from './plugin-market.js';
 import {
@@ -89,6 +89,34 @@ function append<T>(buffer: T[], entry: T, limit: number): void {
 export class PluginRuntimeManager {
   private readonly plugins = new Map<string, Runtime>();
   private readonly invocations: PluginInvocation[] = [];
+  private readonly running = new Map<string, ActivePluginCall>();
+  private readonly activityWaiters = new Set<() => void>();
+  private activityRevision = 0;
+
+  activeCalls(): ActivePluginCall[] {
+    return Array.from(this.running.values(), call => ({ ...call }));
+  }
+
+  private activityChanged() {
+    this.activityRevision++;
+    for (const notify of this.activityWaiters) notify();
+  }
+
+  // A bounded long poll lets the monitor follow short calls without polling diagnostics.
+  async watchActivity(after?: number) {
+    if (after === this.activityRevision) {
+      await new Promise<void>(resolve => {
+        const finish = () => {
+          clearTimeout(timer);
+          this.activityWaiters.delete(finish);
+          resolve();
+        };
+        const timer = setTimeout(finish, 1000);
+        this.activityWaiters.add(finish);
+      });
+    }
+    return { revision: this.activityRevision, activeCalls: this.activeCalls() };
+  }
 
   constructor(
     private readonly storage: PluginStorage,
@@ -462,6 +490,14 @@ export class PluginRuntimeManager {
     }
     const controller = new AbortController();
     plugin.active = controller;
+    const finishActivity = () => {
+      if (this.running.delete(id)) this.activityChanged();
+    };
+    if (options.monitor !== false) {
+      this.running.set(id, { pluginId: id, toolName, caller });
+      controller.signal.addEventListener('abort', finishActivity, { once: true });
+      this.activityChanged();
+    }
     // Desktop DBHub reads honor the configured query deadline. Graph builds
     // include interpreter discovery and publication of the external cache.
     const limit = id === 'dbhub' && toolName === 'desktop_preview' ? 120_000 : id !== 'graphify' ? 30_000 : toolName === 'build' ? 420_000
@@ -513,6 +549,8 @@ export class PluginRuntimeManager {
       record('failed', failure.message);
       throw error instanceof PluginDoctorError ? error : failure;
     } finally {
+      controller.signal.removeEventListener('abort', finishActivity);
+      finishActivity();
       clearTimeout(timer);
       clearTimeout(absoluteTimer);
       // A timed-out process still owns its cache until the adapter confirms it has stopped.

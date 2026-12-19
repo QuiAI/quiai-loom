@@ -1,6 +1,6 @@
 [package]
 name = "loom-plugin-port-radar"
-version = "0.5.5"
+version = "0.5.6"
 edition = "2021"
 publish = false
 

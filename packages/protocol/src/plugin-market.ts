@@ -142,11 +142,14 @@ export interface PluginRuntimeState {
   lastError: PluginFailure | null;
 }
 
-export interface PluginInvocation {
-  timestamp: string;
+export interface ActivePluginCall {
   pluginId: string;
   toolName: string;
   caller: string;
+}
+
+export interface PluginInvocation extends ActivePluginCall {
+  timestamp: string;
   durationMs: number;
   status: 'success' | 'failed' | 'blocked';
   summary: string;

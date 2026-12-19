@@ -1,3 +1,4 @@
+import type { Service } from '@/lib/sourceSections';
 import { create } from 'zustand';
 import { pluginsBridge, type MarketplacePlugin } from '@/bridge/plugins';
 import { bridge } from '@/bridge/tauri';
@@ -25,6 +26,9 @@ import {
 type Theme = 'dark' | 'light';
 
 interface AppState {
+  pinnedServices: Record<Service, boolean>;
+  savingPin: boolean;
+  setServicePinned: (service: Service, pinned: boolean) => Promise<void>;
   theme: Theme;
   workspaces: RegisteredWorkspace[];
   activeWorkspaceId: string | null;
@@ -89,6 +93,17 @@ async function ensureDaemonReady(root: string): Promise<AsyncState<DaemonHealth>
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
+  pinnedServices: { feishu: true, lanhu: true },
+  savingPin: false,
+  setServicePinned: async (service, pinned) => {
+    set({ savingPin: true });
+    try {
+      await bridge.setSetting(`sidebar.${service}`, String(pinned));
+      set({ pinnedServices: { ...get().pinnedServices, [service]: pinned } });
+    } finally {
+      set({ savingPin: false });
+    }
+  },
   theme: 'dark',
   workspaces: [],
   activeWorkspaceId: null,
@@ -121,6 +136,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       null;
 
     set({
+      pinnedServices: {
+        feishu: settings['sidebar.feishu'] !== 'false',
+        lanhu: settings['sidebar.lanhu'] !== 'false',
+      },
       theme: savedTheme,
       workspaces,
       activeWorkspaceId: active?.id ?? null,

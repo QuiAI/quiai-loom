@@ -120,6 +120,15 @@ test('dev-ops plugins share market activation with Git snapshot and lock IPC', a
     assert.equal(conflict.ok, false);
     assert.match(conflict.compactText, /BLOCKED/);
 
+    const activity = () => ipc.call<{ revision: number; activeCalls: unknown[] }>('get_telemetry', { activityOnly: true });
+    const idle = await activity();
+    assert.deepEqual(idle.activeCalls, []);
+    await ipc.call('list_file_locks', { caller: 'desktop' });
+    assert.deepEqual(await activity(), idle, 'the desktop monitor cannot light up its own channels');
+    await ipc.call('list_file_locks', { caller: 'codex' });
+    assert.deepEqual(await activity(), { revision: idle.revision + 2, activeCalls: [] });
+    assert.deepEqual((await ipc.call<{ activeCalls: unknown[] }>('get_telemetry')).activeCalls, []);
+
     const before = git('for-each-ref', '--format=%(refname)', 'refs/quiteer-snapshots');
     assert.equal(before, '');
 

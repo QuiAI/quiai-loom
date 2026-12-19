@@ -1,6 +1,8 @@
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AppShell } from '@/layout/AppShell';
+import { FeishuPage } from '@/pages/FeishuPage';
+import { librarySections } from '@/lib/sourceSections';
 import { LibraryHubPage } from '@/pages/LibraryHubPage';
 import { MonitorHubPage } from '@/pages/MonitorHubPage';
 import { PluginDetailPage } from '@/pages/PluginDetailPage';
@@ -16,14 +18,18 @@ export function App() {
         <Route element={<AppShell />}>
           <Route path="/" element={<WorkbenchPage />} />
           <Route path="/todos" element={<TodosPage />} />
+          <Route path="/feishu" element={<FeishuPage />} />
+          <Route path="/lanhu" element={<LibraryHubPage section="lanhu" />} />
           <Route path="/library" element={<LibraryHubPage />} />
+          {(Object.keys(librarySections) as (keyof typeof librarySections)[]).map(section => (
+            <Route key={section} path={`/library/${section}`} element={<LibraryHubPage section={section} />} />
+          ))}
           <Route path="/tools" element={<ToolsHubPage />} />
           <Route path="/tools/:id" element={<PluginDetailPage />} />
           <Route path="/monitor" element={<MonitorHubPage />} />
           <Route path="/settings" element={<SettingsPage />} />
 
           {/* Backward-compatible deep links into the 3 unified Hubs */}
-          <Route path="/feishu" element={<Navigate to="/library?tab=feishu" replace />} />
           <Route path="/skills" element={<Navigate to="/tools?tab=skills" replace />} />
           <Route path="/harness" element={<Navigate to="/tools?tab=harness" replace />} />
           <Route path="/history" element={<Navigate to="/monitor?tab=history" replace />} />

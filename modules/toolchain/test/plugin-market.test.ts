@@ -289,6 +289,37 @@ test('config persistence masks secrets and doctor never returns their literal va
   assert.deepEqual(fs.readdirSync(project), []);
 });
 
+test('activity follows only running calls, including concurrent plugins, failures and aborts', async t => {
+  const { storage } = fixture(t);
+  const runtime = new PluginRuntimeManager(storage);
+  runtime.register(manifest, { doctor: goodDoctor }, true);
+  runtime.register({ ...manifest, id: 'other', capabilities: [] }, { doctor: goodDoctor }, true);
+  const idle = await runtime.watchActivity();
+  const started = runtime.watchActivity(idle.revision);
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const job = runtime.execute('fixture', 'read', 'codex', () => pending);
+  const active = await started;
+  assert.deepEqual(active.activeCalls, [{ pluginId: 'fixture', toolName: 'read', caller: 'codex' }]);
+  await assert.rejects(runtime.execute('fixture', 'busy', 'cli', async () => {}), { code: 'PLUGIN_BUSY' });
+  await runtime.execute('other', 'poll', 'desktop', async () => {
+    assert.deepEqual(runtime.activeCalls(), active.activeCalls);
+  }, { monitor: false });
+  const failed = runtime.execute('other', 'write', 'cli', async () => { throw new Error(); });
+  assert.equal(runtime.activeCalls().length, 2);
+  await assert.rejects(failed, { code: 'PLUGIN_CALL_FAILED' });
+  assert.deepEqual(runtime.activeCalls(), active.activeCalls);
+  const ended = runtime.watchActivity((await runtime.watchActivity()).revision);
+  finish();
+  await job;
+  assert.deepEqual((await ended).activeCalls, []);
+  const cancelled = runtime.execute('fixture', 'read', 'codex', async () => {});
+  runtime.abortActive();
+  assert.deepEqual(runtime.activeCalls(), []);
+  await assert.rejects(cancelled);
+  assert.deepEqual(runtime.activeCalls(), []);
+});
+
 test('three failures open one circuit, recover resets it and restart runs the adapter lifecycle', async t => {
   const { storage } = fixture(t);
   const runtime = new PluginRuntimeManager(storage);
@@ -339,6 +370,7 @@ test('a multi-step pull keeps its idle limit and absolute deadline even while ma
   await assert.rejects(pull([20_000, 30_001], 300_000), { code: 'PLUGIN_TIMEOUT' });
   await assert.rejects(pull(Array(16).fill(20_000), 900_000), { code: 'PLUGIN_TIMEOUT' });
   assert.equal(runtime.state('fixture').status, 'circuit_open');
+  assert.deepEqual(runtime.activeCalls(), []);
 });
 
 test('negative doctor reports stay actionable without opening a circuit or masking adapter crashes', async t => {

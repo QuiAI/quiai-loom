@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   Activity,
   BookOpen,
   CheckSquare,
+  ChevronDown,
+  Layers,
+  Table2,
   FolderPlus,
   LayoutGrid,
   Moon,
@@ -16,6 +19,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { opsBridge } from '@/bridge/ops';
+import { ServicePin } from '@/components/ServicePin';
+import { librarySections, services } from '@/lib/sourceSections';
 import { CommandPalette } from '@/components/CommandPalette';
 import { WorkspaceManagerDialog } from '@/components/WorkspaceManagerDialog';
 import { Button } from '@/components/ui/button';
@@ -27,12 +32,15 @@ const NAV = [
   { to: '/', label: '工作台', icon: LayoutGrid },
   { to: '/monitor', label: '监控', icon: Activity },
   { to: '/todos', label: '待办', icon: CheckSquare },
+  { to: '/feishu', label: services.feishu, icon: Table2, service: 'feishu' },
+  { to: '/lanhu', label: services.lanhu, icon: Layers, service: 'lanhu' },
   { to: '/library', label: '资料', icon: BookOpen },
   { to: '/tools', label: '插件', icon: Wrench },
-];
+] as const;
 
 export function AppShell() {
   const {
+    pinnedServices,
     theme,
     toggleTheme,
     workspaces,
@@ -43,6 +51,11 @@ export function AppShell() {
     selectWorkspace,
     addWorkspace,
   } = useAppStore();
+  const { pathname } = useLocation();
+  const [libraryOpen, setLibraryOpen] = useState(true);
+  useEffect(() => {
+    if (pathname.startsWith('/library/')) setLibraryOpen(true);
+  }, [pathname]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [wsManagerOpen, setWsManagerOpen] = useState(false);
 
@@ -141,33 +154,58 @@ export function AppShell() {
             </kbd>
           </button>
 
-          <nav className="flex-1 space-y-1 overflow-auto">
+          <nav aria-label="工作台主导航" className="min-h-0 flex-1 space-y-1 overflow-auto">
             {NAV.map((item) => {
+              if (item.to === '/library') return (
+                <div key={item.to}>
+                  <Button
+                    variant="ghost" aria-expanded={libraryOpen} aria-controls="library-pages"
+                    className={cn('h-9 w-full justify-start gap-2.5 px-3 text-[13px]', pathname.startsWith('/library/') && 'text-[var(--fg)]')}
+                    onClick={() => setLibraryOpen(open => !open)}
+                  >
+                    <BookOpen className="h-4 w-4" />资料
+                    <ChevronDown className={cn('ml-auto h-3.5 w-3.5', !libraryOpen && '-rotate-90')} />
+                  </Button>
+                  <div id="library-pages" hidden={!libraryOpen} className="ml-5 border-l border-[var(--border)] pl-2">
+                    {Object.entries(librarySections).map(([section, label]) => (
+                      <NavLink key={section} to={`/library/${section}`} className={({ isActive }) =>
+                        cn('block rounded-md px-2.5 py-2 text-xs', isActive
+                          ? 'bg-[var(--surface-elevated)] text-[var(--fg)] shadow-[var(--pill-shadow)]'
+                          : 'text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]')
+                      }>{label}</NavLink>
+                    ))}
+                  </div>
+                </div>
+              );
+              const service = 'service' in item ? item.service : undefined;
+              if (service && !pinnedServices[service]) return null;
               const Icon = item.icon;
               return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.to === '/'}
-                  className={({ isActive }) =>
-                    cn(
-                      'group relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-all duration-150',
-                      isActive
-                        ? 'bg-[var(--surface-elevated)] text-[var(--fg)] shadow-[var(--pill-shadow)]'
-                        : 'text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]',
-                    )
-                  }
-                >
-                  {({ isActive }) => (
-                    <>
-                      {isActive && (
-                        <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--neon)] shadow-[0_0_10px_var(--neon)]" />
-                      )}
-                      <Icon className={cn('h-4 w-4 transition-colors', isActive && 'text-[var(--neon)]')} />
-                      <span>{item.label}</span>
-                    </>
-                  )}
-                </NavLink>
+                <div key={item.to} className="flex items-center">
+                  <NavLink
+                    to={item.to}
+                    end={item.to === '/'}
+                    className={({ isActive }) =>
+                      cn(
+                        'group relative flex flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-all duration-150',
+                        isActive
+                          ? 'bg-[var(--surface-elevated)] text-[var(--fg)] shadow-[var(--pill-shadow)]'
+                          : 'text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]',
+                      )
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        {isActive && (
+                          <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--neon)] shadow-[0_0_10px_var(--neon)]" />
+                        )}
+                        <Icon className={cn('h-4 w-4 transition-colors', isActive && 'text-[var(--neon)]')} />
+                        <span>{item.label}</span>
+                      </>
+                    )}
+                  </NavLink>
+                  {service && <ServicePin service={service} compact />}
+                </div>
               );
             })}
           </nav>

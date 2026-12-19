@@ -1,3 +1,4 @@
+import type { ActivePluginCall } from '@shadow/protocol';
 import { invoke } from '@tauri-apps/api/core';
 
 export interface DiagnosticItem {
@@ -212,6 +213,17 @@ export const monitorBridge = {
     } catch {
       return [];
     }
+  },
+
+  async watchActivity(projectRoot: string, after?: number): Promise<{ revision: number; activeCalls: ActivePluginCall[] }> {
+    const reply = JSON.parse(await invoke<string>('query_telemetry', { projectRoot, activityOnly: true, after }));
+    const result = reply?.result;
+    if (!reply?.ok || !Number.isSafeInteger(result?.revision) || !Array.isArray(result.activeCalls) ||
+        !result.activeCalls.every((call: ActivePluginCall) =>
+          typeof call?.caller === 'string' && typeof call.pluginId === 'string' && typeof call.toolName === 'string')) {
+      throw new Error('实时调用状态不可用');
+    }
+    return result;
   },
 
   async queryTelemetry(projectRoot: string): Promise<TelemetrySnapshot> {

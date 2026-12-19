@@ -463,7 +463,10 @@ export class PluginMarket {
           }
           throw error;
         }
-      }, { countFailure: error => error !== refusal });
+      }, {
+        monitor: !(action === 'list_file_locks' && caller === 'desktop'),
+        countFailure: error => error !== refusal,
+      });
     } catch (error) {
       // Only fixed messages for recognized Git states may cross the runtime boundary.
       if (refusal && error instanceof PluginError && error.code === 'PLUGIN_CALL_FAILED') throw refusal;

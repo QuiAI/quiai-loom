@@ -1068,8 +1068,9 @@ export class ShadowToolchainDaemon {
       return res;
     });
 
-    this.ipcServer.register('list_file_locks', async () => {
-      return this.market.runGitSafety('list_file_locks', 'ipc', (git, ctx) => {
+    this.ipcServer.register('list_file_locks', async raw => {
+      const caller = (raw as { caller?: string } | undefined)?.caller || 'ipc';
+      return this.market.runGitSafety('list_file_locks', caller, (git, ctx) => {
         const locks = git.listActiveFileLocks(this.lockWorkspace(ctx.cachePath));
         return { locks, compactText: git.formatLocksCompact(locks) };
       });
@@ -1160,12 +1161,18 @@ export class ShadowToolchainDaemon {
       return deleteWorkspaceTodo(this.workspace, params.id);
     });
 
-    this.ipcServer.register('get_telemetry', async () => {
+    this.ipcServer.register('get_telemetry', async raw => {
+      const params = raw as { activityOnly?: boolean; after?: number } | undefined;
+      if (params?.activityOnly === true) return this.market.runtime.watchActivity(params.after);
+      const snapshot = (errors: number, complete: boolean) => ({
+        ...this.telemetry.getSnapshot(errors, complete),
+        activeCalls: this.pluginMarket?.runtime.activeCalls() ?? [],
+      });
       // Polling the dashboard must not walk every compiler dependency when
       // recorded errors already preclude acceptance. Explicit fresh reads still
       // check the full program, as does every candidate zero-error result.
       const errors = this.store.summarize().errorCount;
-      if (errors > 0) return this.telemetry.getSnapshot(errors, false);
+      if (errors > 0) return snapshot(errors, false);
       const frontend = this.frontendDiagnostics;
       const freshness = await frontend?.getFreshness(undefined, 0);
       const { typecheck, lint } = this.diagnosticStates();
@@ -1173,7 +1180,7 @@ export class ShadowToolchainDaemon {
         freshness?.status === 'complete' && typecheck.hasVerifiedResult === true &&
         (typecheck.status === 'ready' || typecheck.status === 'fallback') &&
         (lint.status === 'disabled' || (lint.status === 'ready' && !frontend.getLintFailure()));
-      return this.telemetry.getSnapshot(this.store.summarize().errorCount, complete);
+      return snapshot(this.store.summarize().errorCount, complete);
     });
 
     this.ipcServer.register('shutdown', async () => {

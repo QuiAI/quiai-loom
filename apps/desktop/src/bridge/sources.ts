@@ -1,9 +1,11 @@
+import type { LibrarySource } from '@shadow/protocol';
 import { invoke } from '@tauri-apps/api/core';
 
 export type WorkspaceSourceKind = 'lanhu' | 'feishu-table' | 'mastergo' | 'api-doc' | 'scenario' | 'custom';
 
 export interface WorkspaceSourceItem {
   alias: string;
+  pluginId?: string;
   url: string;
   kind?: WorkspaceSourceKind | string;
   label?: string;
@@ -14,6 +16,7 @@ export interface WorkspaceSourceItem {
 }
 
 export interface LibrarySourceEntry {
+  pluginId?: string;
   id: string;
   revision: number;
   alias: string;
@@ -124,43 +127,52 @@ export const sourcesBridge = {
     if (!isTauri() || !projectRoot) return [];
     const raw = await invoke<string>('query_sources', { projectRoot });
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed?.result?.sources) ? (parsed.result.sources as WorkspaceSourceItem[]) : [];
+    if (!parsed?.ok || !Array.isArray(parsed.result?.sources)) throw new Error(parsed?.error?.message ?? '工作区资料源读取失败');
+    return parsed.result.sources;
   },
 
   async listGlobalSources(): Promise<LibrarySourceEntry[]> {
     if (!isTauri()) return [];
-    try {
-      const raw = await invoke<string>('global_sources', {
-        requestJson: JSON.stringify({ action: 'list', all: true }),
-      });
-      const reply = JSON.parse(raw);
-      return reply?.ok === true && Array.isArray(reply.result?.entries)
-        ? (reply.result.entries as LibrarySourceEntry[])
-        : [];
-    } catch {
-      return [];
-    }
+    const raw = await invoke<string>('global_sources', {
+      requestJson: JSON.stringify({ action: 'list', all: true }),
+    });
+    const reply = JSON.parse(raw);
+    if (!reply?.ok || !Array.isArray(reply.result?.entries)) throw new Error(reply?.error?.message ?? '全局资料源读取失败');
+    return reply.result.entries.map(({ id, revision, source }: LibrarySource) => ({ ...source, id, revision }));
   },
 
   async saveSource(
     projectRoot: string,
-    source: { alias: string; url: string; kind?: string; label?: string; purpose?: string },
+    source: { alias: string; url: string; kind: Exclude<WorkspaceSourceKind, 'custom'>; label?: string; purpose?: string },
   ) {
     if (!isTauri()) throw new Error('请在桌面端管理工作区资料源。');
+    const pluginId = {
+      lanhu: 'quiteer-plugin-lanhu',
+      'feishu-table': 'quiteer-plugin-feishu-tables',
+      mastergo: 'quiteer-plugin-mastergo',
+      'api-doc': 'builtin-document',
+      scenario: 'builtin-document',
+    }[source.kind];
     const raw = await invoke<string>('save_workspace_source', {
       projectRoot,
-      sourceJson: JSON.stringify(source),
+      sourceJson: JSON.stringify({
+        ...source, label: source.label || source.alias, pluginId, caller: 'desktop', releaseVersion: 'unassigned',
+      }),
     });
     const parsed = JSON.parse(raw);
-    if (parsed?.error) throw new Error(parsed.error.message ?? '保存资料源失败');
-    return parsed?.result;
+    if (!parsed?.ok || !Array.isArray(parsed.result) || !parsed.result.some((item: WorkspaceSourceItem) =>
+      item.alias === source.alias && item.url === source.url && item.kind === source.kind)) {
+      throw new Error(parsed?.error?.message ?? '未收到资料源保存确认');
+    }
   },
 
   async removeSource(projectRoot: string, alias: string) {
     if (!isTauri()) throw new Error('请在桌面端移除资料源。');
     const raw = await invoke<string>('remove_workspace_source', { projectRoot, alias });
     const parsed = JSON.parse(raw);
-    if (parsed?.error) throw new Error(parsed.error.message ?? '移除资料源失败');
+    if (!parsed?.ok || !Array.isArray(parsed.result) || parsed.result.some((item: WorkspaceSourceItem) => item.alias === alias)) {
+      throw new Error(parsed?.error?.message ?? '未收到资料源移除确认');
+    }
   },
 
   async inspectDocument(

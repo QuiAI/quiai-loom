@@ -236,7 +236,18 @@ async fn trigger_lint(project_root: String, files: Vec<String>) -> Result<String
 }
 
 #[tauri::command]
-async fn query_telemetry(project_root: String) -> Result<String, String> {
+async fn query_telemetry(
+    project_root: String,
+    activity_only: Option<bool>,
+    after: Option<u64>,
+) -> Result<String, String> {
+    if activity_only == Some(true) {
+        let req = serde_json::json!({
+            "id": next_id("activity"), "method": "get_telemetry",
+            "params": { "activityOnly": true, "after": after }
+        });
+        return ipc_call_with_timeout(project_root, req.to_string(), 2_000).await;
+    }
     let req = format!(
         r#"{{"id":{},"method":"get_telemetry"}}"#,
         escape_json_string(&next_id("telemetry"))
@@ -689,7 +700,7 @@ async fn query_task_packet(
 #[tauri::command]
 async fn query_file_locks(project_root: String) -> Result<String, String> {
     let req = format!(
-        r#"{{"id":{},"method":"list_file_locks","params":{{}}}}"#,
+        r#"{{"id":{},"method":"list_file_locks","params":{{"caller":"desktop"}}}}"#,
         escape_json_string(&next_id("locks"))
     );
     ipc_call(project_root, req).await

@@ -1,5 +1,6 @@
+import type { ActivePluginCall } from '@shadow/protocol';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, LockOpen, Play, Radio, RefreshCw, Search, ShieldCheck, Sparkles, Square } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, LockOpen, Play, Radio, RefreshCw, Search, ShieldCheck, Square } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   monitorBridge,
@@ -26,7 +27,44 @@ import { useAppStore } from '@/stores/useAppStore';
 
 const PAGE_SIZE = 12;
 
+function usePluginActivity(projectRoot: string, online: boolean) {
+  const [calls, setCalls] = useState<ActivePluginCall[] | null>(null);
+  useEffect(() => {
+    setCalls(null);
+    if (!projectRoot || !online) return;
+    let stopped = false;
+    let retry: number | undefined;
+    let revision: number | undefined;
+    const watch = async () => {
+      try {
+        const next = await monitorBridge.watchActivity(projectRoot, revision);
+        if (stopped) return;
+        if (next.revision !== revision) setCalls(next.activeCalls);
+        revision = next.revision;
+        void watch();
+      } catch {
+        if (stopped) return;
+        setCalls(null);
+        revision = undefined;
+        retry = window.setTimeout(watch, 3000);
+      }
+    };
+    void watch();
+    return () => {
+      stopped = true;
+      window.clearTimeout(retry);
+    };
+  }, [projectRoot, online]);
+  return online ? calls : null;
+}
+
 export function MonitorPage() {
+  const root = useAppStore(state => state.projectRoot);
+  if (!root) return <StateBanner kind="empty" title="未选择工作区" description="请先在左侧选择工作区。" />;
+  return <WorkspaceMonitor key={root} />;
+}
+
+function WorkspaceMonitor() {
   const { projectRoot, daemon, plugins, refreshAll } = useAppStore();
   const pluginList = plugins.status === 'ready' ? plugins.data : [];
 
@@ -36,7 +74,7 @@ export function MonitorPage() {
   const [locks, setLocks] = useState<FileLockEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [linting, setLinting] = useState(false);
-  const [replayActive, setReplayActive] = useState(false);
+  const activeCalls = usePluginActivity(projectRoot, daemon.status === 'ready');
 
   // Interactive Rig <-> Bottom Table filters
   const [selectedCaller, setSelectedCaller] = useState<string | null>(null);
@@ -72,7 +110,7 @@ export function MonitorPage() {
     void loadAll(false);
   }, [loadAll]);
 
-  // 3-second silent background poll to keep mechanical rig live
+  // Refresh historical metrics separately from the live activity stream.
   useEffect(() => {
     if (!projectRoot) return;
     const timer = window.setInterval(() => {
@@ -168,21 +206,6 @@ export function MonitorPage() {
     }
   };
 
-  const triggerReplay = () => {
-    setReplayActive(true);
-    window.setTimeout(() => setReplayActive(false), 6000);
-  };
-
-  if (!projectRoot) {
-    return (
-      <StateBanner
-        kind="empty"
-        title="未选择工作区"
-        description="请先在左侧选择工作区以启动机械织机动态调度监控台。"
-      />
-    );
-  }
-
   const gateAudit = useMemo(
     () => computeGateCompliance(pluginList, mergedEvents),
     [pluginList, mergedEvents],
@@ -198,14 +221,10 @@ export function MonitorPage() {
         <div>
           <h1 className="text-lg font-semibold tracking-tight">实时机械调度监控</h1>
           <p className="text-xs text-[var(--fg-muted)]">
-            动态透视当前 Harness 动力源与插件齿轮运转链路，点击节点联动过滤底部明细
+            流光仅显示正在执行的插件调用。点击节点可筛选下方历史记录。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={triggerReplay}>
-            <Sparkles className="h-3.5 w-3.5" />
-            {replayActive ? '脉冲加速中…' : '脉冲回放'}
-          </Button>
           <Button variant="outline" size="sm" onClick={() => void handleDaemon(daemon.status !== 'ready')}>
             {daemon.status === 'ready' ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
             {daemon.status === 'ready' ? '停止 Daemon' : '启动 Daemon'}
@@ -250,7 +269,7 @@ export function MonitorPage() {
         selectedPlugin={selectedPlugin}
         onSelectCaller={setSelectedCaller}
         onSelectPlugin={setSelectedPlugin}
-        replayActive={replayActive}
+        activeCalls={activeCalls}
       />
 
       {/* Tier 1.5: Gate Compliance Audit Strip */}
