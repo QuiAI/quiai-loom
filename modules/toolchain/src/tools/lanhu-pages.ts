@@ -80,15 +80,24 @@ export function previewImage(file?: string) {
   }
 }
 
-export function previousSnapshot(dir: string, pages: LanhuCatalogPage[]): LanhuCachedPage | undefined {
-  const file = dir + '.json';
-  if (!fs.existsSync(file)) return;
+// Missing snapshots are normal. Keep unreadable ones distinct so callers can report partial data.
+export function readSnapshotFile(file: string) {
   let parsed: unknown;
   try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); }
-  catch { return; }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
-  const { at, text, indexed } = parsed as { at?: unknown; text?: unknown; indexed?: unknown };
-  if (indexed || typeof at !== 'number' || !Number.isFinite(at) || typeof text !== 'string') return;
+  catch (err) { return (err as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const { at, text, indexed } = parsed as Record<string, unknown>;
+  if (typeof at !== 'number' || !Number.isFinite(new Date(at).getTime()) || typeof text !== 'string') return null;
+  return { at, text, indexed: Boolean(indexed) };
+}
+
+export function previousSnapshot(dir: string, pages: LanhuCatalogPage[]) {
+  return snapshotPage(readSnapshotFile(dir + '.json'), pages);
+}
+
+function snapshotPage(snapshot: ReturnType<typeof readSnapshotFile>, pages: LanhuCatalogPage[]): LanhuCachedPage | undefined {
+  if (!snapshot || snapshot.indexed) return;
+  const { at, text } = snapshot;
   const parts = /^蓝湖原型 · 当前可见正文\n\n([^\n]+)\n\n([^\n]+)\n([\s\S]+?)\n\n(?:可用页面\n|范围：)/.exec(text);
   if (!parts || !parts[3].trim()) return;
   // Legacy compact text is not a catalog. Require both an exact address and the full title.
@@ -104,21 +113,28 @@ export function indexPages(dir: string, pages: LanhuCatalogPage[]) {
   const current = new Map<string, LanhuCachedPage>();
   const historical = new Map<string, LanhuCachedPage>();
   const candidates: LanhuCachedPage[] = [];
+  let skipped = 0;
   const entries = fs.existsSync(folder) ? fs.readdirSync(folder, { withFileTypes: true }) : [];
   for (const entry of entries) {
     if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) continue;
     const file = path.join(folder, entry.name);
     let parsed: unknown;
     try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); }
-    catch { continue; }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+    catch { skipped++; continue; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { skipped++; continue; }
     const { screenshotHash, ...p } = parsed as StoredPage;
-    if (typeof p.url !== 'string' || entry.name !== digest(p.url) + '.json' || !Number.isFinite(p.at) ||
-        typeof p.body !== 'string' || (!p.body.trim() && !(p.blank && p.body === ''))) continue;
+    if (typeof p.url !== 'string' || entry.name !== digest(p.url) + '.json' || typeof p.title !== 'string' ||
+        typeof p.at !== 'number' || !Number.isFinite(new Date(p.at).getTime()) ||
+        typeof p.body !== 'string' || (!p.body.trim() && !(p.blank && p.body === ''))) {
+      skipped++;
+      continue;
+    }
     const image = screenshotFile(file, screenshotHash);
     candidates.push(image && fs.existsSync(image) ? { ...p, screenshotPath: image } : p);
   }
-  const legacy = previousSnapshot(dir, pages);
+  const snapshot = readSnapshotFile(dir + '.json');
+  if (snapshot === null) skipped++;
+  const legacy = snapshotPage(snapshot, pages);
   if (legacy) candidates.push(legacy);
   candidates.sort((a, b) => b.at - a.at || (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
   for (const item of candidates) {
@@ -139,7 +155,7 @@ export function indexPages(dir: string, pages: LanhuCatalogPage[]) {
     current.set(target.url, { ...item, title: target.title, url: target.url,
       ...(stale && { stale: true }), ...(sameImage && { screenshotPath: sameImage.screenshotPath }) });
   }
-  return { current, historical };
+  return { current, historical, skipped, snapshot };
 }
 
 export function annotatePage(page: LanhuCatalogPage, saved?: LanhuCachedPage): LanhuCatalogPage {

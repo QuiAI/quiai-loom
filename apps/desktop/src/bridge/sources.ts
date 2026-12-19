@@ -87,6 +87,7 @@ export interface LanhuQueueState {
 }
 
 export interface LanhuCatalogResponse {
+  cacheWarning?: string;
   schedule?: LanhuSchedule;
   catalog?: LanhuCatalogState | null;
   queue?: LanhuQueueState | null;

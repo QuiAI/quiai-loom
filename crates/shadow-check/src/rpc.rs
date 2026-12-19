@@ -162,10 +162,29 @@ pub(crate) fn run_compact_response(
         Ok(r) => r,
         Err(e) => return handle_unreachable(strict, &e),
     };
-    if json_output {
-        println!("{}", raw);
-    }
-    if let Ok(v) = parse_json(&raw) {
+    if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&raw) {
+        // Keep partial results readable, but never signal a complete query to scripts.
+        if let (true, true, Some(code)) = (
+            v["ok"] == true,
+            v["result"]["incomplete"] == true,
+            v["result"]["code"].as_str(),
+        ) {
+            if json_output {
+                v["code"] = code.into();
+                v["incomplete"] = true.into();
+                v["ok"] = false.into();
+                println!("{}", v);
+            } else {
+                if let Some(text) = v["result"]["compactText"].as_str() {
+                    println!("{}", text);
+                }
+                eprintln!("[shadow-check] {code}");
+            }
+            return ExitCode::FAILURE;
+        }
+        if json_output {
+            println!("{}", raw);
+        }
         if v.get("ok").and_then(|x| x.as_bool()) != Some(true) {
             let msg = v
                 .get("error")
@@ -197,6 +216,22 @@ pub(crate) fn run_compact_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_catalog_fails_in_text_and_json_modes() {
+        let partial = r#"{"ok":true,"result":{"compactText":"partial","code":"LANHU_CACHE_INCOMPLETE","incomplete":true}}"#;
+        for json in [false, true] {
+            assert_eq!(
+                run_compact_response(Ok(partial.into()), json, true),
+                ExitCode::FAILURE
+            );
+            let page = r#"{"ok":true,"result":{"compactText":"healthy"}}"#;
+            assert_eq!(
+                run_compact_response(Ok(page.into()), json, true),
+                ExitCode::SUCCESS
+            );
+        }
+    }
 
     #[test]
     fn builds_valid_get_diagnostics_ndjson() {

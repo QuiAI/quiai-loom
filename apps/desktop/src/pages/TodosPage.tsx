@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -30,9 +30,8 @@ export function TodosPage() {
   const [quickHigh, setQuickHigh] = useState(false);
   const [quickSaving, setQuickSaving] = useState(false);
 
-  const [allGroups, setAllGroups] = useState<TodoGroup[]>([]);
-  const [loadingAll, setLoadingAll] = useState(false);
-  const [allError, setAllError] = useState('');
+  const [allTodos, setAllTodos] = useState<{ groups: TodoGroup[]; error?: string } | null>(null);
+  const allRequest = useRef(0);
 
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -54,16 +53,15 @@ export function TodosPage() {
   }, [lightboxSrc]);
 
   const loadAllGroups = useCallback(async () => {
-    setLoadingAll(true);
-    setAllError('');
+    const request = ++allRequest.current;
+    setAllTodos(null);
     try {
       const res = await bridge.queryAllTodos();
-      setAllGroups(res.groups);
-      if (res.error) setAllError(res.error);
+      if (request === allRequest.current) setAllTodos(res);
     } catch (err) {
-      setAllError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoadingAll(false);
+      if (request === allRequest.current) {
+        setAllTodos({ groups: [], error: (err instanceof Error ? err.message : String(err)) || '待办读取失败' });
+      }
     }
   }, []);
 
@@ -90,10 +88,15 @@ export function TodosPage() {
     [query, statusFilter],
   );
 
-  const rawProjectTodos = todos.status === 'ready' ? todos.data : [];
-  const projectTodos = useMemo(() => filterList(rawProjectTodos), [filterList, rawProjectTodos]);
-  const pendingCount = useMemo(() => rawProjectTodos.filter((t) => !t.done).length, [rawProjectTodos]);
-  const doneCount = useMemo(() => rawProjectTodos.filter((t) => t.done).length, [rawProjectTodos]);
+  const projectTodos = useMemo(() => todos.status === 'ready' ? filterList(todos.data) : [], [filterList, todos]);
+  const counts = useMemo(() => {
+    const items = scope === 'all'
+      ? allTodos && !allTodos.error ? allTodos.groups.flatMap(g => g.todos) : null
+      : todos.status === 'ready' ? todos.data : todos.status === 'empty' ? [] : null;
+    if (!items) return null;
+    const done = items.filter(t => t.done).length;
+    return { pending: items.length - done, done, total: items.length };
+  }, [scope, allTodos, todos]);
 
   const handleRefresh = async () => {
     if (scope === 'all') await loadAllGroups();
@@ -453,9 +456,9 @@ export function TodosPage() {
         </div>
         <Tabs value={statusFilter} onValueChange={(v) => setStatusFilter(v as 'all' | 'pending' | 'done')}>
           <TabsList>
-            <TabsTrigger value="pending">待完成 ({pendingCount})</TabsTrigger>
-            <TabsTrigger value="done">已完成 ({doneCount})</TabsTrigger>
-            <TabsTrigger value="all">全部 ({rawProjectTodos.length})</TabsTrigger>
+            <TabsTrigger value="pending">待完成{counts && ` (${counts.pending})`}</TabsTrigger>
+            <TabsTrigger value="done">已完成{counts && ` (${counts.done})`}</TabsTrigger>
+            <TabsTrigger value="all">全部{counts && ` (${counts.total})`}</TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
@@ -479,10 +482,10 @@ export function TodosPage() {
         </>
       ) : (
         <div className="space-y-4">
-          {loadingAll && <StateBanner kind="loading" message="正在汇总全部工作区待办…" />}
-          {allError && <StateBanner kind="error" message={allError} />}
-          {!loadingAll && allGroups.length === 0 && <StateBanner kind="empty" message="暂无跨工作区待办记录" />}
-          {allGroups.map((g) => {
+          {!allTodos && <StateBanner kind="loading" message="正在汇总全部工作区待办…" />}
+          {allTodos?.error && <StateBanner kind="error" message={allTodos.error} />}
+          {counts?.total === 0 && <StateBanner kind="empty" message="暂无跨工作区待办记录" />}
+          {allTodos?.groups.map((g) => {
             const list = filterList(g.todos);
             if (list.length === 0) return null;
             return (

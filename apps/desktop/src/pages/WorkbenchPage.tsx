@@ -119,7 +119,7 @@ export function WorkbenchPage() {
     () => pluginStats.filter((s) => s.tier === 'zombie').length,
     [pluginStats],
   );
-  const pendingTodos = todos.status === 'ready' ? todos.data.filter((t) => !t.done).slice(0, 5) : [];
+  const pendingTodos = todos.status === 'ready' ? todos.data.filter((t) => !t.done) : [];
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
@@ -272,7 +272,7 @@ export function WorkbenchPage() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold">进行中待办</h2>
-            <Badge tone="neutral">{pendingTodos.length}</Badge>
+            {(todos.status === 'ready' || todos.status === 'empty') && <Badge tone="neutral">{pendingTodos.length}</Badge>}
           </div>
           <Link
             to="/todos"
@@ -281,9 +281,11 @@ export function WorkbenchPage() {
             全部待办 <ArrowRight className="h-3 w-3" />
           </Link>
         </div>
-        {todos.status === 'ready' && pendingTodos.length > 0 ? (
+        {todos.status === 'error' && <StateBanner kind="error" message={todos.error} />}
+        {todos.status === 'loading' && <StateBanner kind="loading" message="加载待办队列…" />}
+        {pendingTodos.length > 0 && (
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-            {pendingTodos.map((t) => (
+            {pendingTodos.slice(0, 5).map((t) => (
               <div
                 key={t.id}
                 className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-xs"
@@ -302,7 +304,8 @@ export function WorkbenchPage() {
               </div>
             ))}
           </div>
-        ) : (
+        )}
+        {(todos.status === 'empty' || (todos.status === 'ready' && !pendingTodos.length)) && (
           <p className="py-3 text-center text-xs text-[var(--fg-muted)]">当前没有待处理事项</p>
         )}
       </Card>

@@ -57,6 +57,12 @@ export function createShadowMcpServer(
       throw new Error('本次远端读取失败，未使用历史数据。' + reason);
     }
   }
+  function sourceResult(res: Awaited<ReturnType<typeof readLinkedSource>>) {
+    const content = [{ type: 'text' as const, text: res.compactText }];
+    if (!res.incomplete) return { content };
+    return { content, isError: true, structuredContent: { code: res.code ?? 'SOURCE_INCOMPLETE', incomplete: true } };
+  }
+
   const clientCache = new Map<string, IpcClient>([[path.resolve(projectRoot), client]]);
 
   const normalizeFsPath = (p: string): string => {
@@ -311,10 +317,7 @@ export function createShadowMcpServer(
     'get_task_packet',
     'Refresh a task from its registered project link. Each invocation reads live data, including repeated questions. Historical versions can be inspected in the desktop archive.',
     { taskId: z.string().describe('Task packet ID, e.g. BUG-1042 or UI-208.'), version: z.number().int().positive().optional().describe('Legacy argument. Agent reads always refresh the linked source.') },
-    async ({ taskId }) => {
-      const res = await readLinkedSource({ query: taskId, taskLookup: true });
-      return { content: [{ type: 'text', text: res.compactText }] };
-    },
+    async ({ taskId }) => sourceResult(await readLinkedSource({ query: taskId, taskLookup: true })),
   );
 
   server.tool('manage_task_version', 'Pin or unpin a revision, or clean up local archived revisions.', {
@@ -360,10 +363,7 @@ export function createShadowMcpServer(
     pullDescription(),
     { query: z.string().describe('Source alias, purpose or natural language question, e.g. 查一下订单接口文档'),
       question: z.string().optional().describe('Original user question verbatim. For Lanhu an ordinary question reads the local snapshot; only an explicit request to pull or refresh contacts Lanhu.') },
-    async ({ query, question }) => {
-      const res = await readLinkedSource({ query, question });
-      return { content: [{ type: 'text', text: res.compactText }] };
-    },
+    async ({ query, question }) => sourceResult(await readLinkedSource({ query, question })),
   );
 
   // The desktop can register, rename or remove a source while a stdio client stays connected.

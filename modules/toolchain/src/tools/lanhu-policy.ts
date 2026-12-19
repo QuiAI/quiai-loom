@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { annotatePage, catalogDirectory, previousSnapshot, indexPages, pageId, uniquePages, screenshotFile, type StoredPage } from './lanhu-pages.js';
+import { annotatePage, catalogDirectory, previousSnapshot, readSnapshotFile, indexPages, pageId, uniquePages, screenshotFile, type StoredPage } from './lanhu-pages.js';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -38,8 +38,15 @@ export function migrateSnapshots(projectDir: string): void {
 const minute = 60_000;
 const cooldown = 10 * minute;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
-type Snapshot = { at: number; text: string; indexed?: boolean };
-export type LanhuResult = { compactText: string; nextPullAt: number };
+type CacheIssue = { incomplete?: true; code?: 'LANHU_CACHE_INCOMPLETE'; cacheWarning?: string };
+export type LanhuResult = CacheIssue & { compactText: string; nextPullAt: number };
+
+function cacheIssue(skipped: number): CacheIssue {
+  return skipped ? {
+    incomplete: true, code: 'LANHU_CACHE_INCOMPLETE',
+    cacheWarning: `已跳过 ${skipped} 条无法读取的蓝湖缓存，历史记录可能不完整。原文件已保留。`,
+  } : {};
+}
 export interface LanhuFailedPage {
   title: string;
   url: string;
@@ -153,6 +160,16 @@ function sourceCatalogDir(projectDir: string, address: string): string {
   return catalogDirectory(lanhuSnapshots(projectDir), address);
 }
 
+function legacySnapshotFile(projectDir: string, address: string) {
+  return path.join(lanhuSnapshots(projectDir), hash(new URL(address).href) + '.json');
+}
+
+export function hasLanhuCache(projectDir: string, address: string) {
+  const dir = sourceCatalogDir(projectDir, address);
+  return fs.existsSync(path.join(dir, 'catalog.json')) || fs.existsSync(dir + '.json') ||
+    fs.existsSync(legacySnapshotFile(projectDir, address));
+}
+
 function sourceCatalogFile(projectDir: string, address: string): string {
   return path.join(sourceCatalogDir(projectDir, address), 'catalog.json');
 }
@@ -179,7 +196,7 @@ function enrichCatalogPages(projectDir: string, address: string, pages: LanhuCat
 export function getLanhuCatalogState(
   projectDir: string,
   address: string,
-): { catalog: LanhuCatalogState | null; queue: LanhuQueueState | null; nextPullAt: number; serviceNextPullAt: number } {
+): CacheIssue & { catalog: LanhuCatalogState | null; queue: LanhuQueueState | null; nextPullAt: number; serviceNextPullAt: number } {
   const { service, scope } = lanhuLimitFiles(address);
   const serviceNextPullAt = deadline(service);
   const nextPullAt = Math.max(deadline(scope), serviceNextPullAt);
@@ -187,13 +204,14 @@ export function getLanhuCatalogState(
   const saved = read<LanhuCatalogState>(sourceCatalogFile(projectDir, address));
   if (!saved) return { catalog: null, queue, nextPullAt, serviceNextPullAt };
   const raw = Array.isArray(saved.pages) ? saved.pages : [];
-  const { current, historical } = indexPages(sourceCatalogDir(projectDir, address), raw);
+  const { current, historical, skipped } = indexPages(sourceCatalogDir(projectDir, address), raw);
   const pages = raw.map(p => annotatePage(p, current.get(p.url)));
   const history = Array.from(historical.values(), p => annotatePage({ title: p.title, url: p.url }, { ...p, stale: true }));
   const valid = new Set(pages.map(p => p.url));
   const failedPages = Array.isArray(saved.failedPages) ? saved.failedPages.filter(p => valid.has(p.url)) : [];
   const { failedPages: _ignoredFailed, ...rest } = saved;
   return {
+    ...cacheIssue(skipped),
     catalog: {
       ...rest,
       pages,
@@ -366,13 +384,19 @@ export function updateLanhuSelection(projectDir: string, address: string, select
   return { catalog: next, nextPullAt: Math.max(deadline(scope), deadline(service)) };
 }
 
-function listAllCachedPages(projectDir: string, address: string): LanhuCachedPage[] {
-  const catalog = read<LanhuCatalogState>(sourceCatalogFile(projectDir, address));
-  return [...indexPages(sourceCatalogDir(projectDir, address), catalog?.pages ?? []).current.values()];
+function cachedIndex(dir: string) {
+  const catalog = read<LanhuCatalogState>(path.join(dir, 'catalog.json'));
+  return indexPages(dir, catalog?.pages ?? []);
 }
 
 export function searchLanhuCachedPages(projectDir: string, address: string, question: string, newerThan = 0): string | null {
-  const pages = listAllCachedPages(projectDir, address).filter(page => page.at >= newerThan);
+  const { current, skipped } = cachedIndex(sourceCatalogDir(projectDir, address));
+  const result = formatCachedPages(current, question, newerThan);
+  return [cacheIssue(skipped).cacheWarning, result].filter(Boolean).join('\n') || null;
+}
+
+function formatCachedPages(current: Map<string, LanhuCachedPage>, question: string, newerThan = 0) {
+  const pages = [...current.values()].filter(page => page.at >= newerThan);
   if (!pages.length) return null;
   const q = question.trim();
   const qLower = q.toLowerCase();
@@ -384,7 +408,7 @@ export function searchLanhuCachedPages(projectDir: string, address: string, ques
       if (qLower.includes(page.title.toLowerCase())) score += 30;
       score += relevance(q, `${page.title}\n${page.body.slice(0, 1200)}`);
     }
-    return { page, score };
+    return { page, score, leaf };
   }).sort((a, b) => b.score - a.score || b.page.at - a.page.at);
 
   const matched = qLower ? ranked.filter(item => item.score > 0).slice(0, 3) : ranked.slice(0, 3);
@@ -397,6 +421,8 @@ export function searchLanhuCachedPages(projectDir: string, address: string, ques
       `${confirmedCount ? '本地' : '已同步'}页面列表\n${catalogList}`,
     ].join('\n\n');
   }
+  const ambiguous = qLower && matched.some(item => item.leaf && ranked.some(other =>
+    other !== item && other.leaf === item.leaf && other.score === item.score));
   const chunks: string[] = [];
   let budget = 24000;
   for (const { page } of matched) {
@@ -409,6 +435,7 @@ export function searchLanhuCachedPages(projectDir: string, address: string, ques
   }
   return [
     `[蓝湖本地分页缓存 · 已同步 ${pages.length - confirmedCount} 页${confirmedCount ? ' · 人工确认空白 ' + confirmedCount + ' 页' : ''}]`,
+    ...(ambiguous ? ['多个同名页面的匹配度相同。请补充完整页面路径、页面位置或控件名称来区分。'] : []),
     chunks.join('\n\n---\n\n'),
     `${confirmedCount ? '本地' : '已同步'}页面列表\n${catalogList}`,
   ].join('\n\n');
@@ -817,18 +844,23 @@ export async function readLanhuSnapshot(
   projectDir: string, address: string, refresh: boolean, fetchPage: SnapshotFetcher, question = '',
   execute?: (run: (fetch: SnapshotFetcher) => Promise<LanhuResult>) => Promise<LanhuResult>,
 ): Promise<LanhuResult> {
-  const file = sourceCatalogDir(projectDir, address) + '.json';
-  const legacy = path.join(lanhuSnapshots(projectDir), hash(new URL(address).href) + '.json');
+  const dir = sourceCatalogDir(projectDir, address);
+  const file = dir + '.json';
+  const legacy = legacySnapshotFile(projectDir, address);
   const { shared, service, scope } = lanhuLimitFiles(address);
   const next = () => Math.max(deadline(scope), deadline(service));
   function local(nextPullAt: number, message = ''): LanhuResult {
-    const snapshot = read<Snapshot>(file) ?? (legacy !== file ? read<Snapshot>(legacy) : undefined);
-    const paged = searchLanhuCachedPages(projectDir, address, question,
+    const index = cachedIndex(dir);
+    const fallback = !index.snapshot && legacy !== file ? readSnapshotFile(legacy) : undefined;
+    const snapshot = index.snapshot ?? fallback;
+    const issue = cacheIssue(index.skipped + (fallback === null ? 1 : 0));
+    const paged = formatCachedPages(index.current, question,
       snapshot?.indexed || snapshot?.text.startsWith('蓝湖原型 · 当前可见正文') ? 0 : snapshot?.at);
-    if (paged) return { compactText: [message, snapshot?.indexed ? '[蓝湖本地快照] ' + paged : paged].filter(Boolean).join('\n'), nextPullAt };
-    const content = snapshot ? '[蓝湖本地快照 · 上次拉取 ' + new Date(snapshot.at).toISOString() + ']\n' + snapshot.text :
-      '尚无这条蓝湖链接的本地快照。请先在桌面端勾选目录并拉取，或明确说「拉取蓝湖原型」。';
-    return { compactText: [message, content].filter(Boolean).join('\n'), nextPullAt };
+    const content = paged ? (snapshot?.indexed ? '[蓝湖本地快照] ' + paged : paged)
+      : snapshot ? '[蓝湖本地快照 · 上次拉取 ' + new Date(snapshot.at).toISOString() + ']\n' + snapshot.text
+      : issue.incomplete ? '没有可读取的蓝湖页面，请检查缓存或重新同步。'
+      : '尚无这条蓝湖链接的本地快照。请先在桌面端勾选目录并拉取，或明确说「拉取蓝湖原型」。';
+    return { ...issue, compactText: [message, issue.cacheWarning, content].filter(Boolean).join('\n'), nextPullAt };
   }
   if (!refresh) return local(next());
   const pending = active.get(file);

@@ -40,7 +40,7 @@ async function upgradeHint(health: DaemonHealthResult) {
 }
 
 export async function readLiveWithDaemon(client: IpcClient, workspace: ShadowWorkspace, params: Query,
-  connectedHealth?: DaemonHealthResult): Promise<{ compactText: string }> {
+  connectedHealth?: DaemonHealthResult): Promise<{ compactText: string; incomplete?: boolean; code?: string }> {
   // Each IPC call opens a connection. The desktop may replace the daemon during a long-lived MCP session.
   let health = connectedHealth?.ipcMethods?.includes('read_live_source') ? connectedHealth : await client.health();
   const sources = listConfiguredSources(workspace);

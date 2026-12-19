@@ -14,6 +14,8 @@ import type { TelemetrySnapshot } from '@shadow/protocol';
 import { IpcClient } from '../src/ipc/client.js';
 import { saveConfiguredSource, deleteConfiguredSource } from '../src/tools/sources-registry.js';
 import { getTaskPacket } from '../src/tools/task-packet.js';
+import { catalogDirectory } from '../src/tools/lanhu-pages.js';
+import { lanhuSnapshots, saveLanhuCatalog } from '../src/tools/lanhu-policy.js';
 
 async function fixture(t: TestContext, Daemon = ShadowToolchainDaemon, packaged?: string) {
   if (packaged) Daemon = (await import(pathToFileURL(path.join(packaged, 'dist/daemon/daemon.js')).href)).ShadowToolchainDaemon;
@@ -492,6 +494,29 @@ test('prototype and PRD requests resolve a registered Lanhu source and preserve 
     },
   }, sourceUrl);
   assert.deepEqual(parsed, [{ title: '桌面端 / 安装页面', url: 'https://axure-file.lanhuapp.com/abc123.html' }]);
+});
+
+test('#256 MCP preserves readable Lanhu evidence and marks partial results', async t => {
+  const { client, ws, project } = await fixture(t);
+  t.mock.method(os, 'homedir', () => path.dirname(project));
+  const url = 'https://lanhuapp.com/web/#/product?docId=partial';
+  const page = { title: '确认', url: 'https://example.com/confirm' };
+  saveConfiguredSource(ws, { alias: 'proto', label: '原型', kind: 'lanhu', url, pluginId: 'lanhu-design', releaseVersion: 'v1' });
+  const root = ws.paths.rootDir;
+  saveLanhuCatalog(root, url, [page]);
+  const dir = catalogDirectory(lanhuSnapshots(root), url);
+  const text = ['蓝湖原型 · 当前可见正文', '', page.url, '', page.title, '可读正文', '', '范围：当前页'].join('\n');
+  fs.writeFileSync(dir + '.json', JSON.stringify({ at: 1, text }));
+  fs.mkdirSync(path.join(dir, 'pages'), { recursive: true });
+  const bad = path.join(dir, 'pages', 'a'.repeat(64) + '.json');
+  fs.writeFileSync(bad, '{');
+  const pull = () => client.callTool({ name: 'pull_source', arguments: { query: 'proto', question: '确认' } });
+  const partial = await pull();
+  assert.equal(partial.isError, true);
+  assert.deepEqual(partial.structuredContent, { code: 'LANHU_CACHE_INCOMPLETE', incomplete: true });
+  assert.match(JSON.stringify(partial.content), /历史记录可能不完整[\s\S]*可读正文/);
+  fs.unlinkSync(bad);
+  assert.ok(!(await pull()).isError);
 });
 
 test('Lanhu stdio returns only the current prototype, selects sitemap pages and fails after access is revoked',

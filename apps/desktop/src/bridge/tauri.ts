@@ -174,16 +174,20 @@ export const bridge = {
 
   async queryAllTodos(): Promise<{ groups: TodoGroup[]; error?: string }> {
     const result = await invokeResult('query_all_todos', {});
-    const rawGroups = Array.isArray(result.groups) ? result.groups : [];
-    const groups: TodoGroup[] = rawGroups
-      .filter((g): g is Record<string, unknown> => Boolean(g && typeof g === 'object'))
-      .map((g) => ({
+    if (!Array.isArray(result.groups)) throw new Error('跨工作区待办返回结构无效');
+    const groups: TodoGroup[] = result.groups.map((raw) => {
+      const g = record(raw);
+      if (!g || !Array.isArray(g.todos)) throw new Error('工作区待办返回结构无效');
+      return {
         projectRoot: typeof g.projectRoot === 'string' ? g.projectRoot : '',
         workspace: typeof g.workspace === 'string' ? g.workspace : '未命名工作区',
-        todos: Array.isArray(g.todos) ? g.todos.map(mapTodoItem) : [],
+        todos: g.todos.map(mapTodoItem),
         error: typeof g.error === 'string' ? g.error : undefined,
-      }));
-    return { groups, error: typeof result.error === 'string' ? result.error : undefined };
+      };
+    });
+    const errors = groups.filter(g => g.error).map(g => `${g.workspace}：${g.error}`);
+    if (typeof result.error === 'string' && result.error) errors.unshift(result.error);
+    return { groups, error: errors.join('；') || (result.incomplete ? '部分工作区待办未能读取' : undefined) };
   },
 
   async editTodo(

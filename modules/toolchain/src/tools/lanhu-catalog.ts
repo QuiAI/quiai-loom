@@ -91,16 +91,19 @@ async function operation(projectDir: string, address: string, params: LanhuCatal
     const failedCount = state.catalog?.failedPages?.length ?? 0;
     const syncedCount = state.catalog?.pages.filter(p => p.syncedAt && !p.blankConfirmedBy).length ?? 0;
     const confirmedCount = state.catalog?.pages.filter(p => p.blankConfirmedBy === 'user').length ?? 0;
-    const compactText = state.queue?.running
+    const summary = state.queue?.running
       ? `正在队列拉取：${state.queue.completed} / ${state.queue.total} 页${state.queue.currentTitle ? `（${state.queue.currentTitle}）` : ''}…`
       : state.catalog
         ? `已同步 ${syncedCount} / ${state.catalog.pages.length} 页${confirmedCount ? '，人工确认空白 ' + confirmedCount + ' 页' : ''}${failedCount ? '（' + failedCount + ' 页待重试）' : ''}。`
         : '尚未同步蓝湖目录。';
+    const compactText = [summary, state.cacheWarning].filter(Boolean).join('\n');
     return { ...state, compactText, ...(host.syncBlocked && { syncBlocked: host.syncBlocked }) };
   }
   if (params.action === 'sync') {
     const saved = await host.run('catalog:sync', ctx => syncLanhuCatalog(projectDir, address, () => host.sync(ctx)));
-    return { ...getLanhuCatalogState(projectDir, address), queue: null, compactText: `已同步蓝湖目录，共 ${saved.catalog.pages.length} 个页面。` };
+    const state = getLanhuCatalogState(projectDir, address);
+    const summary = `已同步蓝湖目录，共 ${saved.catalog.pages.length} 个页面。`;
+    return { ...state, queue: null, compactText: [summary, state.cacheWarning].filter(Boolean).join('\n') };
   }
   if (params.action === 'select') {
     const saved = updateLanhuSelection(projectDir, address, params.selectedUrls ?? []);

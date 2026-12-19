@@ -151,6 +151,7 @@ export function LanhuLibraryPage() {
 
   // Lanhu catalog, tree & preview state
   const [catalog, setCatalog] = useState<LanhuCatalogState | null>(null);
+  const [cacheWarning, setCacheWarning] = useState<string>();
   const [queue, setQueue] = useState<LanhuQueueState | null>(null);
   const [schedule, setSchedule] = useState<LanhuSchedule | null>(null);
   const [syncBlocked, setSyncBlocked] = useState<string | undefined>(undefined);
@@ -263,12 +264,14 @@ export function LanhuLibraryPage() {
             ? await sourcesBridge.inspectGlobalLanhu(activeSource.entry, action, opts)
             : await sourcesBridge.manageLanhuCatalog(projectRoot, activeSource.item.alias, action, opts);
 
+        const fullCatalog = action === 'get' || action === 'sync';
+        if (fullCatalog) setCacheWarning(res.cacheWarning);
         if (res.catalog !== undefined) {
           setCatalog((prev) =>
             res.catalog
               ? {
                   ...res.catalog,
-                  history: res.catalog.history?.length ? res.catalog.history : prev?.history,
+                  history: fullCatalog ? res.catalog.history : res.catalog.history ?? prev?.history,
                 }
               : null,
           );
@@ -313,6 +316,7 @@ export function LanhuLibraryPage() {
   useEffect(() => {
     let cancelled = false;
     setCatalog(null);
+    setCacheWarning(undefined);
     setQueue(null);
     setSchedule(null);
     setPreviewPage(null);
@@ -940,6 +944,7 @@ export function LanhuLibraryPage() {
               </div>
             )}
 
+            {cacheWarning && <StateBanner kind="error" message={cacheWarning} />}
             {catalogTab === 'history' && (
               <div className="rounded-lg border border-amber-500/30 bg-amber-500/8 px-2.5 py-2 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
                 以下页面在最新一次蓝湖目录同步中已移除或改链，仅保留本地旧缓存供对照，不可再次拉取。
