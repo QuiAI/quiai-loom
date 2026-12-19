@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -21,7 +22,7 @@ export class GitSnapshotRefusal extends Error {
   }
 }
 
-function handleStashFailure(error: unknown): never {
+async function handleStashFailure(error: unknown, root: string, signal?: AbortSignal): Promise<never> {
   // Only classify Git's own diagnostic on a non-zero exit. Aborts, spawn errors,
   // timeouts, corruption and unexpected failures must retain their original cause.
   const failure = error as { code?: unknown; stderr?: unknown; stdout?: unknown };
@@ -35,6 +36,16 @@ function handleStashFailure(error: unknown): never {
     }
     if (/^(?:fatal|error): Unable to create '.*[/\\]index\.lock': File exists\b/m.test(stderr)) {
       throw new GitSnapshotRefusal('GIT_SNAPSHOT_INDEX_LOCKED');
+    }
+    // Apple Git 2.50 omits the lock path. Confirm the actual worktree's
+    // index lock before treating a generic write error as contention.
+    if (stderr.trim() === 'error: could not write index') {
+      const index = await execFileAsync('git', ['-C', root, 'rev-parse', '--git-path', 'index'],
+        { signal, windowsHide: true, timeout: 5000 }).catch(() => null);
+      if (index?.stdout.trim()) {
+        const lock = path.resolve(root, index.stdout.trimEnd()) + '.lock';
+        if (await lstat(lock).catch(() => null)) throw new GitSnapshotRefusal('GIT_SNAPSHOT_INDEX_LOCKED');
+      }
     }
     if (/: unmerged \([0-9a-f]+\)\r?$/m.test(stderr)
       || (typeof stdout === 'string' && /: needs merge\r?$/m.test(stdout))) {
@@ -70,7 +81,7 @@ export async function createGitSafetySnapshot(
   const options = { signal, windowsHide: true, timeout: 15_000 };
   const stash = await execFileAsync('git', ['-C', absRoot, 'stash', 'create', safeLabel], {
     ...options, env: { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' },
-  }).catch(handleStashFailure);
+  }).catch(error => handleStashFailure(error, absRoot, signal));
   let sha = stash.stdout.trim();
 
   const { stdout: untracked } = await execFileAsync('git', ['-C', absRoot, 'ls-files', '--others', '--exclude-standard', '--directory', '-z', '--', ':/'], options);
