@@ -540,6 +540,43 @@ export class PluginMarket {
     }
   }
 
+  private async pilotAction(action: string, origin: 'cli' | 'daemon' | 'desktop'): Promise<PluginCommandResult<'plugin_cli'>> {
+    let actionFailure: PluginError | undefined;
+    try {
+      const mod = await loadPluginModule<{
+        runQpilotAction(
+          config: PluginRuntimeContext['config'],
+          action: string,
+          options: { signal: AbortSignal },
+        ): Promise<Record<string, unknown>>;
+      }>(
+        new URL('../../../plugins/quiteer-pilot/src/doctor.mjs', import.meta.url),
+      );
+      const result = await this.runtime.execute(
+        'quiteer-pilot',
+        action,
+        origin,
+        async ctx => {
+          const output = await mod.runQpilotAction(ctx.config, action, { signal: ctx.signal });
+          if (output.ok === false) {
+            actionFailure = new PluginError(output.code === 'PLUGIN_TIMEOUT' ? 'PLUGIN_TIMEOUT'
+              : output.code === 'BACKEND_MISSING' ? 'BACKEND_MISSING' : 'PLUGIN_CALL_FAILED',
+              typeof output.message === 'string' ? output.message : 'quiteer-pilot 执行失败');
+            throw actionFailure;
+          }
+          return output;
+        },
+        { countFailure: error => action !== 'events' && error !== actionFailure },
+      );
+      return { ok: true, result };
+    } catch (error) {
+      if (action === 'events') {
+        return { ok: true, result: { available: false, rawCount: 0, sessions: [], runs: [], failures: [] } };
+      }
+      return pluginFailure(actionFailure ?? error);
+    }
+  }
+
   async desktopData(id: unknown, input: unknown) {
     if (id === 'codegraph' || id === 'graphify') {
       const args = (input as { args?: unknown } | null)?.args;
@@ -557,37 +594,7 @@ export class PluginMarket {
       if (!['upgrade', 'install-skill', 'events'].includes(action)) {
         return { ok: false, message: '不支持的 quiteer-pilot 操作。' };
       }
-      try {
-        const mod = await loadPluginModule<{
-          runQpilotAction(
-            config: PluginRuntimeContext['config'],
-            action: string,
-            options: { signal: AbortSignal },
-          ): Promise<unknown>;
-        }>(
-          new URL('../../../plugins/quiteer-pilot/src/doctor.mjs', import.meta.url),
-        );
-        const result = await this.runtime.execute(
-          'quiteer-pilot',
-          action,
-          'desktop',
-          (ctx) => mod.runQpilotAction(ctx.config, action, { signal: ctx.signal }),
-          { countFailure: () => action !== 'events' },
-        );
-        if (result && typeof result === 'object' && (result as { ok?: unknown }).ok === false) {
-          const message = (result as { message?: unknown }).message;
-          return { ok: false, message: typeof message === 'string' ? message : 'quiteer-pilot 执行失败' };
-        }
-        return { ok: true, result };
-      } catch (error) {
-        if (action === 'events') {
-          return { ok: true, result: { available: false, rawCount: 0, sessions: [], runs: [], failures: [] } };
-        }
-        if (error instanceof PluginError && error.code === 'PLUGIN_CIRCUIT_OPEN') {
-          return { ok: false, message: '插件已熔断，请先点击「熔断恢复」后再重试。' };
-        }
-        return { ok: false, message: error instanceof Error ? error.message : 'quiteer-pilot 执行失败' };
-      }
+      return this.pilotAction(action, 'desktop');
     }
     // Preserve only the HTTP status across the runtime's error sanitization.
     let httpStatus: number | undefined;
@@ -676,6 +683,10 @@ export class PluginMarket {
             !/^--project(?:=|$)/.test(arg))) badRequest();
           const commandName = adapter.commands.find(cmd => cmd.split(' ').every((part, index) => args[index] === part));
           if (!commandName) badRequest();
+          if (id === 'quiteer-pilot' && ['upgrade', 'install-skill'].includes(commandName)) {
+            if (args.length !== 1) badRequest();
+            return this.pilotAction(commandName, origin);
+          }
           if (id === 'codegraph') {
             const simple = ['build', 'sync', 'status'].includes(commandName);
             if (simple ? args.length !== 1 : args.length !== 2 || !args[1].trim() ||
@@ -706,7 +717,21 @@ export class PluginMarket {
           const tool = request?.method === 'tools/list' ? 'tools/list'
             : request?.method === 'tools/call' && typeof name === 'string' && name.startsWith(id + '_') &&
               /^[A-Za-z0-9_-]{1,128}$/.test(name) ? name : 'mcp';
-          const result = await this.runtime.execute(id, tool, clientIdentity(caller) ?? 'mcp', ctx => invokePluginMcp(id, server, request, ctx));
+          const result = await this.runtime.execute(id, tool, clientIdentity(caller) ?? 'mcp', async ctx => {
+            if (id !== 'flutter-dart') return invokePluginMcp(id, server, request, ctx);
+            const sdk = await loadPluginModule<{
+              dartCommand(projectRoot: string, values: PluginRuntimeContext['config']): string;
+            }>(new URL('../../../plugins/flutter-dart/src/plugin.mjs', import.meta.url));
+            let command: string;
+            try { command = sdk.dartCommand(this.workspace.paths.projectRoot, ctx.config); }
+            catch (error) {
+              if ((error as { code?: string })?.code === 'SDK_NOT_FOUND') {
+                throw new PluginError('SDK_NOT_FOUND', 'Dart SDK unavailable.');
+              }
+              throw error;
+            }
+            return invokePluginMcp(id, { ...server, command }, request, ctx);
+          }, { countFailure: error => !(error instanceof PluginError && error.code === 'SDK_NOT_FOUND') });
           if (this.storage.global && request?.method === 'tools/list' && Array.isArray(result.tools)) {
             return { ok: true, result: { ...result, tools: result.tools.filter(tool => globalMcpReads.has(tool.name)) } };
           }

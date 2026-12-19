@@ -275,3 +275,11 @@ test('pinned graph downloads reject corrupt archives before extraction and keep 
     assert.deepEqual(fs.readdirSync(path.join(base, id)), []);
   }
 });
+
+test('each desktop target offers all five managed plugins without catalog network access', async () => {
+  for (const target of ['darwin-arm64', 'darwin-x64', 'linux-x64', 'win32-x64']) {
+    const items = await resourceManager({ target, request: async () => { throw new Error('offline'); } }).run('status');
+    assert.equal(items.length, 5);
+    for (const item of items) assert.ok(item.available, target + ' ' + item.id);
+  }
+});

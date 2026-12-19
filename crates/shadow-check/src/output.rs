@@ -24,6 +24,7 @@ pub(crate) fn argument_error(message: String) -> ExitCode {
 pub(crate) fn native_failure(message: &str, json_output: bool) -> ExitCode {
     let code = [
         "PLUGIN_CIRCUIT_OPEN",
+        "GIT_WORKTREE_REQUIRED",
         "PLUGIN_TIMEOUT",
         "PLUGIN_BUSY",
         "PLUGIN_STORAGE_ERROR",

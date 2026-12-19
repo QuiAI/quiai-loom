@@ -36,8 +36,10 @@ test('exclusive graph engines, independent services, scoped library and live-onl
       if (cmd === 'query_daemon_health') return ok({ pid: 1, projectHash: 'a' });
       if (cmd === 'plugin_list') return { ok: true, result: [
         ['quiteer-plugin-feishu-tables', '飞书 CLI'], ['lanhu-design', '蓝湖原型'], ['git-safety', 'Git 安全'],
+        ['quiteer-pilot', 'Quiteer Pilot'], ['context7', 'Context7'], ['dbhub', 'DBHub'],
         ['codegraph', 'CodeGraph CLI'], ['graphify', 'Graphify'],
       ].map(([id, name]) => ({ manifest: { id, name },
+        circuitOpen: id === 'quiteer-pilot' && !localStorage.recovered,
         enabled: (localStorage.getItem(id) ?? (id === 'graphify' ? 'off' : 'on')) === 'on' })) };
       if (cmd === 'plugin_enable' || cmd === 'plugin_disable') {
         if (cmd === 'plugin_enable' && ['graphify', 'codegraph'].includes(args.id)) {
@@ -47,6 +49,15 @@ test('exclusive graph engines, independent services, scoped library and live-onl
         }
         localStorage.setItem(args.id, cmd === 'plugin_enable' ? 'on' : 'off');
         return { ok: true };
+      }
+      if (cmd === 'plugin_recover' && args.id === 'quiteer-pilot') {
+        localStorage.recovered = 'yes';
+        return { ok: false, doctor: { circuitOpen: false, checks: [{ key: 'qpilot-binary', status: 'fail' }] } };
+      }
+      if (cmd === 'plugin_logs') return { ok: true, result: [{ message: 'test invocation failed', level: 'error' }] };
+      if (cmd === 'plugin_doctor' && ['quiteer-pilot', 'context7', 'dbhub'].includes(args.id)) {
+        const key = { 'quiteer-pilot': 'qpilot-binary', context7: 'mcp', dbhub: 'dbhub' }[args.id];
+        return { ok: false, doctor: { checks: [{ key, label: key, status: 'fail', detail: '缺少组件 ' + key }] } };
       }
       if (cmd === 'plugin_doctor' && ['graphify', 'codegraph'].includes(args.id)) {
         const keys = args.id === 'graphify' ? ['python', 'graphify'] : ['codegraph', 'git'];
@@ -63,7 +74,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
           await new Promise(resolve => { window.completeInstall = resolve; });
           localStorage.graphReady = 'yes';
         }
-        return JSON.stringify({ ok: true, items: [{ id: 'graphify', target: 'darwin-arm64', available: '0.9.129' }] });
+        return JSON.stringify({ ok: true, items: ['graphify', 'context7', 'dbhub'].map(id => ({ id, target: 'darwin-arm64', available: '1' })) });
       }
       if (cmd === 'plugin_data' && args.id === 'graphify') {
         const action = args.input.args[0];
@@ -156,6 +167,21 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   assert.equal(saved.releaseVersion, 'unassigned');
   await link('插件').click();
   const marketCard = id => page.locator('a[href="#/tools/' + id + '"]');
+  await marketCard('quiteer-pilot').getByText('已熔断').click();
+  await page.getByText('缺少组件 qpilot-binary').waitFor();
+  assert.equal(await button('重启').count(), 0);
+  await button('运行日志').click();
+  await page.getByText('test invocation failed').waitFor();
+  await button('解除熔断并自检').click();
+  await button('一键安装 qpilot').waitFor();
+  await page.getByText('已解除熔断，自检仍有未通过的项目。').waitFor();
+  for (const id of ['dbhub', 'context7']) {
+    await link('插件').click();
+    await marketCard(id).click();
+    await button('一键安装运行环境').waitFor();
+    await button('插件配置').waitFor();
+  }
+  await link('插件').click();
   const graphCard = page.getByRole('link', { name: /代码图谱/ });
   const search = page.getByPlaceholder('搜索插件名称或 ID…');
   for (const term of ['graphify', 'CodeGraph']) {

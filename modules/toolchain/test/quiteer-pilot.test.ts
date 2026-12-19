@@ -122,7 +122,7 @@ test('doctor understands qpilot 0.4.1 macOS fields and reports actionable failur
 
   const missing = (await doctor({ binaryPath: path.join(tmp, 'absent') })) as Array<Record<string, string>>;
   assert.equal(missing[0].status, 'fail');
-  assert.match(missing[0].installCmd ?? '', /一键升级.*releases\/latest/);
+  assert.match(missing[0].installCmd ?? '', /一键安装.*releases\/latest/);
 });
 
 test('desktop qpilot action failures stay debuggable without tripping the circuit', async (t) => {
@@ -144,4 +144,12 @@ test('desktop qpilot action failures stay debuggable without tripping the circui
   assert.equal(report.ok, false);
   assert.equal(report.doctor?.checks[0]?.status, 'fail');
   assert.ok(report.doctor?.checks[0]?.installCmd);
+});
+
+test('CLI and desktop share the configured qpilot path and report installation errors', async t => {
+  const { market, tmp } = fixture(t);
+  market.runtime.enable('quiteer-pilot', true);
+  market.runtime.configSet('quiteer-pilot', 'binaryPath', path.join(tmp, 'missing'));
+  const result = await market.command({ command: 'plugin_cli', id: 'quiteer-pilot', args: ['upgrade'] });
+  assert.ok(!result.ok && result.incomplete && result.code === 'BACKEND_MISSING');
 });

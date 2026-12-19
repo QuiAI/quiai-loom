@@ -19,7 +19,7 @@ pub fn list_snapshot_refs(
         )
     };
     let output = shadow_core::plugin::output(
-        Command::new("git").args([
+        Command::new("git").env("LC_ALL", "C").args([
             "-C",
             project_root,
             "for-each-ref",
@@ -31,6 +31,9 @@ pub fn list_snapshot_refs(
     )
     .map_err(|e| format!("列出快照失败: {e}"))?;
     if !output.status.success() {
+        if String::from_utf8_lossy(&output.stderr).contains("not a git repository") {
+            return Err("GIT_WORKTREE_REQUIRED: 请先选择具体的 Git 仓库再查看快照。".into());
+        }
         return Err(format!(
             "列出快照失败: {}",
             String::from_utf8_lossy(&output.stderr).trim()

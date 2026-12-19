@@ -92,6 +92,7 @@ export interface PluginDoctorCheck {
 export interface PluginDoctorResult {
   id: string;
   status: PluginDoctorStatus;
+  circuitOpen?: boolean;
   checks: readonly PluginDoctorCheck[];
 }
 
@@ -171,6 +172,7 @@ export interface PluginListItem {
   manifest: LoomPluginManifest;
   category: LoomPluginCategory;
   enabled: boolean;
+  circuitOpen?: boolean;
   /** Only the enabled bit is inherited. Values and runtime data are always local. */
   toggleScope?: PluginToggleScope;
   globalMode?: GlobalPluginMode;
@@ -213,7 +215,7 @@ export interface PluginCommands {
   plugin_status: PluginCommand<Record<never, never>, PluginStatusResult>;
   plugin_logs: PluginCommand<ById & { tail?: number }, readonly PluginLogEntry[]>;
   plugin_restart: PluginCommand<ById, PluginRuntimeState>;
-  plugin_recover: PluginCommand<ById, PluginRuntimeState>;
+  plugin_recover: PluginCommand<ById, PluginRuntimeState & { doctor: PluginDoctorResult }>;
 }
 
 export type PluginCommandName = keyof PluginCommands;

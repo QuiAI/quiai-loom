@@ -43,6 +43,10 @@ function sdkPaths(context, resolve) {
   return { flutter, dart };
 }
 
+export function dartCommand(projectRoot, values) {
+  return sdkPaths({ projectRoot, config: configValues(values) }, executable).dart();
+}
+
 function compareText(a, b) {
   return a < b ? -1 : Number(a > b);
 }

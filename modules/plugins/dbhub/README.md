@@ -11,7 +11,7 @@ DBHub 是插件协议 v1 的 L2 drawer 插件。插件目录识别 Prisma、Driz
     shadow-check plugin enable dbhub --json
     shadow-check plugin dbhub schema --object-type table --pattern 'app_%' --json
 
-默认从 DSN 推断数据库类型。若显式设置了 `dbType`，将继续校验两者一致。体检会核对 Node.js（至少 22.5）和 `@bytebase/dbhub@2.1.0`。Loom 优先复用插件缓存或 PATH 中的匹配版本。缺失时，Windows x64 用户可在「插件市场 → 下载组件」获取，也可执行 `shadow-check plugin resources install dbhub --json`。在「插件详情 → 运行组件」可检查更新或回退。下载和体检都不会连接数据库。
+默认从 DSN 推断数据库类型。若显式设置了 `dbType`，将继续校验两者一致。体检会核对 Node.js（至少 22.5）和 `@bytebase/dbhub@2.1.0`。Loom 优先复用插件缓存或 PATH 中的匹配版本。缺失时，可在插件详情点击「一键安装运行环境」，也可执行 `shadow-check plugin resources install dbhub --json`。下载和体检都不会连接数据库。
 
 配置 DSN 时，把密码管理器或其他安全输入的输出传给标准输入，不要把 DSN 写在命令参数里。
 

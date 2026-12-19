@@ -1,6 +1,6 @@
 # Context7 依赖文档
 
-先在「插件市场 → Context7 依赖文档」启用插件。体检会检查 Node.js 20.18.1 或更新版本和本机 `context7-mcp`。首次提供的托管组件支持 Windows x64。若本机缺少兼容安装，可在「插件市场 → 下载组件」获取，或运行 `shadow-check plugin resources install context7 --json`。已有组件可在「插件详情 → 运行组件」检查更新或回退。各工作区共享运行组件，密钥按配置范围保存。
+先在「插件市场 → Context7 依赖文档」启用插件。体检会检查 Node.js 20.18.1 或更新版本和本机 `context7-mcp`。若本机缺少兼容安装，可在插件详情点击「一键安装运行环境」，或运行 `shadow-check plugin resources install context7 --json`。各工作区共享运行组件，密钥按配置范围保存。
 
 `CONTEXT7_API_KEY` 可选。网桥优先读取 Quiteer Loom 保存的项目插件配置，否则沿用同名环境变量。插件市场在配置响应中显示掩码，体检只显示是否设置。
 

@@ -85,6 +85,8 @@ jobs:
           npm run build:ts
           cargo build --release -p shadow-check --target ${{ matrix.target }}
           node scripts/prepare-sidecars.mjs --strict
+      - name: Check all bundled plugin doctors, recovery and optional tools
+        run: node scripts/test-packaged-plugins.mjs
       - name: Verify graph installation and queries in a clean user profile
         run: node scripts/test-packaged-graphs.mjs
       - name: Build and smoke-test standalone CLI archive

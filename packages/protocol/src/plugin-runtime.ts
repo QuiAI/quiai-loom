@@ -230,12 +230,13 @@ export class PluginRuntimeManager {
     return [...this.plugins.keys()].sort().map((id) => {
       const plugin = this.get(id);
       let settings: PluginSettings | undefined;
-      try { settings = this.settings(plugin); }
+      try { settings = this.refreshCircuit(plugin); }
       catch (error) { if (!(error instanceof PluginError)) throw error; }
       const matchedStacks = plugin.manifest.recommendedForStacks.filter((stack) => stacks.has(stack));
       const globalMode = globalPluginMode(id);
       return {
         manifest: structuredClone(plugin.manifest), category: plugin.manifest.category, enabled: settings?.enabled ?? false,
+        circuitOpen: plugin.open,
         globalMode,
         toggleScope: this.storage.global ? 'global' : globalMode === 'project' || !this.storage.inheritedEnabled
           ? 'project' : settings?.inheritEnabled ? 'inherited' : 'override',
@@ -403,14 +404,14 @@ export class PluginRuntimeManager {
     plugin.lastError = null;
   }
 
-  async recover(id: string): Promise<PluginRuntimeState> {
+  async recover(id: string): Promise<PluginRuntimeState & { doctor: PluginDoctorResult }> {
     const plugin = this.get(id);
     this.assertIdle(plugin);
     this.refreshCircuit(plugin);
     this.reset(plugin);
     this.log(plugin, 'Plugin circuit reset.');
-    await this.doctor(id);
-    return this.state(id);
+    const doctor = await this.doctor(id);
+    return { ...this.state(id), doctor };
   }
 
   async restart(id: string): Promise<PluginRuntimeState> {
@@ -447,11 +448,11 @@ export class PluginRuntimeManager {
       for (const check of checks) summary[check.status]++;
       const status = summary.fail ? 'fail' : summary.warn ? 'warn' : 'pass';
       plugin.doctor = { status, ...summary };
-      const result = { id, status, checks } satisfies PluginDoctorResult;
+      const result = { id, status, checks, circuitOpen: plugin.open } satisfies PluginDoctorResult;
       if (status === 'fail') throw new PluginDoctorError(result);
       return result;
     }, {
-      allowDisabled: true, monitor: false,
+      allowDisabled: true, diagnostic: true, monitor: false,
       // An adapter that reports a missing prerequisite completed its check.
       // Throws, malformed responses and timeouts still count as runtime faults.
       countFailure: error => !(error instanceof PluginDoctorError),
@@ -462,7 +463,7 @@ export class PluginRuntimeManager {
   async execute<T>(
     id: string, toolName: string, caller: string, run: (ctx: PluginRuntimeContext) => Promise<T>,
     options: {
-      allowDisabled?: boolean; testingConfig?: boolean; monitor?: boolean; timeoutMs?: number;
+      allowDisabled?: boolean; diagnostic?: boolean; testingConfig?: boolean; monitor?: boolean; timeoutMs?: number;
       progressBudgetMs?: number; batchSize?: number; countFailure?: (error: unknown) => boolean;
     } = {},
   ): Promise<T> {
@@ -483,13 +484,15 @@ export class PluginRuntimeManager {
       }
       if (!this.refreshCircuit(plugin).enabled && !options.allowDisabled) throw new PluginError('PLUGIN_DISABLED', 'Plugin is disabled.');
       if (!options.allowDisabled) this.conflicts(plugin, false);
-      if (plugin.open) throw new PluginError('PLUGIN_CIRCUIT_OPEN', 'Plugin circuit is open. Recover it before retrying.');
+      if (plugin.open && !options.diagnostic) throw new PluginError('PLUGIN_CIRCUIT_OPEN', 'Plugin circuit is open. Recover it before retrying.');
       this.assertIdle(plugin);
     } catch (error) {
       if (error instanceof PluginError) record('blocked', error.message);
       throw error;
     }
 
+    // A read-only doctor may inspect an open circuit. Only explicit recovery can reopen it for work.
+    const inspectingOpen = plugin.open && options.diagnostic;
     const config = this.config(plugin, false);
     if (!options.allowDisabled && !options.testingConfig && plugin.manifest.configSchema?.some((field) =>
       field.required && (!Object.hasOwn(config, field.key) || config[field.key] === ''))) {
@@ -507,7 +510,8 @@ export class PluginRuntimeManager {
     }
     // Desktop DBHub reads honor the configured query deadline. Graph builds
     // include interpreter discovery and publication of the external cache.
-    const limit = id === 'codegraph' && ['build', 'sync'].includes(toolName) ? 290_000
+    const limit = id === 'quiteer-pilot' && ['upgrade', 'install-skill'].includes(toolName) ? 120_000
+      : id === 'codegraph' && ['build', 'sync'].includes(toolName) ? 290_000
       : id === 'dbhub' && toolName === 'desktop_preview' ? 120_000 : id !== 'graphify' ? 30_000 : toolName === 'build' ? 420_000
       : ['query', 'god-nodes'].includes(toolName) ? 90_000 : 60_000;
     const timeoutMs = Math.min(options.timeoutMs ?? limit, this.options.timeoutMs ?? limit, limit);
@@ -545,14 +549,14 @@ export class PluginRuntimeManager {
       });
       const result = await Promise.race([timeout, operation]);
       if (options.testingConfig) plugin.doctor = null;
-      this.reset(plugin);
+      if (!inspectingOpen) this.reset(plugin);
       this.log(plugin, 'Plugin invocation completed.');
       record('success', 'Plugin invocation completed.');
       return result;
     } catch (error) {
       const code = error instanceof PluginError && Object.hasOwn(messages, error.code) ? error.code : 'PLUGIN_CALL_FAILED';
       const failure = new PluginError(code, messages[code]!);
-      if (options.countFailure?.(error) !== false) this.recordFailure(plugin, failure);
+      if (!inspectingOpen && options.countFailure?.(error) !== false) this.recordFailure(plugin, failure);
       this.log(plugin, failure.message, code);
       record('failed', failure.message);
       throw error instanceof PluginDoctorError ? error : failure;

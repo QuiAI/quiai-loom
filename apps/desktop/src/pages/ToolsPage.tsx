@@ -92,8 +92,8 @@ export function ToolsPage() {
                   <span className="truncate text-sm font-medium">{p.name}</span>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {p.category && <Badge>{p.category}</Badge>}
-                    <Badge tone={p.conflict ? 'warning' : p.enabled ? 'ok' : 'neutral'}>
-                      {p.conflict ? '待选择' : p.engineName ?? (p.enabled ? '已启用' : '已停用')}
+                    <Badge tone={p.enabled && p.circuitOpen ? 'danger' : p.conflict ? 'warning' : p.enabled ? 'ok' : 'neutral'}>
+                      {p.enabled && p.circuitOpen ? '已熔断' : p.conflict ? '待选择' : p.engineName ?? (p.enabled ? '已启用' : '已停用')}
                     </Badge>
                   </div>
                 </div>

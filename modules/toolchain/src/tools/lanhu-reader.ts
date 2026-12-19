@@ -475,6 +475,7 @@ async function readPages(
   reportProgress?.();
   const directoryOnly = /目录|页面列表|有哪些页|哪些页面|list pages|sitemap/i.test(query);
   const initial = await inspectPlayer(page, source, directoryOnly, () => manifestPages.length > 0);
+  reportProgress?.();
   await Promise.allSettled(manifestTasks);
   for (const entry of manifestPages) {
     const existing = initial.pages.find(p => p.url === entry.url);

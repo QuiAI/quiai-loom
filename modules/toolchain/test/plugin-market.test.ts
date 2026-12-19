@@ -705,3 +705,42 @@ test('desktop graph actions are limited to building and reading the active Graph
   const status = await market.desktopData('graphify', { args: ['status'] });
   assert.ok(status.ok && JSON.stringify(status.result).includes('"builtAt":null'));
 });
+
+test('doctor is available on an open circuit and cannot silently re-enable execution', async t => {
+  const { storage } = fixture(t);
+  const runtime = new PluginRuntimeManager(storage);
+  let healthy = false;
+  runtime.register(manifest, { doctor: async () => healthy ? goodDoctor() : [
+    { key: 'setup', label: 'Setup', status: 'fail', missingRequired: 'component' },
+  ] }, true);
+  const invoke = () => runtime.execute('fixture', 'run', 'cli', async () => { throw new Error(); });
+  for (let i = 0; i < 3; i++) await assert.rejects(invoke(), { code: 'PLUGIN_CALL_FAILED' });
+  assert.equal(runtime.list(new Set())[0].circuitOpen, true);
+  await assert.rejects(runtime.doctor('fixture'), { code: 'PLUGIN_DOCTOR_FAILED' });
+  assert.equal(runtime.state('fixture').consecutiveFailures, 3);
+  healthy = true;
+  assert.equal((await runtime.doctor('fixture')).status, 'pass');
+  await assert.rejects(invoke(), { code: 'PLUGIN_CIRCUIT_OPEN' });
+  assert.equal((await runtime.recover('fixture')).status, 'idle');
+  assert.equal(runtime.list(new Set())[0].circuitOpen, false);
+});
+
+test('missing Dart on MCP discovery never opens the Flutter circuit', async t => {
+  const { workspace, config } = fixture(t);
+  const market = new PluginMarket(workspace, config);
+  market.runtime.enable('flutter-dart', true);
+  const before = process.env.PATH;
+  const root = process.env.FLUTTER_ROOT;
+  try {
+    process.env.PATH = '';
+    delete process.env.FLUTTER_ROOT;
+    for (let i = 0; i < 4; i++) {
+      const reply = await market.command({ command: 'plugin_mcp', id: 'flutter-dart', request: { method: 'tools/list' } });
+      assert.ok(!reply.ok && reply.code === 'SDK_NOT_FOUND');
+    }
+    assert.equal(market.runtime.state('flutter-dart').consecutiveFailures, 0);
+  } finally {
+    if (before === undefined) delete process.env.PATH; else process.env.PATH = before;
+    if (root !== undefined) process.env.FLUTTER_ROOT = root;
+  }
+});

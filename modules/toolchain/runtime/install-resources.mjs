@@ -5,6 +5,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 import lockfile from 'proper-lockfile';
+import { nodeRecipe, prepareNodeRuntime, verifyNodeRuntime } from './node-resources.mjs';
 import { graphRecipe, prepareGraphRuntime, verifyGraphRuntime } from './graph-resources.mjs';
 import { installedResource, platformKey, readPointer, resourceBase, resourceIds, validDigest } from './plugin-resources.mjs';
 
@@ -265,7 +266,7 @@ export function resourceManager({
   }
   function findAsset(current, id) {
     const signed = current?.assets.find(item => item.id === id && item.target === target);
-    return signed ? { ...signed, archives: undefined } : graphRecipe(id, target);
+    return signed ? { ...signed, archives: undefined } : graphRecipe(id, target) ?? nodeRecipe(id, target);
   }
   function list() {
     const current = catalog();
@@ -327,7 +328,10 @@ export function resourceManager({
       stage = fs.mkdtempSync(path.join(dir, '.tmp-'));
       const validate = async root => {
         checkEntry(root, item);
-        if (graph) {
+        if (item.nodePackage) {
+          progress({ stage: 'probe' });
+          await verifyNodeRuntime(item, root, stage, signal);
+        } else if (graph) {
           progress({ stage: 'probe' });
           await verifyGraphRuntime(root, id, stage, signal);
         }
@@ -337,13 +341,16 @@ export function resourceManager({
       if (cached) {
         try { await validate(cached.root); }
         catch (error) {
-          if (!graph || signal.aborted) throw error;
+          if (signal.aborted) throw error;
           cached = undefined; // Repair a broken installation from verified artifacts.
         }
       }
       if (!cached) {
         const dest = path.join(stage, 'package');
-        if (item.archives) {
+        if (item.nodePackage) {
+          await prepareNodeRuntime(item, stage, dest, (archive, raw) =>
+            downloadArchive(archive, archive.url, raw, signal, progress, request, 'sha512'), signal, progress);
+        } else if (item.archives) {
           await prepareGraphRuntime(item, stage, dest, (archive, raw, index) =>
             downloadArchive(archive, archive.url, raw, signal,
               event => progress({ ...event, part: index + 1, parts: item.archives.length }),
@@ -360,7 +367,7 @@ export function resourceManager({
         atomicJson(path.join(dest, '.installed.json'), item);
         const final = path.join(dir, item.sha256);
         const damaged = path.join(stage, 'damaged');
-        if (graph && fs.lstatSync(final, { throwIfNoEntry: false })?.isDirectory()) fs.renameSync(final, damaged);
+        if (fs.lstatSync(final, { throwIfNoEntry: false })?.isDirectory()) fs.renameSync(final, damaged);
         try { fs.renameSync(dest, final); }
         catch (error) {
           if (fs.existsSync(damaged)) fs.renameSync(damaged, final);

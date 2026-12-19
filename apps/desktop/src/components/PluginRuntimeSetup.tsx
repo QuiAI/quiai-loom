@@ -4,10 +4,18 @@ import { create } from 'zustand';
 import { pluginsBridge, type ResourceProgress } from '@/bridge/plugins';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 
+const components: Record<string, string> = {
+  graphify: '独立的 Python、Graphify 和 Leiden 组件',
+  codegraph: 'CodeGraph CLI 和配套的 Node 运行时',
+  context7: 'Context7 MCP',
+  dbhub: 'DBHub 只读数据库工具',
+  'web-electron-verify': 'Playwright CLI 和 Chrome DevTools MCP',
+};
+
 type Job = { progress?: string; error?: string; revision: number };
 const empty: Job = { revision: 0 };
 // Installation is shared across workspaces. Keep its state when the user leaves the page.
-export const useGraphJobs = create<Record<string, Job>>(() => ({}));
+export const useRuntimeJobs = create<Record<string, Job>>(() => ({}));
 
 function progressText(event: ResourceProgress) {
   if (event.stage === 'download') {
@@ -16,27 +24,27 @@ function progressText(event: ResourceProgress) {
   }
   return {
     verify: '正在校验下载文件…', extract: '正在解压运行组件…',
-    dependencies: '正在下载并安装 Graphify 和 Leiden 依赖…', probe: '正在验证运行环境…',
+    dependencies: '正在下载并安装依赖…', probe: '正在验证运行环境…',
   }[event.stage];
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 async function install(id: string) {
-  const job = useGraphJobs.getState()[id] ?? empty;
+  const job = useRuntimeJobs.getState()[id] ?? empty;
   if (job.progress) return;
-  const update = (progress: string) => useGraphJobs.setState({ [id]: { revision: job.revision, progress } });
+  const update = (progress: string) => useRuntimeJobs.setState({ [id]: { revision: job.revision, progress } });
   update('正在准备安装…');
   try {
     await pluginsBridge.resources('install', id, event => update(progressText(event)));
-    useGraphJobs.setState({ [id]: { revision: job.revision + 1 } });
+    useRuntimeJobs.setState({ [id]: { revision: job.revision + 1 } });
   } catch (error) {
-    useGraphJobs.setState({ [id]: { revision: job.revision, error: message(error) } });
+    useRuntimeJobs.setState({ [id]: { revision: job.revision, error: message(error) } });
   }
 }
 
-export function GraphRuntimeSetup({ id, checking }: { id: string; checking: boolean }) {
-  const job = useGraphJobs(state => state[id] ?? empty);
+export function PluginRuntimeSetup({ id, checking }: { id: string; checking: boolean }) {
+  const job = useRuntimeJobs(state => state[id] ?? empty);
   const [unavailable, setUnavailable] = useState('');
   const [cancelError, setCancelError] = useState('');
   useEffect(() => {
@@ -66,7 +74,7 @@ export function GraphRuntimeSetup({ id, checking }: { id: string; checking: bool
         )}
       </div>
       <p className="text-xs leading-relaxed text-[var(--fg-muted)]">
-        {id === 'graphify' ? '将联网安装独立的 Python、Graphify 和 Leiden 组件。' : '将联网安装 CodeGraph CLI 和配套的 Node 运行时。'}
+        将联网安装{components[id]}。
         同一用户的工作区共享组件，不修改项目或系统环境。安装后自动重新自检。
       </p>
       {job.progress && <StateBanner kind="loading" message={job.progress} />}

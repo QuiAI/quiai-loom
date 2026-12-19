@@ -32,7 +32,9 @@ description: 对照 Quiteer Loom 内置工作区插件的用途、依赖、权�
 
 代码图谱支持 macOS（Apple 芯片和 Intel）、Windows x64、Linux x64。选择引擎后，缺少依赖时点击「一键安装运行环境」。下载、校验和自检在同一页完成。安装失败可重试，或取消后稍后再装。组件位于用户目录下的 `~/.config/quiteer-loom/tools/plugin-resources/`，同一用户的工作区共享组件和版本。
 
-Context7、DBHub 和 Web / Electron 验证的托管包支持 Windows x64。其他平台可继续使用已有的兼容环境。
+Context7、DBHub 和 Web / Electron 验证也支持以上四种平台。缺少工具时，在插件详情使用「一键安装运行环境」。优先下载匹配平台的签名包。没有匹配包时，Loom 使用随包 Node 和校验过的 npm，按锁文件从 npm 官方仓库安装，禁用依赖安装脚本。需要联网和系统 tar。DBHub 仍需填写自己的连接串。
+
+Quiteer Pilot 缺少可执行文件时，在启用后点击「一键安装 qpilot」，或运行 `shadow-check plugin quiteer-pilot upgrade --json`。安装会校验发布包和可执行文件版本。需要同步到本机 AI 工具时，再单独点击「同步 Skill」。
 
 更新和回退会影响共享组件的工作区。密钥、数据库连接和业务缓存不会随组件共享。下载后仍需单独核对授权、数据库连接和 CDP 端口。
 

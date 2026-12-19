@@ -99,6 +99,12 @@ pub fn run<T>(
         return Err(format!("PLUGIN_CIRCUIT_OPEN: loom plugin recover {id}"));
     }
     let result = task(Instant::now() + Duration::from_secs(30));
+    // A multi-repository container can be a valid Loom workspace without a Git root.
+    if id == "git-safety"
+        && matches!(&result, Err(message) if message.starts_with("GIT_WORKTREE_REQUIRED:"))
+    {
+        return result;
+    }
     let failures = if result.is_ok() { 0 } else { count + 1 };
     if failures != count {
         let tmp = file.with_extension(format!("{}.tmp", std::process::id()));

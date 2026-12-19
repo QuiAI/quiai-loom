@@ -114,6 +114,7 @@ function qpilotAsset() {
     if (process.arch === 'arm64') return 'qpilot-aarch64-apple-darwin.tar.gz';
     if (process.arch === 'x64') return 'qpilot-x86_64-apple-darwin.tar.gz';
   }
+  if (process.platform === 'win32' && process.arch === 'x64') return 'qpilot-x86_64-pc-windows-msvc.zip';
   if (process.platform === 'linux' && process.arch === 'x64') {
     return 'qpilot-x86_64-unknown-linux-gnu.tar.gz';
   }
@@ -203,27 +204,33 @@ export async function installQpilot(options = {}) {
   if (!expected) throw new Error('qpilot 发布校验文件中缺少当前平台的校验值。');
   const actual = createHash('sha256').update(archive).digest('hex');
   if (actual !== expected) throw new Error('qpilot 安装包校验失败，已中止安装。');
-  const binary = extractQpilotFromTarGz(archive);
   const dir = options.dir || managedQpilotDir();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const target = path.join(dir, binaryName);
-  const temp = `${target}.${randomUUID()}.tmp`;
+  const temp = path.join(dir, randomUUID() + '-' + binaryName);
+  let version;
+  const zip = temp + '.zip';
   try {
+    let binary;
+    if (asset.endsWith('.zip')) {
+      fs.writeFileSync(zip, archive, { mode: 0o600, flag: 'wx' });
+      const tar = path.join(process.env.SystemRoot, 'System32', 'tar.exe');
+      ({ stdout: binary } = await execFileAsync(tar, ['-xOf', zip, binaryName], {
+        encoding: 'buffer', maxBuffer: maxDownload, timeout: 15000, signal: options.signal, windowsHide: true,
+      }));
+    } else binary = extractQpilotFromTarGz(archive);
     fs.writeFileSync(temp, binary, { mode: 0o755, flag: 'wx' });
     fs.chmodSync(temp, 0o755);
+    const { stdout } = await execFileAsync(temp, ['--version'], {
+      timeout: 5000, signal: options.signal, windowsHide: true,
+    });
+    version = /(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)/.exec(String(stdout))?.[1];
+    if (!version) throw new Error('qpilot 版本验证失败，已保留原安装。');
+    options.signal?.throwIfAborted();
     fs.renameSync(temp, target);
   } finally {
     fs.rmSync(temp, { force: true });
-  }
-  let version = 'installed';
-  try {
-    if (options.verify !== false) {
-      const { stdout } = await execFileAsync(target, ['--version'], { timeout: 5000, windowsHide: true });
-      const match = /(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)/.exec(String(stdout || ''));
-      if (match) version = match[1];
-    }
-  } catch {
-    // The binary is in place; doctor will report any runtime problem.
+    fs.rmSync(zip, { force: true });
   }
   return { bin: target, version };
 }
@@ -341,9 +348,9 @@ export async function doctor(config = {}, options = {}) {
         label: 'qpilot 可执行文件',
         status: 'fail',
         missingRequired: 'component',
-        detail: `未检测到 ${bin}：${err instanceof Error ? err.message : String(err)}`,
+        detail: info.available ? 'qpilot 启动失败，请检查文件权限和版本。' : info.configured ? '配置的 qpilot 路径不可用，请修改或清空 binaryPath。' : '未检测到 qpilot，请先安装可执行文件。',
         installCmd:
-          '点击上方「一键升级」自动下载安装 qpilot（macOS / Linux），或从 https://github.com/TaiAiAc/quiteer-pilot/releases/latest 下载后加入 PATH，或在插件配置中填写 binaryPath',
+          '启用后点击「一键安装 qpilot」，或从 https://github.com/TaiAiAc/quiteer-pilot/releases/latest 下载后加入 PATH，或在插件配置中填写 binaryPath',
       });
     }
   }
@@ -387,7 +394,7 @@ function describeUpgrade(parsed, stdout, stderr) {
 function execErrorMessage(error, bin) {
   const code = error && typeof error === 'object' ? error.code : undefined;
   if (code === 'ENOENT') {
-    return `未找到 qpilot 可执行文件（${bin}），请检查插件配置 binaryPath，或点击「一键升级」自动安装。`;
+    return `未找到 qpilot 可执行文件（${bin}），请检查插件配置 binaryPath，或点击「一键安装 qpilot」。`;
   }
   const stdout = error && typeof error === 'object' && typeof error.stdout === 'string' ? error.stdout : '';
   const stderr = error && typeof error === 'object' && typeof error.stderr === 'string' ? error.stderr : '';
@@ -496,27 +503,9 @@ export async function runQpilotAction(config = {}, action = 'events', options = 
         };
       }
       if (newlyInstalled) {
-        let skillSynced = false;
-        try {
-          await execFileAsync(bin, ['install-skill', '--force'], {
-            timeout: 30_000,
-            signal: options.signal,
-            windowsHide: true,
-            env,
-          });
-          skillSynced = true;
-        } catch {
-          // The binary is installed; Skill sync can be retried separately.
-        }
-        return {
-          ok: true,
-          action: 'upgrade',
-          installed: true,
-          skillSynced,
-          message: `已安装 qpilot v${newlyInstalled.version} 到 ${bin}${skillSynced ? '，并同步了 Skill' : ''}`,
-        };
+        return { ok: true, action, installed: true, message: `已安装 qpilot v${newlyInstalled.version}，可按需同步 Skill。` };
       }
-      const { stdout, stderr } = await execFileAsync(bin, ['upgrade', '--with-skill', '--json'], {
+      const { stdout, stderr } = await execFileAsync(bin, ['upgrade', '--json'], {
         timeout: 60_000,
         signal: options.signal,
         windowsHide: true,

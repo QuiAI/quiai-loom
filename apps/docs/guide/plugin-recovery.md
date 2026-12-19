@@ -38,7 +38,7 @@ shadow-check plugin status --project . --json
 shadow-check plugin git-safety locks --project . --strict
 ```
 
-核对失败计数、体检结果和原操作是否恢复。未熔断时可直接运行 `shadow-check plugin doctor git-safety --project . --json` 查看检查项。`plugin restart` 对已禁用或已熔断的插件会报错。清缓存可能丢失本地制品，不能替代恢复。
+核对失败计数、体检结果和原操作是否恢复。熔断期间仍可在插件详情点击「Doctor 自检」，或运行 `shadow-check plugin doctor git-safety --project . --json` 查看检查项。自检不会解除熔断。确认后点击「解除熔断并自检」或执行上面的恢复命令。恢复会重置计数，缺失的工具和账号授权仍需单独处理。`plugin restart` 对已禁用或已熔断的插件会报错。清缓存可能丢失本地制品，不能替代恢复。
 
 ## 预设切换和 --switch 的影响
 

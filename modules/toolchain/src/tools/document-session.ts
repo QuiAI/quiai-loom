@@ -57,14 +57,23 @@ async function withDocumentBrowser<T>(
 ): Promise<T> {
   signal?.throwIfAborted();
   const browser = await launchDocumentBrowser(true);
-  const abort = () => { void browser.close().catch(() => {}); };
+  let closing: Promise<void> | undefined;
+  const close = () => closing ??= browser.close().catch(() => {});
+  const abort = () => { void close(); };
   signal?.addEventListener('abort', abort, { once: true });
   try {
     signal?.throwIfAborted();
     return await run(browser);
   } finally {
     signal?.removeEventListener('abort', abort);
-    await browser.close();
+    // The read has settled. Chromium can spend tens of seconds waiting for
+    // helper processes to exit. Do not replace a completed read or a precise
+    // permission error with an idle timeout while the private browser closes.
+    const shutdown = close();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([shutdown, new Promise<void>(resolve => { timer = setTimeout(resolve, 1500); })]);
+    } finally { clearTimeout(timer); }
   }
 }
 
@@ -76,6 +85,7 @@ async function createReadContext(browser: Browser, url: URL, state?: State, plug
     const { applyLanhuCredentials } = await loadLanhuAdapter();
     await applyLanhuCredentials(context, url, plugin);
   }
+  plugin?.reportProgress?.();
   return context;
 }
 

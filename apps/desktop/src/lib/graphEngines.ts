@@ -30,7 +30,7 @@ export function graphSelection(plugins: MarketplacePlugin[]) {
   return { engines, enabled, active, conflict: enabled.length > 1 };
 }
 
-type MarketEntry = Pick<MarketplacePlugin, 'id' | 'name' | 'description' | 'category' | 'enabled'> & {
+type MarketEntry = Pick<MarketplacePlugin, 'id' | 'name' | 'description' | 'category' | 'enabled' | 'circuitOpen'> & {
   engineName?: string;
   conflict?: boolean;
 };
@@ -46,6 +46,7 @@ export function marketEntries(plugins: MarketplacePlugin[]) {
       name: '代码图谱',
       category: p.category,
       enabled: !!active,
+      circuitOpen: active?.circuitOpen,
       engineName: active?.name,
       conflict,
       description: '用 CodeGraph CLI 追踪调用和改动影响，或用 Graphify 探索模块聚类和最短路径。',

@@ -4,7 +4,7 @@
 
 ## 使用
 
-优先复用已安装的 Playwright CLI 或 Chrome DevTools MCP。缺少验证工具时，Windows x64 用户可在「插件市场 → 下载组件」获取，也可运行 `shadow-check plugin resources install web-electron-verify --json`。在「插件详情 → 运行组件」中可检查更新或回退。各工作区共享运行组件，连接配置和采集产物单独保存。
+优先复用已安装的 Playwright CLI 或 Chrome DevTools MCP。缺少验证工具时，可在插件详情点击「一键安装运行环境」，也可运行 `shadow-check plugin resources install web-electron-verify --json`。各工作区共享运行组件，连接配置和采集产物单独保存。
 
 从 Loom 源码目录调用下列命令。发行包内使用 `resources/plugins/web-electron-verify/src/cli.mjs` 对应的实际路径。
 

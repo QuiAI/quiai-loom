@@ -30,6 +30,7 @@ export interface MarketplacePlugin {
   recommended: boolean;
   runtimeMode?: string;
   status?: string;
+  circuitOpen?: boolean;
   conflictsWith?: string[];
   matchedStacks: string[];
   configSchema?: PluginConfigSchemaField[];
@@ -38,6 +39,8 @@ export interface MarketplacePlugin {
 function unwrapResult(raw: unknown): Record<string, unknown> {
   const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   if (obj.ok === false) {
+    if (obj.code === 'PLUGIN_CIRCUIT_OPEN') throw new Error('插件已熔断，请在插件详情页自检后解除熔断。');
+    if (obj.code === 'PLUGIN_BUSY') throw new Error('插件正在执行其他操作，请稍后重试。');
     throw new Error(errText(obj.error ?? obj.message ?? obj));
   }
   if (obj.result && typeof obj.result === 'object') {
@@ -98,7 +101,8 @@ export const pluginsBridge = {
             enabled: st.status !== 'disabled' && (r.enabled ?? true) === true,
             recommended: Boolean(r.recommended ?? false),
             runtimeMode: typeof m.runtimeMode === 'string' ? m.runtimeMode : undefined,
-            status: typeof st.status === 'string' ? st.status : undefined,
+            circuitOpen: r.circuitOpen === true || st.status === 'circuit_open',
+            status: r.circuitOpen === true ? 'circuit_open' : typeof st.status === 'string' ? st.status : undefined,
             configSchema: Array.isArray(m.configSchema)
               ? (m.configSchema as PluginConfigSchemaField[])
               : undefined,
@@ -158,12 +162,12 @@ export const pluginsBridge = {
     unwrapResult(await invoke<unknown>('plugin_restart', { projectRoot, id }));
   },
 
-  async recover(projectRoot: string, id: string): Promise<void> {
+  async recover(projectRoot: string, id: string) {
     const raw = await invoke<unknown>('plugin_recover', { projectRoot, id });
     const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
     // Recovery resets the circuit before running doctor; a failing doctor report does not undo it.
-    if (obj.ok === false && obj.doctor && typeof obj.doctor === 'object') return;
-    unwrapResult(raw);
+    const report = obj.ok === false && obj.doctor ? obj.doctor : unwrapResult(raw).doctor;
+    return { passed: obj.ok !== false, report };
   },
 
   async clearCache(projectRoot: string, id: string): Promise<void> {
