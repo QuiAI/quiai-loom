@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { pluginsBridge } from '@/bridge/plugins';
+import { CodeGraphPanel } from '@/components/CodeGraphPanel';
 import { PluginIcon } from '@/components/PluginIcon';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import { Input } from '@/components/ui/input';
@@ -298,6 +299,10 @@ export function PluginDetailPage() {
           </Button>
         </div>
       </Card>
+
+      {pluginId === 'codegraph' && item?.enabled && projectRoot && (
+        <CodeGraphPanel key={projectRoot} projectRoot={projectRoot} />
+      )}
 
       {/* Action Tabs */}
       <div className="flex flex-wrap items-center gap-2">

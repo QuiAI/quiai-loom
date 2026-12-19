@@ -22,11 +22,11 @@ const aliases = new Map<string, PluginCommandName>([
 export function parsePluginArgs(argv: string[]) {
   const args = [...argv];
   let action = args.shift();
-  if (action && ['graphify', 'context7', 'flutter-dart', 'web-electron-verify', 'quiteer-pilot'].includes(action)) {
+  if (action && ['codegraph', 'graphify', 'context7', 'flutter-dart', 'web-electron-verify', 'quiteer-pilot'].includes(action)) {
     const global = args.indexOf('--global');
     if (global >= 0) {
-      if (action === 'graphify' || action === 'context7' || args.some(arg => /^--project(?:=|$)/.test(arg)) || global !== args.lastIndexOf('--global')) {
-        throw new PluginError('INVALID_PLUGIN_REQUEST', 'Graphify and dependency scans require a workspace. Do not combine --global with --project.');
+      if (action === 'codegraph' || action === 'graphify' || action === 'context7' || args.some(arg => /^--project(?:=|$)/.test(arg)) || global !== args.lastIndexOf('--global')) {
+        throw new PluginError('INVALID_PLUGIN_REQUEST', 'Code graph and dependency scans require a workspace. Do not combine --global with --project.');
       }
       args.splice(global, 1);
     }

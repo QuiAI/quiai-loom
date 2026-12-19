@@ -60,12 +60,14 @@ export function runPluginProcess(
       if (overflow) return reject(new PluginError('PLUGIN_PROCESS_EXIT', 'Plugin exceeded the output limit.'));
       if (code === 0) return resolve(Buffer.concat(stdout).toString('utf8'));
       // Never echo raw stdout, target URLs, page content, or arbitrary plugin errors.
-      if (!signal && (options.cliId === 'web-electron-verify' || options.cliId === 'flutter-dart')) {
+      if (!signal && (options.cliId === 'codegraph' || options.cliId === 'web-electron-verify' || options.cliId === 'flutter-dart')) {
         try {
           const failure = JSON.parse(Buffer.concat(stdout).toString('utf8'));
           const key = failure.code;
           if (failure.ok === false && failure.incomplete === true &&
-            (options.cliId === 'flutter-dart' ? key === 'SDK_NOT_FOUND' :
+            (options.cliId === 'codegraph' ? ['CODEGRAPH_MISSING', 'CODEGRAPH_WORKSPACE', 'CODEGRAPH_STALE',
+              'CODEGRAPH_INCOMPLETE', 'CODEGRAPH_SYMBOL'].includes(key) :
+              options.cliId === 'flutter-dart' ? key === 'SDK_NOT_FOUND' :
               ['CDP_UNAVAILABLE', 'CDP_AMBIGUOUS', 'FRESH_INSTANCE_REQUIRED', 'BACKEND_MISSING'].includes(key))) {
             return reject(new PluginError(key, key));
           }

@@ -1,0 +1,22 @@
+{
+  "manifestVersion": 1,
+  "id": "codegraph",
+  "name": "CodeGraph CLI",
+  "version": "0.1.0",
+  "description": "在外部缓存中索引 Git 工作区，查询符号、上下游调用和两层影响范围。",
+  "category": "ai-knowledge",
+  "tags": ["ast", "graph", "calls"],
+  "recommendedForStacks": ["rust", "vue", "electron", "tauri", "typescript", "javascript", "python", "go", "java"],
+  "runtimeMode": "external-cli",
+  "uiSurface": "drawer",
+  "configSchema": [],
+  "capabilities": [
+    { "kind": "cli", "name": "codegraph build" },
+    { "kind": "cli", "name": "codegraph sync" },
+    { "kind": "cli", "name": "codegraph status" },
+    { "kind": "cli", "name": "codegraph query" },
+    { "kind": "cli", "name": "codegraph callers" },
+    { "kind": "cli", "name": "codegraph callees" },
+    { "kind": "cli", "name": "codegraph impact" }
+  ]
+}

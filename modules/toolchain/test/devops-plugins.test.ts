@@ -75,8 +75,8 @@ test('dev-ops plugins share market activation with Git snapshot and lock IPC', a
       return reply.result;
     };
     const list = await command<PluginListItem[]>('list');
-    assert.equal(list.length, 14);
-    assert.equal(new Set(list.map(item => item.manifest.id)).size, 14);
+    assert.equal(list.length, 15);
+    assert.equal(new Set(list.map(item => item.manifest.id)).size, 15);
     for (const id of ['port-radar', 'git-safety']) {
       const plugin = list.find(item => item.manifest.id === id);
       assert.equal(plugin?.category, 'dev-ops');

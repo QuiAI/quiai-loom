@@ -35,11 +35,18 @@ test('independent services, scoped library and live-only monitor', {
       if (cmd === 'read_workspaces_registry') return '[{"id":"a","name":"甲","path":"/tmp/a"}]';
       if (cmd === 'query_daemon_health') return ok({ pid: 1, projectHash: 'a' });
       if (cmd === 'plugin_list') return { ok: true, result: [
-        ['quiteer-plugin-feishu-tables', '飞书 CLI'], ['lanhu-design', '蓝湖原型'], ['git-safety', 'Git 安全'],
+        ['quiteer-plugin-feishu-tables', '飞书 CLI'], ['lanhu-design', '蓝湖原型'], ['git-safety', 'Git 安全'], ['codegraph', 'CodeGraph CLI'],
       ].map(([id, name]) => ({ manifest: { id, name }, enabled: localStorage.getItem(id) !== 'off' })) };
       if (cmd === 'plugin_enable' || cmd === 'plugin_disable') {
         localStorage.setItem(args.id, cmd === 'plugin_enable' ? 'on' : 'off');
         return { ok: true };
+      }
+      if (cmd === 'plugin_data' && args.id === 'codegraph') {
+        const [action, symbol] = args.input.args;
+        if (action === 'build') return { ok: true, result: { built: true, stale: false, fileCount: 2, nodeCount: 4, edgeCount: 3 } };
+        if (action === 'callers') return { ok: true, result: { action, symbol,
+          items: [{ name: 'init', kind: 'function', filePath: 'client.ts', startLine: 2, lines: [5, 9], relationships: ['calls'] }] } };
+        return { ok: false, incomplete: true, code: 'CODEGRAPH_STALE', message: '源码已变化，请同步' };
       }
       if (cmd === 'query_sources') return ok({ sources });
       if (cmd === 'global_sources') return ok({ entries });
@@ -117,6 +124,17 @@ test('independent services, scoped library and live-only monitor', {
   assert.equal(saved.releaseVersion, 'unassigned');
   await link('插件').click();
   const marketCard = id => page.locator('a[href="#/tools/' + id + '"]');
+  await marketCard('codegraph').click();
+  await button('全量建图').click();
+  await page.getByText('索引已就绪 · 2 个文件 · 4 个节点 · 3 条关系').waitFor();
+  await page.getByLabel('代码符号').fill('load');
+  await button('上游调用').click();
+  await page.getByText('上游调用 · load · 1 条').waitFor();
+  await page.getByText('client.ts:2 · 引用行 5, 9').waitFor();
+  await button('两层影响范围').click();
+  await page.getByText('源码已变化，请同步').waitFor();
+  assert.equal(await page.getByText(/client.ts:2/).count(), 0);
+  await link('插件').click();
   for (const [id, name] of [['quiteer-plugin-feishu-tables', '飞书'], ['lanhu-design', '蓝湖']]) {
     await marketCard(id).click();
     await button('停用').click();

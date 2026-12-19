@@ -38,14 +38,14 @@ function fixture(t: TestContext) {
   return { root, project, config, cache, cacheBase, storage, workspace };
 }
 
-test('plugin_list exposes all fourteen bundled plugins with three dev-ops entries', async t => {
+test('plugin_list exposes all fifteen bundled plugins with three dev-ops entries', async t => {
   const { workspace, config, project } = fixture(t);
   fs.writeFileSync(path.join(project, 'main.ts'), 'export {};');
   const response = await new PluginMarket(workspace, config).command({ command: 'plugin_list' });
   assert.ok(response.ok && Array.isArray(response.result));
   const ids = response.result.map(entry => entry.manifest.id);
   assert.equal(new Set(ids).size, ids.length);
-  assert.equal(ids.length, 14);
+  assert.equal(ids.length, 15);
   const devOps = response.result.filter(entry => entry.category === 'dev-ops');
   assert.deepEqual(devOps.map(entry => entry.manifest.id).sort(), ['git-safety', 'port-radar', 'sentry-observability']);
   const sentry = response.result.find(entry => entry.manifest.id === 'sentry-observability');
@@ -487,13 +487,13 @@ test('catalog recommends one descriptor for both Web and Flutter without writing
   const list = await market.command({ command: 'plugin_list' });
   assert.ok(list.ok && Array.isArray(list.result));
   assert.deepEqual(list.result.map(item => [item.manifest.id, item.matchedStacks]), [
-    ['ai-harness', []], ['context7', ['node', 'vue', 'dart', 'flutter']], ['dbhub', []], ['fixture', ['vue', 'flutter']],
+    ['ai-harness', []], ['codegraph', ['vue']], ['context7', ['node', 'vue', 'dart', 'flutter']], ['dbhub', []], ['fixture', ['vue', 'flutter']],
     ['flutter-dart', ['flutter']], ['frontend-lint', ['frontend-lint']], ['frontend-typecheck', ['frontend-typecheck']], ['git-safety', []], ['graphify', ['vue', 'flutter']],
     ['lanhu-design', []], ['port-radar', []], ['quiteer-pilot', ['vue']], [FEISHU_PLUGIN_ID, []], ['sentry-observability', []], ['web-electron-verify', ['vue']],
   ]);
   assert.ok(list.result.every(item => item.category === item.manifest.category));
   assert.deepEqual(list.result.map(item => item.category), [
-    'ai-knowledge', 'ai-knowledge', 'dev-diagnostics', 'dev-diagnostics', 'dev-diagnostics',
+    'ai-knowledge', 'ai-knowledge', 'ai-knowledge', 'dev-diagnostics', 'dev-diagnostics', 'dev-diagnostics',
     'dev-diagnostics', 'dev-diagnostics', 'dev-ops', 'ai-knowledge', 'collaboration', 'dev-ops',
     'dev-diagnostics', 'collaboration', 'dev-ops', 'dev-diagnostics',
   ]);

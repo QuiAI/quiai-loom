@@ -40,6 +40,7 @@ export default defineConfig({
         { text: 'AI 接入与知识', items: [
           { text: 'AI 接入管理', link: '/guide/harness-startup' },
           { text: 'Context7', link: '/plugins/context7' },
+          { text: 'CodeGraph CLI', link: '/plugins/codegraph' },
           { text: 'Graphify', link: '/plugins/graphify' },
         ] },
         { text: '研发诊断与工具', items: [

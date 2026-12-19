@@ -230,16 +230,18 @@ export class PluginMarket {
       this.reject(LANHU_PLUGIN_ID, error);
     }
 
-    try {
-      const file = new URL('../../../plugins/graphify/plugin.json', import.meta.url);
-      const manifest = parseLoomPluginManifest(readManifest(fileURLToPath(file)));
-      if (manifest.id !== 'graphify') throw new Error('Built-in plugin ID mismatch.');
-      this.runtime.register(manifest, {
-        doctor: async ctx => JSON.parse(await runPluginProcess(fileURLToPath(new URL('./src/cli.mjs', file)),
-          ['doctor', '--checks', '--project', workspace.paths.projectRoot], ctx)),
-      });
-    } catch (error) {
-      this.reject('graphify', error);
+    for (const id of ['graphify', 'codegraph']) {
+      try {
+        const file = new URL(`../../../plugins/${id}/plugin.json`, import.meta.url);
+        const manifest = parseLoomPluginManifest(readManifest(fileURLToPath(file)));
+        if (manifest.id !== id) throw new Error('Built-in plugin ID mismatch.');
+        this.runtime.register(manifest, {
+          doctor: async ctx => JSON.parse(await runPluginProcess(fileURLToPath(new URL('./src/cli.mjs', file)),
+            ['doctor', '--checks', '--project', workspace.paths.projectRoot], ctx)),
+        });
+      } catch (error) {
+        this.reject(id, error);
+      }
     }
 
     const verifyManifest = new URL('../../../plugins/web-electron-verify/plugin.json', import.meta.url);
@@ -336,7 +338,7 @@ export class PluginMarket {
     }
 
     for (const { manifest } of this.runtime.list(new Set())) {
-      if (['graphify', 'context7', 'flutter-dart', 'web-electron-verify', 'quiteer-pilot'].includes(manifest.id)) {
+      if (['codegraph', 'graphify', 'context7', 'flutter-dart', 'web-electron-verify', 'quiteer-pilot'].includes(manifest.id)) {
         this.cli.set(manifest.id, {
           entry: fileURLToPath(new URL('../../../plugins/' + manifest.id + '/src/cli.mjs', import.meta.url)),
           commands: (manifest.capabilities ?? []).flatMap(cap => typeof cap !== 'string' && cap.kind === 'cli'
@@ -538,6 +540,10 @@ export class PluginMarket {
   }
 
   async desktopData(id: unknown, input: unknown) {
+    if (id === 'codegraph') {
+      const args = (input as { args?: unknown } | null)?.args;
+      return this.command({ command: 'plugin_cli', id, args }, 'desktop');
+    }
     if (id === 'quiteer-pilot') {
       const action =
         input && typeof input === 'object' && typeof (input as Record<string, unknown>).action === 'string'
@@ -611,7 +617,7 @@ export class PluginMarket {
     }
   }
 
-  async command(raw: unknown, origin: 'cli' | 'daemon' = 'cli'): Promise<PluginCommandResult<PluginCommandName>> {
+  async command(raw: unknown, origin: 'cli' | 'daemon' | 'desktop' = 'cli'): Promise<PluginCommandResult<PluginCommandName>> {
     try {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) badRequest();
       const { command, id, key, value, textValue, tail, objectType, pattern, caller } = raw as Record<string, unknown>;
@@ -665,6 +671,11 @@ export class PluginMarket {
             !/^--project(?:=|$)/.test(arg))) badRequest();
           const commandName = adapter.commands.find(cmd => cmd.split(' ').every((part, index) => args[index] === part));
           if (!commandName) badRequest();
+          if (id === 'codegraph') {
+            const simple = ['build', 'sync', 'status'].includes(commandName);
+            if (simple ? args.length !== 1 : args.length !== 2 || !args[1].trim() ||
+                args[1].length > 256 || /^-|[\0\r\n]/.test(args[1])) badRequest();
+          }
           const session = (raw as Record<string, unknown>).value;
           const fromStdin = id === 'flutter-dart' && ['session-status', 'runtime-errors'].includes(args[0]) && args.includes('--stdin');
           if (fromStdin && (typeof session !== 'string' || !session.trim() || session.length > 16384)) badRequest();
@@ -674,7 +685,8 @@ export class PluginMarket {
               input: fromStdin && typeof session === 'string' ? session : undefined,
               env: { SHADOW_TOOLCHAIN_CACHE_DIR: path.dirname(this.workspace.paths.rootDir) },
             }), { countFailure: error => !(error instanceof PluginError &&
-              ['CDP_UNAVAILABLE', 'CDP_AMBIGUOUS', 'FRESH_INSTANCE_REQUIRED', 'BACKEND_MISSING', 'SDK_NOT_FOUND'].includes(error.code)) });
+              (error.code.startsWith('CODEGRAPH_') ||
+                ['CDP_UNAVAILABLE', 'CDP_AMBIGUOUS', 'FRESH_INSTANCE_REQUIRED', 'BACKEND_MISSING', 'SDK_NOT_FOUND'].includes(error.code))) });
           return { ok: true, result: JSON.parse(result) };
         }
         case 'plugin_mcp': {

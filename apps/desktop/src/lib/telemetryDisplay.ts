@@ -10,6 +10,7 @@ export const PLUGIN_FALLBACK_NAMES: Record<string, string> = {
   'port-radar': '端口雷达',
   'sentry-observability': 'Sentry',
   dbhub: 'DBHub',
+  codegraph: 'CodeGraph CLI',
   graphify: 'Graphify',
   context7: 'Context7',
   'web-electron-verify': 'Playwright 验收',
@@ -143,6 +144,13 @@ export function eventOwner(ev: TelemetryEventItem): string {
 export function eventAction(ev: TelemetryEventItem): string {
   if (ev.tool === 'plugin_gate' && (ev.gate?.phase === 'user_prompt' || ev.note?.startsWith('keyword:'))) {
     return '匹配数据源关键词';
+  }
+  if (ev.pluginId === 'codegraph') {
+    const actions: Record<string, string> = {
+      build: '构建代码图谱', sync: '增量更新图谱', status: '检查索引状态', query: '搜索代码符号',
+      callers: '查询上游调用', callees: '查询下游调用', impact: '分析影响范围',
+    };
+    return actions[ev.tool] ?? ev.tool;
   }
   if (ev.sourceMode === 'snapshot') return '读取蓝湖本地快照';
   if (ev.sourceMode === 'document') return '读取文档';

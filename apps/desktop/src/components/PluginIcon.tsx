@@ -30,6 +30,7 @@ const PLUGIN_ICON_MAP: Record<string, LucideIcon> = {
   'ai-harness': Plug,
   context7: BookOpen,
   'sentry-observability': Bug,
+  codegraph: Network,
   graphify: GitBranch,
   'frontend-diagnostics': CodeXml,
   'frontend-lint': CodeXml,

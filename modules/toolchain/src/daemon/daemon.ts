@@ -644,6 +644,8 @@ export class ShadowToolchainDaemon {
 
       const cli = cliCommand();
       const gateDirectives: Record<string, string> = {
+        codegraph:
+          `CodeGraph 用于符号调用与影响分析。先运行 \`${cli} plugin run codegraph status\`，需要时建图或同步，再用 callers / callees / impact 查询并核对源码。`,
         graphify:
           `Graphify 知识图谱门禁已开启；跨模块探索或改动前优先调用 MCP 工具 \`get_repo_map\` / \`read_code_skeleton\` / \`get_file_impact\`，或运行 \`${cli} plugin run graphify query <keyword>\` / \`god-nodes\`。`,
         'quiteer-pilot':

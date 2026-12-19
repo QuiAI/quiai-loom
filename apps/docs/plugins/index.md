@@ -72,6 +72,12 @@ description: 对照 Quiteer Loom 12 个内置工作区插件的用途、依赖�
 - **权限与联网**　本地只读依赖清单。下载组件和查询上游文档时需要联网。
 - **最短验收**　`shadow-check plugin context7 scan --json` 核对识别出的清单和库名。
 
+### [CodeGraph CLI](/plugins/codegraph) · `codegraph`
+
+- **入口与依赖**　「插件 → CodeGraph CLI」。需要 Git 和单独安装的 CodeGraph CLI 1.6.7。
+- **权限与联网**　安装需要联网。建图和查询使用工作树外的本地快照，代码变更后需要同步。
+- **最短验收**　启用后运行 `shadow-check plugin run codegraph build --json`，再用 `callers` 查询实际符号。
+
 ### [Graphify](/plugins/graphify) · `graphify`
 
 - **入口与依赖**　「插件市场 → Graphify → 插件详情 → 环境体检」。优先复用已有环境，托管组件包含 Python、Graphify 0.9.129 和 Leiden 后端。

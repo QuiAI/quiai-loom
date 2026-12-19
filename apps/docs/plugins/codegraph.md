@@ -1,0 +1,48 @@
+---
+description: 在 Git 工作区外构建 CodeGraph 索引，查询调用方、被调用方和影响范围。
+---
+
+# CodeGraph CLI
+
+要查「谁调用了这个函数」或「改它可能影响什么」，可以启用 CodeGraph。需要查最短路径、社区聚类或高连接节点时，可继续使用 [Graphify](/plugins/graphify)。两者独立启停，默认均关闭。
+
+## 安装与验证
+
+准备 Git 和 npm。首次在终端安装独立组件，下面的命令可用于 macOS、Linux 和 Windows PowerShell。
+
+```sh
+npm install --ignore-scripts --prefix "$HOME/.config/quiteer-loom/tools/codegraph" @colbymchenry/codegraph@1.6.7
+```
+
+也可以在启动守护进程前将 `QUITEER_CODEGRAPH_CLI` 设为已安装包的 `npm-shim.js` 绝对路径。插件会检查版本和平台组件，关闭上游遥测与自动下载。无需在项目中运行 `codegraph init` 或安装 MCP。
+
+在 Git 工作区打开「插件 → CodeGraph CLI」，运行自检，启用后点击「全量建图」。也可以在项目目录运行以下命令。
+
+```sh
+shadow-check plugin doctor codegraph --json
+shadow-check plugin enable codegraph --json
+shadow-check plugin run codegraph build --json
+shadow-check plugin run codegraph status --json
+```
+
+## 查询与更新
+
+用实际符号名替换下面的 `serviceEnabled`。搜索最多显示 100 项。调用关系保留上游的关系类型和行号，`imports` 表示导入，`calls` 表示静态识别的调用。两层影响范围包含目标符号。动态调用、同名符号和跨语言关系需要回到源码核对。
+
+```sh
+shadow-check plugin run codegraph query serviceEnabled --json
+shadow-check plugin run codegraph callers serviceEnabled --json
+shadow-check plugin run codegraph callees serviceEnabled --json
+shadow-check plugin run codegraph impact serviceEnabled --json
+shadow-check plugin run codegraph sync --json
+```
+
+## 扫描范围与存储
+
+插件通过 Git 读取工作区已跟踪和未忽略的未跟踪文件，从中选取支持的源码和常用项目清单。跳过符号链接、依赖和构建目录。未纳入快照的配置、资源和子模块可能影响识别结果。每次建图、同步或查询都需要在外置缓存中临时复制所选文件，预留相应磁盘空间。
+
+索引保存在 `~/.cache/shadow-toolchain/<项目哈希>/plugins/codegraph/`。正常结束后移除临时副本，索引仍可能含有源码片段和符号信息。可通过插件详情清缓存，或运行 `shadow-check plugin cache clear codegraph --json`。
+
+- `CODEGRAPH_STALE` 表示缺少索引或文件内容已变更。首次建图用 `build`，更新用 `sync`。
+- `CODEGRAPH_SYMBOL` 表示目标缺失或重名。先用 `query` 核对定义和位置。
+- `CODEGRAPH_INCOMPLETE` 表示索引或查询结果不完整。检查解析错误、超过 4 MiB 的源码或被截断的关系结果。

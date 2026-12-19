@@ -58,6 +58,11 @@ interface Runtime {
 export const SQLITE_WAL_MESSAGE = '检测到 SQLite WAL 文件，无法直接预览。请先导出一致快照并连接快照文件，或在原数据库执行 checkpoint 合并 WAL，关闭连接后再试。';
 
 const messages: Partial<Record<PluginErrorCode, string>> = {
+  CODEGRAPH_MISSING: '未找到兼容的 CodeGraph CLI 1.6.7，请检查插件安装。',
+  CODEGRAPH_WORKSPACE: '无法安全读取 Git 工作区，请检查 Git 和文件路径。',
+  CODEGRAPH_STALE: '尚未建图或源码已变化，请先建图或增量更新。',
+  CODEGRAPH_INCOMPLETE: '索引或结果不完整，请检查解析错误、文件大小或查询范围。',
+  CODEGRAPH_SYMBOL: '符号不存在或存在多个定义，请先搜索符号确认。',
   PLUGIN_TIMEOUT: 'Plugin invocation timed out.',
   PLUGIN_STORAGE_UNSAFE: 'Unsafe plugin cache path.',
   PLUGIN_STORAGE_ERROR: 'Plugin storage error.',
@@ -502,7 +507,8 @@ export class PluginRuntimeManager {
     }
     // Desktop DBHub reads honor the configured query deadline. Graph builds
     // include interpreter discovery and publication of the external cache.
-    const limit = id === 'dbhub' && toolName === 'desktop_preview' ? 120_000 : id !== 'graphify' ? 30_000 : toolName === 'build' ? 420_000
+    const limit = id === 'codegraph' && ['build', 'sync'].includes(toolName) ? 290_000
+      : id === 'dbhub' && toolName === 'desktop_preview' ? 120_000 : id !== 'graphify' ? 30_000 : toolName === 'build' ? 420_000
       : ['query', 'god-nodes'].includes(toolName) ? 90_000 : 60_000;
     const timeoutMs = Math.min(options.timeoutMs ?? limit, this.options.timeoutMs ?? limit, limit);
     // A finite batch can span many individual calls. Keep the idle timeout and a

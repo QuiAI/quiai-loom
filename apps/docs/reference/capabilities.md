@@ -117,6 +117,7 @@ MCP 的 `add_todo` 与 `update_todo` 在 `ENOENT` 或 `ECONNREFUSED` 时可以�
 | `port-radar` 查监听端口 | `shadow-check plugin port-radar ports list --json`，兼容 `shadow-check ports list --json` | — | 本机读取监听进程。`ports kill <PID>` 会终止系统进程，先核对进程归属 |
 | `context7` 扫描依赖 | `shadow-check plugin context7 scan --json` | `context7_scan_dependencies` | 读取本机项目声明 |
 | `context7` 查询库文档 | — | `context7_resolve_library_id`、`context7_query_docs` | 经 `loom-context7` 访问外部文档服务 |
+| [CodeGraph CLI](/plugins/codegraph) | `shadow-check plugin run codegraph build --json`、`shadow-check plugin run codegraph callers <符号> --json` | — | 外置 Git 源码快照，支持增量同步和调用分析 |
 | `graphify` 构建与查图 | `shadow-check plugin graphify build --json`、`shadow-check plugin graphify query node <名称> --json` | — | 写插件缓存，查询读取已构建的图 |
 | `dbhub` 探查结构 | `shadow-check plugin dbhub schema --object-type table --json` | `dbhub_schema` | 只读访问目标数据库的结构 |
 | `flutter-dart` 查看设备与调试会话 | `shadow-check plugin flutter-dart devices --json`、`shadow-check plugin flutter-dart session-status --json`、`shadow-check plugin flutter-dart runtime-errors --json` | 在 `loom-flutter-dart` 中查看 `tools/list`，实际名称带 `flutter-dart_` 前缀 | 查询本机设备或已连接的调试会话 |
