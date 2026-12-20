@@ -15,7 +15,7 @@ if [[ "$RUNNER_OS" == Linux ]]; then
   # Debian sorts 0.4.1-rc.1 after 0.4.1. Use ~ so the stable upgrade works.
   dpkg-deb --raw-extract "$bundle"/deb/*.deb "$RUNNER_TEMP/deb"
   sed -i "s/^Version: .*/Version: ${version/-rc./~rc.}/" "$RUNNER_TEMP/deb/DEBIAN/control"
-  dpkg-deb --root-owner-group --build "$RUNNER_TEMP/deb" "dist-rc/Quiteer.Loom_${version}_amd64.deb"
+  dpkg-deb --root-owner-group --build "$RUNNER_TEMP/deb" "dist-rc/QuiAI.Loom_${version}_amd64.deb"
   files=("$bundle"/appimage/*.AppImage "$bundle"/rpm/*.rpm)
 else
   files=("$bundle"/msi/*.msi "$bundle"/nsis/*.exe)

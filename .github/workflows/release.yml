@@ -200,7 +200,7 @@ jobs:
           import assert from 'node:assert/strict';
           const files = readdirSync('.');
           collectInstallers(files);
-          for (const arch of ['aarch64', 'x64']) assert.ok(files.includes('Quiteer.Loom_' + process.env.GITHUB_REF_NAME.slice(1) + '_' + arch + '.dmg'));
+          for (const arch of ['aarch64', 'x64']) assert.ok(files.includes('QuiAI.Loom_' + process.env.GITHUB_REF_NAME.slice(1) + '_' + arch + '.dmg'));
           for (const suffix of ['linux-x64.tar.gz', 'macos-arm64.tar.gz', 'macos-x64.tar.gz', 'windows-x64.zip']) assert.ok(files.includes('shadow-check-' + suffix));
           assert.equal(files.length, 13);
           NODE

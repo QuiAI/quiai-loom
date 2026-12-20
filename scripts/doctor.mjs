@@ -24,7 +24,7 @@ function check(name, fn) {
   }
 }
 
-console.log('\nQuiteer Loom Doctor · 全链路自检\n');
+console.log('\nQuiAI Loom Doctor · 全链路自检\n');
 
 check('Node.js 运行时', () => {
   const major = Number(process.versions.node.split('.')[0]);

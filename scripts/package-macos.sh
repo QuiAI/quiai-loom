@@ -64,10 +64,10 @@ verify "$app"
 
 # Both downloads must contain the very same signed (and, if applicable, stapled) app.
 mkdir -p dist-macos "$tmp/image" "$mount"
-tar -czf "dist-macos/Quiteer.Loom_${arch}.app.tar.gz" -C "$bundle" "$name"
+tar -czf "dist-macos/QuiAI.Loom_${arch}.app.tar.gz" -C "$bundle" "$name"
 ditto "$app" "$tmp/image/$name"
 ln -s /Applications "$tmp/image/Applications"
-dmg="dist-macos/Quiteer.Loom_${version}_${arch}.dmg"
+dmg="dist-macos/QuiAI.Loom_${version}_${arch}.dmg"
 hdiutil create -volname "QuiAI Loom" -srcfolder "$tmp/image" -format UDZO "$dmg"
 hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
 verify "$mount/$name"

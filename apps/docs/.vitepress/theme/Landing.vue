@@ -154,7 +154,7 @@ function move(event: KeyboardEvent, i: number) {
             <div class="eyebrow">
               <span class="dash">
               </span> OPEN SOURCE · DESKTOP + CLI</div>
-            <h1 id="title">Quiteer<br>
+            <h1 id="title">QuiAI<br>
               <em>Loom</em>
               <span class="period">.</span>
             </h1>
