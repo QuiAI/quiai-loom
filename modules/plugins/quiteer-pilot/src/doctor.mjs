@@ -8,7 +8,7 @@ import { gunzipSync } from 'node:zlib';
 
 const execFileAsync = promisify(execFile);
 const binaryName = process.platform === 'win32' ? 'qpilot.exe' : 'qpilot';
-const releaseBase = 'https://github.com/TaiAiAc/quiteer-pilot/releases/latest/download/';
+const releaseBase = 'https://github.com/QuiAI/quiai-pilot/releases/latest/download/';
 const maxDownload = 64 * 1024 * 1024;
 
 export function managedQpilotDir() {
@@ -350,7 +350,7 @@ export async function doctor(config = {}, options = {}) {
         missingRequired: 'component',
         detail: info.available ? 'qpilot 启动失败，请检查文件权限和版本。' : info.configured ? '配置的 qpilot 路径不可用，请修改或清空 binaryPath。' : '未检测到 qpilot，请先安装可执行文件。',
         installCmd:
-          '启用后点击「一键安装 qpilot」，或从 https://github.com/TaiAiAc/quiteer-pilot/releases/latest 下载后加入 PATH，或在插件配置中填写 binaryPath',
+          '启用后点击「一键安装 qpilot」，或从 https://github.com/QuiAI/quiai-pilot/releases/latest 下载后加入 PATH，或在插件配置中填写 binaryPath',
       });
     }
   }

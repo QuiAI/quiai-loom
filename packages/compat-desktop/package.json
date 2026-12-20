@@ -1,0 +1,14 @@
+{
+  "name": "@shadow/desktop",
+  "version": "0.5.8",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm --workspace @quiai/loom-desktop run dev --",
+    "typecheck": "npm --workspace @quiai/loom-desktop run typecheck --",
+    "build": "npm --workspace @quiai/loom-desktop run build --",
+    "tauri": "npm --workspace @quiai/loom-desktop run tauri --",
+    "tauri:dev": "npm --workspace @quiai/loom-desktop run tauri:dev --",
+    "tauri:build": "npm --workspace @quiai/loom-desktop run tauri:build --"
+  }
+}

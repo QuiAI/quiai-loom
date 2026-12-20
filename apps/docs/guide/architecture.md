@@ -28,4 +28,4 @@ Loom 把项目根目录转成绝对路径，解析已有的符号链接，再对
 
 用 `shadow-check status --project . --json` 核对 `result.projectHash` 和 `result.shadowDir`。工作区会拒绝位于宿主项目内的影子缓存。项目源文件仍可由你或 Agent 正常编辑。快照会在 Git 对象库登记引用。核验工具是否新增配置或缓存时，比较连接前后的 `git status --short`。
 
-[项目目录实现](https://github.com/TaiAiAc/quiteer-loom/blob/main/modules/toolchain/src/workspace/shadow-workspace.ts) · [Rust 端点发现](https://github.com/TaiAiAc/quiteer-loom/blob/main/crates/shadow-check/src/admin_ops.rs) · [IPC 协议](https://github.com/TaiAiAc/quiteer-loom/blob/main/packages/protocol/src/protocol.ts)
+[项目目录实现](https://github.com/QuiAI/quiai-loom/blob/main/modules/toolchain/src/workspace/shadow-workspace.ts) · [Rust 端点发现](https://github.com/QuiAI/quiai-loom/blob/main/crates/shadow-check/src/admin_ops.rs) · [IPC 协议](https://github.com/QuiAI/quiai-loom/blob/main/packages/protocol/src/protocol.ts)

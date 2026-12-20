@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { AgentCaller, UnifiedDiagnostic } from '@shadow/protocol';
+import type { AgentCaller, UnifiedDiagnostic } from '@quiai/loom-protocol';
 import { TelemetryTracker } from '../src/telemetry/tracker.js';
 
 function diagnostic(file: string, message = 'Repeated type error'): UnifiedDiagnostic {

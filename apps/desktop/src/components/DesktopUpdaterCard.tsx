@@ -68,7 +68,7 @@ export function DesktopUpdaterCard() {
     <Card className="space-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-semibold">Quiteer Loom 软件更新</span>
+          <span className="text-sm font-semibold">QuiAI Loom 软件更新</span>
           {release?.current && <Badge tone="neutral">当前 v{release.current}</Badge>}
           {phase === 'available' && release?.version && <Badge tone="warning">新版本 v{release.version}</Badge>}
           {phase === 'ready' && <Badge tone="success">已就绪</Badge>}

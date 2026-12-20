@@ -1,4 +1,4 @@
-import type { PluginDoctorResult, PluginDoctorStatus } from '@shadow/protocol';
+import type { PluginDoctorResult, PluginDoctorStatus } from '@quiai/loom-protocol';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { AsyncState } from './types';
 

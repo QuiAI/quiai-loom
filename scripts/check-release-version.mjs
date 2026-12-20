@@ -15,7 +15,7 @@ for (const dir of ['', 'apps/desktop', 'apps/docs', 'modules/toolchain', 'packag
   const file = dir ? dir + '/package.json' : 'package.json';
   for (const pkg of [json(file), lock.packages[dir]]) {
     assert.equal(pkg.version, version, file);
-    if (pkg.dependencies?.['@shadow/protocol']) assert.equal(pkg.dependencies['@shadow/protocol'], version, file);
+    if (pkg.dependencies?.['@quiai/loom-protocol']) assert.equal(pkg.dependencies['@quiai/loom-protocol'], version, file);
   }
 }
 assert.equal(json('apps/desktop/src-tauri/tauri.conf.json').version, version, 'Tauri');

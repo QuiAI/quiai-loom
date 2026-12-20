@@ -219,7 +219,7 @@ pub(crate) fn guard(opts: &CliOptions) -> ExitCode {
     if is_redundant_lint_command(&stdin_buf) {
         return deny_tool(
             antigravity,
-            "[Quiteer Loom Guard] Skip slow full lint/tsc; use `shadow-check --fresh` or MCP `get_diagnostics` instead.",
+            "[QuiAI Loom Guard] Skip slow full lint/tsc; use `shadow-check --fresh` or MCP `get_diagnostics` instead.",
         );
     }
     // v0.2.0 跨会话文件互斥锁校验：若目标文件被其他活跃会话锁定，毫秒级硬拦截（退出码 2）
@@ -311,7 +311,7 @@ pub(crate) fn bootstrap(opts: &CliOptions) -> ExitCode {
         escape_json_string(&opts.caller)
     );
     let mut lines = vec![
-            "[Quiteer Loom · Workspace Session Bound (0-intrusion)]".to_string(),
+            "[QuiAI Loom · Workspace Session Bound (0-intrusion)]".to_string(),
             "- Explore code: prefer `shadow-check map --focus <dir>` / `skim <file>` (or MCP get_repo_map / read_code_skeleton).".to_string(),
             "- After edits: PostToolUse hook runs `shadow-check --fresh`; before QA handoff use `generate_release_notes`.".to_string(),
         ];

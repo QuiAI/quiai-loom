@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { DiagnosticSource, EngineState, TypecheckFreshness, UnifiedDiagnostic } from '@shadow/protocol';
+import type { DiagnosticSource, EngineState, TypecheckFreshness, UnifiedDiagnostic } from '@quiai/loom-protocol';
 import type { DiagnosticsWorkspace, DiagnosticSink } from './host.js';
 import { generateShadowTsconfig, projectConfigs } from './tsconfig-generator.js';
 import { TypecheckEngine, type TypecheckEngineOptions } from './typecheck-engine.js';

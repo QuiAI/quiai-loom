@@ -1,11 +1,11 @@
 #!/usr/bin/env sh
-# 一键安装 Quiteer Loom 的 Rust 原生 shadow-check CLI（macOS / Linux）
+# 一键安装 QuiAI Loom 的 Rust 原生 shadow-check CLI（macOS / Linux）
 # 支持附加参数：--setup（安装后自动配置本机 AI 工具）与 --ui（安装后拉起桌面工作台）
-# 用法：curl -fsSL https://raw.githubusercontent.com/TaiAiAc/quiteer-loom/main/scripts/install-cli.sh | sh -s -- --setup
+# 用法：curl -fsSL https://raw.githubusercontent.com/QuiAI/quiai-loom/main/scripts/install-cli.sh | sh -s -- --setup
 
 set -eu
 
-REPO="${SHADOW_REPO:-TaiAiAc/quiteer-loom}"
+REPO="${SHADOW_REPO:-QuiAI/quiai-loom}"
 INSTALL_DIR="${SHADOW_INSTALL_DIR:-$HOME/.local/bin}"
 AUTO_SETUP=0
 AUTO_UI=0
@@ -31,7 +31,7 @@ case "$OS-$ARCH" in
   Darwin-x86_64) ASSET="shadow-check-macos-x64.tar.gz" ;;
   Linux-x86_64) ASSET="shadow-check-linux-x64.tar.gz" ;;
   *)
-    echo "暂不支持当前平台: $OS-$ARCH，请使用 cargo build --release -p shadow-check 本地编译。" >&2
+    echo "暂不支持当前平台: $OS-$ARCH，请使用 cargo build --release -p quiai-loom-check 本地编译。" >&2
     exit 1
     ;;
 esac

@@ -161,10 +161,10 @@ pub fn install_curated_skill(
         );
     }
     let daemon = crate::daemon_manager::find_daemon_cli_script()
-        .ok_or("未找到工具链，请重新安装完整的 Quiteer Loom。")?;
+        .ok_or("未找到工具链，请重新安装完整的 QuiAI Loom。")?;
     let node = shadow_core::bundled_node(&daemon)
         .or_else(|| crate::setup_tools::resolve_executable("node"))
-        .ok_or("未找到 Node 运行时，请重新安装完整的 Quiteer Loom。")?;
+        .ok_or("未找到 Node 运行时，请重新安装完整的 QuiAI Loom。")?;
     skills::install_curated(
         project_root,
         Some((&daemon, &node)),

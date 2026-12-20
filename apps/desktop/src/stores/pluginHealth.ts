@@ -1,4 +1,4 @@
-import type { PluginDoctorResult } from '@shadow/protocol';
+import type { PluginDoctorResult } from '@quiai/loom-protocol';
 import { create } from 'zustand';
 import { pluginsBridge, type MarketplacePlugin } from '@/bridge/plugins';
 

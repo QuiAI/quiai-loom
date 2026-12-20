@@ -13,9 +13,9 @@ import type {
   TriggerLintParams,
   TriggerLintResult,
   TypecheckFreshness,
-} from '@shadow/protocol';
+} from '@quiai/loom-protocol';
 import { inspectProjectContext } from '../context/project-context.js';
-import { feishuTaskMethods, PluginError, type FeishuTaskOperation, type FeishuTaskResult } from '@shadow/protocol';
+import { feishuTaskMethods, PluginError, type FeishuTaskOperation, type FeishuTaskResult } from '@quiai/loom-protocol';
 import { formatDiagnosticsCompact } from '../diagnostics/formatter.js';
 import { DiagnosticsStore } from '../diagnostics/store.js';
 import { IpcServer } from '../ipc/server.js';
@@ -113,7 +113,7 @@ export function createWatchFilter(projectRoot: string): (relative: string) => bo
 }
 
 /**
- * Quiteer Loom 后台守护进程主控制器：
+ * QuiAI Loom 后台守护进程主控制器：
  * 编排影子工作区、双引擎监听、内存诊断池、AI 托管可观测遥测与 IPC 服务。
  */
 export class ShadowToolchainDaemon {
@@ -659,7 +659,7 @@ export class ShadowToolchainDaemon {
         graphify:
           `Graphify 知识图谱门禁已开启；跨模块探索或改动前优先调用 MCP 工具 \`get_repo_map\` / \`read_code_skeleton\` / \`get_file_impact\`，或运行 \`${cli} plugin run graphify query <keyword>\` / \`god-nodes\`。`,
         'quiteer-pilot':
-          `Quiteer Pilot 桌面验收门禁已开启；涉及 Electron / Windows GUI 界面验收时必须调用 \`qpilot\` / \`${cli} plugin run quiteer-pilot\`，禁止盲猜 UI 状态。`,
+          `QuiAI Pilot 桌面验收门禁已开启；涉及 Electron / Windows GUI 界面验收时必须调用 \`qpilot\` / \`${cli} plugin run quiteer-pilot\`，禁止盲猜 UI 状态。`,
         'web-electron-verify':
           `Playwright 验收门禁已开启；Web / Electron 端到端与视觉回归验收必须运行 \`${cli} plugin run web-electron-verify\`。`,
         'frontend-lint':
@@ -1114,7 +1114,7 @@ export class ShadowToolchainDaemon {
       if (!res.ok) {
         const lines = res.conflicts.map(
           (c) =>
-            `[Quiteer Loom File Lock] BLOCKED: ${c.file} is currently being edited by ${c.ownerCaller}:${c.ownerSessionId} (${Math.ceil(c.remainingSeconds / 60)}m left). Do NOT overwrite — ask the user or wait.`,
+            `[QuiAI Loom File Lock] BLOCKED: ${c.file} is currently being edited by ${c.ownerCaller}:${c.ownerSessionId} (${Math.ceil(c.remainingSeconds / 60)}m left). Do NOT overwrite — ask the user or wait.`,
         );
         return { ...res, compactText: lines.join('\n') };
       }
@@ -1142,7 +1142,7 @@ export class ShadowToolchainDaemon {
       if (!res.ok) {
         const lines = res.conflicts.map(
           (c) =>
-            `[Quiteer Loom File Lock] BLOCKED: ${c.file} is currently being edited by ${c.ownerCaller}:${c.ownerSessionId} (${Math.ceil(c.remainingSeconds / 60)}m left). Do NOT overwrite — ask the user or wait.`,
+            `[QuiAI Loom File Lock] BLOCKED: ${c.file} is currently being edited by ${c.ownerCaller}:${c.ownerSessionId} (${Math.ceil(c.remainingSeconds / 60)}m left). Do NOT overwrite — ask the user or wait.`,
         );
         this.telemetry.record({
           caller: params.caller ?? 'hook-cli',

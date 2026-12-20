@@ -1,8 +1,8 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import type { PluginRuntimeContext } from '@shadow/protocol';
-import { PluginError } from '@shadow/protocol';
+import type { PluginRuntimeContext } from '@quiai/loom-protocol';
+import { PluginError } from '@quiai/loom-protocol';
 
 export async function invokePluginMcp(id: string, server: { command: string; args: string[] }, raw: unknown, ctx: PluginRuntimeContext) {
   const call = CallToolRequestSchema.safeParse(raw);

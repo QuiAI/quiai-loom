@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { createRequire } from 'node:module';
-import type { GetDiagnosticsParams, TelemetrySnapshot } from '@shadow/protocol';
+import type { GetDiagnosticsParams, TelemetrySnapshot } from '@quiai/loom-protocol';
 import { ShadowToolchainDaemon } from '../src/daemon/daemon.js';
 import { IpcClient } from '../src/ipc/client.js';
 

@@ -149,10 +149,10 @@ export function WorkbenchPage() {
       </Card>
 
       <section className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <Link to="/tools/quiteer-pilot" aria-label="Quiteer Pilot (qpilot)">
+        <Link to="/tools/quiteer-pilot" aria-label="QuiAI Pilot (qpilot)">
           <Card className="h-full transition-colors hover:border-[var(--fg-muted)]">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-medium">Quiteer Pilot</span>
+              <span className="text-sm font-medium">QuiAI Pilot</span>
               <Badge>集成说明</Badge>
             </div>
             <p className="mt-1.5 text-xs text-[var(--fg-muted)]">
@@ -460,10 +460,10 @@ export function ToolsPage() {
       </div>
       {!projectRoot && <StateBanner kind="empty" message="请先在左侧选择工作区" />}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <Link to="/tools/quiteer-pilot" aria-label="Quiteer Pilot (qpilot)">
+        <Link to="/tools/quiteer-pilot" aria-label="QuiAI Pilot (qpilot)">
           <Card className="h-full hover:border-[var(--fg-muted)]">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-medium">Quiteer Pilot (qpilot)</span>
+              <span className="text-sm font-medium">QuiAI Pilot (qpilot)</span>
               <Badge tone="ok">external · #260</Badge>
             </div>
             <p className="mt-1 text-xs text-[var(--fg-muted)]">

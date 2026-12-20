@@ -1,4 +1,4 @@
-import type { PluginDoctorCheck } from '@shadow/protocol';
+import type { PluginDoctorCheck } from '@quiai/loom-protocol';
 import { Download, Loader2, RotateCcw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';

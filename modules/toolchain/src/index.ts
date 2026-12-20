@@ -1,4 +1,4 @@
-export * from '@shadow/protocol';
+export * from '@quiai/loom-protocol';
 export * from './module.js';
 export * from './workspace/shadow-workspace.js';
 export * from './diagnostics/store.js';

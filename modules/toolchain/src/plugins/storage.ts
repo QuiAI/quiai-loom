@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setImmediate as yieldIO } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
-import { globalPluginMode, isPluginId, PluginError } from '@shadow/protocol';
-import type { PluginSettings, PluginStorage } from '@shadow/protocol';
+import { globalPluginMode, isPluginId, PluginError } from '@quiai/loom-protocol';
+import type { PluginSettings, PluginStorage } from '@quiai/loom-protocol';
 import { isGlobalServiceRoot } from '../workspace/shadow-workspace.js';
 
 function stat(file: string): fs.Stats | undefined {

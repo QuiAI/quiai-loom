@@ -5,8 +5,8 @@ import path, { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { feishuTaskTool, feishuTaskMethods, type FeishuTaskMethod, type FeishuTaskResult } from '@shadow/protocol';
-import type { AgentCaller, DaemonHealthResult, ProjectContextSummary, TelemetrySnapshot } from '@shadow/protocol';
+import { feishuTaskTool, feishuTaskMethods, type FeishuTaskMethod, type FeishuTaskResult } from '@quiai/loom-protocol';
+import type { AgentCaller, DaemonHealthResult, ProjectContextSummary, TelemetrySnapshot } from '@quiai/loom-protocol';
 import { z } from 'zod';
 import type { WorkspaceTodo } from '../tools/todos.js';
 import { daemonPath, readLiveWithDaemon, SOURCE_IPC_TIMEOUT_MS } from './live-source-client.js';
@@ -185,7 +185,7 @@ export function createShadowMcpServer(
   // 1. 核心诊断查询接口
   server.tool(
     'get_diagnostics',
-    'Query aggregated lint (oxlint) and typecheck (TS 7.1 / vue-tsc) diagnostics from Quiteer Loom in ultra-compact plain text.',
+    'Query aggregated lint (oxlint) and typecheck (TS 7.1 / vue-tsc) diagnostics from QuiAI Loom in ultra-compact plain text.',
     {
       files: z.array(z.string()).optional().describe('Optional file paths to filter diagnostics.'),
       severities: z.array(z.enum(['error', 'warning', 'info'])).optional(),
@@ -226,7 +226,7 @@ export function createShadowMcpServer(
           content: [
             {
               type: 'text',
-              text: `Quiteer Loom Daemon unreachable (${err instanceof Error ? err.message : String(err)}).`,
+              text: `QuiAI Loom Daemon unreachable (${err instanceof Error ? err.message : String(err)}).`,
             },
           ],
         };
@@ -579,7 +579,7 @@ export function createShadowMcpServer(
   // 3. 守护进程健康状态查询
   server.tool(
     'get_daemon_status',
-    'Inspect Quiteer Loom Daemon status, active engines, shadow workspace path, and diagnostic summary.',
+    'Inspect QuiAI Loom Daemon status, active engines, shadow workspace path, and diagnostic summary.',
     {},
     async () => {
       try {

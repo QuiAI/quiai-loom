@@ -1,23 +1,23 @@
 import { defineConfig } from 'vitepress';
 
-const repo = 'https://github.com/TaiAiAc/quiteer-loom';
+const repo = 'https://github.com/QuiAI/quiai-loom';
 const base = process.env.VITEPRESS_BASE || '/';
 
 export default defineConfig({
   lang: 'zh-CN',
   markdown: { codeCopyButtonTitle: '复制代码' },
-  title: 'Quiteer Loom',
+  title: 'QuiAI Loom',
   description: '按项目启用插件，让团队与 Agent 共享任务、诊断和排障证据。v0.5.0 桌面工作台、CLI 与 MCP 使用指南。',
   base,
   head: [['link', { rel: 'icon', type: 'image/svg+xml', href: base + 'logo.svg' }]],
   ignoreDeadLinks: false,
   sitemap: {
-    hostname: 'https://taiaiac.github.io/quiteer-loom/',
+    hostname: 'https://quiai.github.io/quiai-loom/',
     transformItems: items => items.filter(({ url }) => url !== 'guide/live-reads.html'),
   },
   themeConfig: {
     logo: '/logo.svg',
-    siteTitle: 'Quiteer Loom',
+    siteTitle: 'QuiAI Loom',
     nav: [
       { text: '快速上手', link: '/guide/getting-started' },
       { text: '按岗位使用', link: '/guide/roles' },

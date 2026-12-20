@@ -10,7 +10,7 @@ import { IpcClient } from '../ipc/client.js';
 import { resolvePluginDir } from '../tools/sources-registry.js';
 import { globalServiceRoot, ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { currentHistoryCaller, projectContext, traceOperation } from '../../runtime/operation-history.mjs';
-import { PluginError } from '@shadow/protocol';
+import { PluginError } from '@quiai/loom-protocol';
 import { configureDeepSeek, harnessHost, loadAiHarness, requireHarnessPlugin } from '../plugins/ai-harness-adapter.js';
 import { parse as parseToml } from 'smol-toml';
 import { externalMcpServers } from './external-mcp.js';
@@ -404,7 +404,7 @@ async function main(): Promise<void> {
       if (projectIndex !== -1 || process.env.QUITEER_HISTORY_CALLER !== 'desktop') {
         const { connectPluginDaemon } = await import('./plugin-cli.js');
         const { pluginFailure } = await import('../plugins/market.js');
-        const { PluginError } = await import('@shadow/protocol');
+        const { PluginError } = await import('@quiai/loom-protocol');
         const userArgs = [...extraArgs];
         const projectRoot = projectIndex === -1 ? process.cwd() : userArgs.splice(projectIndex, 2)[1];
         try {

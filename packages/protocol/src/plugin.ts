@@ -1,5 +1,5 @@
 /**
- * Quiteer Loom 外部业务插件契约（零预置 · 按需挂载）
+ * QuiAI Loom 外部业务插件契约（零预置 · 按需挂载）
  * 适用于飞书 Bug 表、MasterGo 设计稿、蓝湖原型、Jira、Figma 等任意外部数据源。
  * 所有插件均安装在用户全局 ~/.config/quiteer-loom/plugins/<plugin-id>/，
  * 凭据隔离在 ~/.config/quiteer-loom/secrets/，绝不污染宿主项目仓库。

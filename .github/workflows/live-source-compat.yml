@@ -78,9 +78,9 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-          npm --workspace @shadow/desktop run build
+          npm --workspace @quiai/loom-desktop run build
           node apps/desktop/test/source-navigation.mjs
-          cargo build --release -p shadow-check
+          cargo build --release -p quiai-loom-check
           node scripts/prepare-sidecars.mjs --strict
           cargo test --workspace
       - name: Read a prototype from the isolated packaged runtime

@@ -1,5 +1,5 @@
 ---
-description: 用 Quiteer Loom v0.4.1 的 Git 安全插件检查跨会话文件租约、工作树路径重叠和快照覆盖范围。
+description: 用 QuiAI Loom v0.4.1 的 Git 安全插件检查跨会话文件租约、工作树路径重叠和快照覆盖范围。
 ---
 
 # Git 安全插件
@@ -67,4 +67,4 @@ git for-each-ref refs/quiteer-snapshots/
 
 停用 `git-safety` 后，该工作区暂停租约保护、重叠检查和快照操作，相关 MCP 工具也会隐藏。已有 Git 引用保留。停用或清插件缓存都不会主动删除 `plugins/git-safety/locks.json` 内的租约，重新启用后未到期的租约仍有效。
 
-[文件租约与重叠扫描实现](https://github.com/TaiAiAc/quiteer-loom/blob/main/plugins/git-safety/src/file-locks.ts) · [快照实现](https://github.com/TaiAiAc/quiteer-loom/blob/main/plugins/git-safety/src/snapshot.ts)
+[文件租约与重叠扫描实现](https://github.com/QuiAI/quiai-loom/blob/main/plugins/git-safety/src/file-locks.ts) · [快照实现](https://github.com/QuiAI/quiai-loom/blob/main/plugins/git-safety/src/snapshot.ts)

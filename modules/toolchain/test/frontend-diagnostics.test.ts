@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { PluginListItem, PluginStatusResult, TelemetrySnapshot } from '@shadow/protocol';
+import type { PluginListItem, PluginStatusResult, TelemetrySnapshot } from '@quiai/loom-protocol';
 import { createDiagnosticsWorkspace } from '../../plugins/frontend-diagnostics/src/index.js';
 import { loadFrontendDiagnostics } from '../src/plugins/frontend-diagnostics-adapter.js';
 import { ensureShadowOxlintConfig } from '../../plugins/frontend-diagnostics/src/oxlint-migrator.js';

@@ -1,4 +1,4 @@
-import type { PluginDoctorCheck, PluginRuntimeContext } from '@shadow/protocol';
+import type { PluginDoctorCheck, PluginRuntimeContext } from '@quiai/loom-protocol';
 
 export function doctor(ctx: PluginRuntimeContext): Promise<PluginDoctorCheck[]>;
 export function buildBridgeArgs(entry: string, timeoutMs: number, configPath: string): string[];

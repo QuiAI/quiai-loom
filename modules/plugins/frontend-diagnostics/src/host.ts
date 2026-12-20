@@ -1,4 +1,4 @@
-import type { DiagnosticSource, UnifiedDiagnostic } from '@shadow/protocol';
+import type { DiagnosticSource, UnifiedDiagnostic } from '@quiai/loom-protocol';
 
 export interface DiagnosticsWorkspace {
   paths: {

@@ -1,6 +1,6 @@
 # Graphify
 
-Graphify adds a protocol v1 code intelligence drawer to Quiteer Loom. The
+Graphify adds a protocol v1 code intelligence drawer to QuiAI Loom. The
 standalone adapter uses the pinned Graphify 0.9.129 CLI implementation in
 `--code-only` mode with tree-sitter and seeded Leiden clustering. Python
 3.11.5 through 3.14 is supported.
@@ -9,7 +9,7 @@ The adapter reuses compatible Python installations on PATH or an existing Graphi
 
 The initial managed download supports Windows x64. If Graphify or Leiden is missing, choose **插件市场 → 下载组件** or run `shadow-check plugin resources install graphify --json`. The component includes Python, Graphify and Leiden. Use **插件详情 → 运行组件** to check for updates or roll back. Workspaces share the downloaded runtime. Each project retains its own graph cache and settings.
 
-Run from the Quiteer Loom checkout. Each command writes one compact JSON line.
+Run from the QuiAI Loom checkout. Each command writes one compact JSON line.
 Pass `--project <directory>` to select the host. It defaults to the current
 working directory.
 

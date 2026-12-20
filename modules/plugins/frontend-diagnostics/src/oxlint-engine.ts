@@ -4,8 +4,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
 import type { DiagnosticSink } from './host.js';
-import type { DiagnosticSeverity, UnifiedDiagnostic } from '@shadow/protocol';
-import type { EngineState, TriggerLintResult } from '@shadow/protocol';
+import type { DiagnosticSeverity, UnifiedDiagnostic } from '@quiai/loom-protocol';
+import type { EngineState, TriggerLintResult } from '@quiai/loom-protocol';
 import type { DiagnosticsWorkspace } from './host.js';
 
 const execFileAsync = promisify(execFile);

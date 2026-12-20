@@ -51,4 +51,4 @@ shadow-check status --project . --json
 
 ## 提交可复现的问题
 
-写明安装包文件名、版本、系统与架构、选中的项目目录、实际命令及退出码。附脱敏后的 stderr、期望值和实际值，例如「修改了 A 文件，但 B 文件的这次检查仍返回上一轮 TS2322」。不要附登录凭据或业务表格原文。[GitHub Issues](https://github.com/TaiAiAc/quiteer-loom/issues)
+写明安装包文件名、版本、系统与架构、选中的项目目录、实际命令及退出码。附脱敏后的 stderr、期望值和实际值，例如「修改了 A 文件，但 B 文件的这次检查仍返回上一轮 TS2322」。不要附登录凭据或业务表格原文。[GitHub Issues](https://github.com/QuiAI/quiai-loom/issues)

@@ -1,0 +1,16 @@
+{
+  "name": "@shadow/module-toolchain",
+  "version": "0.5.8",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "npm --workspace @quiai/loom-toolchain run build --",
+    "test": "npm --workspace @quiai/loom-toolchain run test --",
+    "typecheck": "npm --workspace @quiai/loom-toolchain run typecheck --"
+  },
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "dependencies": {
+    "@quiai/loom-toolchain": "0.5.8"
+  }
+}

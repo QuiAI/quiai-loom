@@ -1,4 +1,4 @@
-import type { UnifiedDiagnostic } from '@shadow/protocol';
+import type { UnifiedDiagnostic } from '@quiai/loom-protocol';
 import { isProjectLevelDiagnostic } from './store.js';
 
 export interface FormatCompactOptions {

@@ -11,7 +11,7 @@ import { getLanhuCatalogState, LanhuRateLimit, readLanhuCachedPage, readLanhuSna
 import { PluginMarket } from '../src/plugins/market.js';
 import { saveConfiguredSource } from '../src/tools/sources-registry.js';
 import { ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
-import type { PluginRuntimeContext, PluginStatusResult } from '@shadow/protocol';
+import type { PluginRuntimeContext, PluginStatusResult } from '@quiai/loom-protocol';
 import type { BrowserContext } from 'playwright-core';
 
 const id = 'lanhu-design';

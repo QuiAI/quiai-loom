@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ShadowToolchainDaemon } from '../src/daemon/daemon.js';
-import type { TelemetrySnapshot } from '@shadow/protocol';
+import type { TelemetrySnapshot } from '@quiai/loom-protocol';
 import { IpcClient } from '../src/ipc/client.js';
 import { saveConfiguredSource, deleteConfiguredSource } from '../src/tools/sources-registry.js';
 import { getTaskPacket } from '../src/tools/task-packet.js';

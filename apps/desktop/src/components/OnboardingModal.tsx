@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { PluginDoctorResult } from '@shadow/protocol';
+import type { PluginDoctorResult } from '@quiai/loom-protocol';
 import { needsManagedRuntime, PluginRuntimeSetup } from '@/components/PluginRuntimeSetup';
 import { Sparkles } from 'lucide-react';
 import { toast } from 'sonner';

@@ -14,7 +14,7 @@ export const PLUGIN_FALLBACK_NAMES: Record<string, string> = {
   graphify: 'Graphify',
   context7: 'Context7',
   'web-electron-verify': 'Playwright 验收',
-  'quiteer-pilot': 'Quiteer Pilot',
+  'quiteer-pilot': 'QuiAI Pilot',
 };
 
 export function callerDisplayName(caller: string): string {

@@ -4,7 +4,7 @@
 
 ## 选择安装包
 
-本页按 v0.4.1 的界面和命令编写。先在[官方发行页](https://github.com/TaiAiAc/quiteer-loom/releases/latest)核对标签。若安装的是 v0.3.9，请参照[新旧入口对照](./migrate-040)。
+本页按 v0.4.1 的界面和命令编写。先在[官方发行页](https://github.com/QuiAI/quiai-loom/releases/latest)核对标签。若安装的是 v0.3.9，请参照[新旧入口对照](./migrate-040)。
 
 - **使用桌面工作台**　桌面包带有 `shadow-check`、Node、daemon 和 MCP 所需资源，直接打开应用。终端能否找到 `shadow-check` 取决于 PATH。
 - **只用终端**　跳到[安装独立 CLI](#install-cli)。无需先装桌面版。
@@ -12,7 +12,7 @@
 | 系统 | 在发布页选择 | 第一次打开 |
 | --- | --- | --- |
 | macOS | Apple 芯片选 `aarch64.dmg`，Intel 芯片选 `x64.dmg` | 将应用拖到「应用程序」，从那里启动 |
-| Windows x64 | `x64-setup.exe` 或 `x64_en-US.msi` | 安装完成后从开始菜单打开 Quiteer Loom |
+| Windows x64 | `x64-setup.exe` 或 `x64_en-US.msi` | 安装完成后从开始菜单打开 QuiAI Loom |
 | Linux x64 | Debian/Ubuntu 选 `amd64.deb`，RPM 系选 `.x86_64.rpm`，单文件运行可选 `.AppImage` | 新版 AppImage 以 Ubuntu 24.04（glibc 2.39）为构建基线，需有执行权限 |
 
 <span id="macos-未签名应用首次打开"></span>
@@ -50,7 +50,7 @@ shadow-check todo --project . --strict --json
 
 ::: code-group
 ```sh [macOS / Linux]
-curl -fsSL https://raw.githubusercontent.com/TaiAiAc/quiteer-loom/main/scripts/install-cli.sh -o /tmp/quiteer-install-cli.sh
+curl -fsSL https://raw.githubusercontent.com/QuiAI/quiai-loom/main/scripts/install-cli.sh -o /tmp/quiteer-install-cli.sh
 sh /tmp/quiteer-install-cli.sh
 export PATH="$HOME/.local/bin:$PATH"
 shadow-check --help
@@ -58,7 +58,7 @@ shadow-check --help
 
 ```powershell [Windows PowerShell]
 $script = Join-Path $env:TEMP 'quiteer-install-cli.ps1'
-Invoke-WebRequest 'https://raw.githubusercontent.com/TaiAiAc/quiteer-loom/main/scripts/install-cli.ps1' -OutFile $script
+Invoke-WebRequest 'https://raw.githubusercontent.com/QuiAI/quiai-loom/main/scripts/install-cli.ps1' -OutFile $script
 & $script
 # 若安装器提示 PATH 已更新，请新开一个终端
 shadow-check --help

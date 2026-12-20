@@ -1,6 +1,6 @@
 # Loom 插件市场协议 v1
 
-Quiteer Loom v0.4.0 随包提供 **4 类、12 个市场插件**。CLI 与 Tauri 通过当前工作区的守护进程读取插件的启用状态、配置和调用记录。`@shadow/protocol` 导出 `LoomPluginManifest`、`PluginCommands`、`PluginCommandResult` 和 `PluginRuntimeManager`。
+QuiAI Loom v0.4.0 随包提供 **4 类、12 个市场插件**。CLI 与 Tauri 通过当前工作区的守护进程读取插件的启用状态、配置和调用记录。`@quiai/loom-protocol` 导出 `LoomPluginManifest`、`PluginCommands`、`PluginCommandResult` 和 `PluginRuntimeManager`。
 
 ## 内置目录
 

@@ -80,7 +80,7 @@ export function QpilotEventsCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Terminal className="h-4 w-4 text-[var(--neon)]" />
-          <span className="text-xs font-semibold tracking-tight">Quiteer Pilot 实时验收微现场</span>
+          <span className="text-xs font-semibold tracking-tight">QuiAI Pilot 实时验收微现场</span>
           <Badge tone="neutral">活跃会话 {data.sessions.length}</Badge>
           {data.runs.length > 0 && (
             <Badge tone={passRate === 100 ? 'ok' : 'warning'}>

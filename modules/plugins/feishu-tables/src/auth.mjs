@@ -105,7 +105,7 @@ export async function getTenantAccessToken(secrets, secretsPath, apiBase = DEFAU
   const appId = secrets.appId || process.env.QUITEER_FEISHU_APP_ID || '';
   const appSecret = secrets.appSecret || process.env.QUITEER_FEISHU_APP_SECRET || '';
   if (!appId || !appSecret) {
-    throw new Error('尚未登录飞书。请在 Quiteer Loom 桌面端点击「飞书扫码登录」。');
+    throw new Error('尚未登录飞书。请在 QuiAI Loom 桌面端点击「飞书扫码登录」。');
   }
   const json = await requestTenantAccessToken({ appId, appSecret }, { apiBase });
   const updated = {
@@ -225,13 +225,13 @@ export function runInteractiveOAuthLogin({
         const retState = u.searchParams.get('state');
         if (retState !== state || settled || exchanging) {
           res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end('<h3>飞书授权失败或 state 校验未通过，请返回 Quiteer Loom 重试。</h3>');
+          res.end('<h3>飞书授权失败或 state 校验未通过，请返回 QuiAI Loom 重试。</h3>');
           return;
         }
 
         if (!code) {
           res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
-          res.end('飞书授权未完成，请返回 Quiteer Loom 重试。');
+          res.end('飞书授权未完成，请返回 QuiAI Loom 重试。');
           finish(new Error('飞书授权未完成'));
           return;
         }
@@ -286,12 +286,12 @@ export function runInteractiveOAuthLogin({
 
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(
-          `<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;padding:40px;text-align:center"><h2>飞书扫码登录成功</h2><p>登录态已保存至 Quiteer Loom，可以关闭此标签页。</p></body>`,
+          `<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;padding:40px;text-align:center"><h2>飞书扫码登录成功</h2><p>登录态已保存至 QuiAI Loom，可以关闭此标签页。</p></body>`,
         );
         finish(null, { loggedIn: true, userName, expiresAt: session.expiresAt, secretsPath });
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end('登录换取令牌失败，请返回 Quiteer Loom 查看详情。');
+        res.end('登录换取令牌失败，请返回 QuiAI Loom 查看详情。');
         finish(err);
       }
     });

@@ -70,7 +70,7 @@ if (rustBin) {
   console.log(`[prepare-sidecars] Bundled Rust sidecar -> ${path.relative(rootDir, dest)}`);
 } else {
   missingCritical = true;
-  console.error('[prepare-sidecars] Missing shadow-check release binary; run `cargo build --release -p shadow-check` first.');
+  console.error('[prepare-sidecars] Missing shadow-check release binary; run `cargo build --release -p quiai-loom-check` first.');
 }
 
 // 2. 复制编译后的 toolchain dist（含 shadow-daemon / shadow-mcp）与核心运行时依赖（含 oxlint）
@@ -92,7 +92,7 @@ if (fs.existsSync(daemonEntry)) {
 // Ask npm for the installed production dependency graph so nested versions,
 // platform-specific packages and MCP transitive dependencies survive packaging.
 const toolchainDir = path.join(rootDir, 'modules', 'toolchain');
-const runtimePaths = execSync('npm ls --workspace @shadow/module-toolchain --omit=dev --all --parseable', {
+const runtimePaths = execSync('npm ls --workspace @quiai/loom-toolchain --omit=dev --all --parseable', {
   cwd: rootDir, encoding: 'utf8',
 }).trim().split(/\r?\n/);
 for (const pkg of runtimePaths) {

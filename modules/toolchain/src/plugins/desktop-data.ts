@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { PluginRuntimeContext, PluginRuntimeManager } from '@shadow/protocol';
+import type { PluginRuntimeContext, PluginRuntimeManager } from '@quiai/loom-protocol';
 import type { LocalPluginStorage, LocalSettings } from './storage.js';
 
 const text = z.string().trim().max(512);

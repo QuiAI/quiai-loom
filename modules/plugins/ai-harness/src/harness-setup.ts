@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { toolchainRequire } from './dependencies.js';
 import { assertExternalConfig } from './paths.js';
-import type { PluginDoctorCheck } from '@shadow/protocol';
+import type { PluginDoctorCheck } from '@quiai/loom-protocol';
 
 const lockfile: typeof import('proper-lockfile') = toolchainRequire('proper-lockfile');
 import { editHostConfig, type Fields, type Format } from './harness-config.js';

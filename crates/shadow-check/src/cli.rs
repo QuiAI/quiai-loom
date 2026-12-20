@@ -57,7 +57,7 @@ pub(crate) struct CliOptions {
 }
 
 pub(crate) fn print_agent_help(command: Option<&str>) {
-    let help = "shadow-check (Quiteer Loom Agent CLI)
+    let help = "shadow-check (QuiAI Loom Agent CLI)
 Usage:
   shadow-check --version | -V | version
   shadow-check [check] [files...] [--fresh] [--strict] [--agent <name>] [--project <dir>] [--json]

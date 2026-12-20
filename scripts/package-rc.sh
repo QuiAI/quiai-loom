@@ -9,7 +9,7 @@ if [[ "$RUNNER_OS" == Windows ]]; then
   printf '{"bundle":{"windows":{"wix":{"version":"%s.%s"}}}}\n' "${version%-rc.*}" "${version##*.}" > apps/desktop/rc-wix.json
   args+=(--config "$(node -p "require('path').resolve('apps/desktop/rc-wix.json')")")
 fi
-npm --workspace @shadow/desktop run tauri:build -- "${args[@]}"
+npm --workspace @quiai/loom-desktop run tauri:build -- "${args[@]}"
 mkdir dist-rc
 if [[ "$RUNNER_OS" == Linux ]]; then
   # Debian sorts 0.4.1-rc.1 after 0.4.1. Use ~ so the stable upgrade works.

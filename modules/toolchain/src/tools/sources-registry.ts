@@ -9,8 +9,8 @@ import { z } from 'zod';
 import { globalServiceRoot, ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { currentTaskVersion, getTaskPacket, type VersionedAgentTaskPacket } from './task-packet.js';
 import { currentHistoryCaller, projectContext, saveDocument } from '../../runtime/operation-history.mjs';
-import { isPluginId, PluginError } from '@shadow/protocol';
-import type { PluginRuntimeContext, PluginRuntimeManager } from '@shadow/protocol';
+import { isPluginId, PluginError } from '@quiai/loom-protocol';
+import type { PluginRuntimeContext, PluginRuntimeManager } from '@quiai/loom-protocol';
 import { FEISHU_PLUGIN_ID, runFeishuCommand } from '../plugins/feishu-adapter.js';
 import { runPluginProcess } from '../plugins/process.js';
 

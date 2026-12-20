@@ -31,7 +31,7 @@ fn download(
         installer = root.join("../..").join(entry);
     }
     if !installer.is_file() {
-        return Err("安装包缺少 Skills 安装器，请重新安装完整的 Quiteer Loom。".into());
+        return Err("安装包缺少 Skills 安装器，请重新安装完整的 QuiAI Loom。".into());
     }
     let mut command = Command::new(node);
     #[cfg(windows)]
@@ -72,7 +72,7 @@ fn download(
     if !out.status.success() || write_failure {
         let stderr = String::from_utf8_lossy(&out.stderr);
         if stdout.contains("spawn git ENOENT") || stderr.contains("spawn git ENOENT") {
-            return Err("下载此 Skill 需要 Git，请安装 Git 后重新打开 Quiteer Loom。".into());
+            return Err("下载此 Skill 需要 Git，请安装 Git 后重新打开 QuiAI Loom。".into());
         }
         let log = if stderr.trim().is_empty() {
             stdout.trim()

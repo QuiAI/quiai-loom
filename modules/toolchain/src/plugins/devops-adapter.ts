@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { PluginDoctorCheck } from '@shadow/protocol';
+import type { PluginDoctorCheck } from '@quiai/loom-protocol';
 import { loadPluginModule } from './adapters.js';
 
 export const GIT_SAFETY_ID = 'git-safety';

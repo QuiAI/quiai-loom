@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import type { AgentCaller, FeishuTaskComment, FeishuTaskDetail, FeishuTaskListOptions, FeishuTaskOperation, FeishuTaskResult, FeishuTaskSummary, GetDiagnosticsResult, TriggerLintResult } from '@shadow/protocol';
+import type { AgentCaller, FeishuTaskComment, FeishuTaskDetail, FeishuTaskListOptions, FeishuTaskOperation, FeishuTaskResult, FeishuTaskSummary, GetDiagnosticsResult, TriggerLintResult } from '@quiai/loom-protocol';
 import { z } from 'zod';
 import { loadGitSafety } from '../plugins/devops-adapter.js';
 import { resolvePluginDir } from './sources-registry.js';

@@ -20,7 +20,7 @@ jobs:
           node scripts/check-release-version.mjs
           npm install
           npm run build:ts
-          cargo test -p shadow-core -p shadow-check
-          cargo build --release -p shadow-check
+          cargo test -p quiai-loom-core -p quiai-loom-check
+          cargo build --release -p quiai-loom-check
           npm run build:docs
           npm run doctor

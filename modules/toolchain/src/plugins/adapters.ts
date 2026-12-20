@@ -1,4 +1,4 @@
-import { PluginError } from '@shadow/protocol';
+import { PluginError } from '@quiai/loom-protocol';
 
 export const LANHU_MANIFEST = new URL('../../../plugins/lanhu-design/plugin.json', import.meta.url);
 const lanhuAdapter = new URL('./src/adapter.mjs', LANHU_MANIFEST);

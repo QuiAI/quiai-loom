@@ -6,8 +6,8 @@ import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   parseLoomPluginManifest, parsePluginDoctorChecks, PluginError, PluginRuntimeManager, PLUGIN_SECRET_MASK,
-} from '@shadow/protocol';
-import type { LoomPluginManifest } from '@shadow/protocol';
+} from '@quiai/loom-protocol';
+import type { LoomPluginManifest } from '@quiai/loom-protocol';
 import { runPluginProcess } from '../src/plugins/process.js';
 import { LocalPluginStorage } from '../src/plugins/storage.js';
 import { PluginMarket, FEISHU_PLUGIN_ID } from '../src/plugins/market.js';

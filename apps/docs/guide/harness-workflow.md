@@ -1,5 +1,5 @@
 ---
-description: 在 Quiteer Loom 启用飞书 CLI 插件，绑定账号、查看任务，在飞书页登记表格并核对历史批次及远端回填范围。
+description: 在 QuiAI Loom 启用飞书 CLI 插件，绑定账号、查看任务，在飞书页登记表格并核对历史批次及远端回填范围。
 ---
 
 # 飞书 CLI 插件
@@ -72,4 +72,4 @@ shadow-check pull login-qa --project . --strict
 - **电子表格**按实际行号定位。编辑前刷新并核对行内容，CLI 修改需使用 `list` 返回的 `stamp`。多维表格的批量回填方式不适用于电子表格。
 - **知识库文档**仅支持读取和归档。拉取、固定批次和清理本地版本都不会回写原文档。
 
-[按来源查询与核对结果](/guide/harness-startup#harness-每次读取登记链接) · [飞书 CLI 插件源码](https://github.com/TaiAiAc/quiteer-loom/tree/main/modules/plugins/feishu-tables)
+[按来源查询与核对结果](/guide/harness-startup#harness-每次读取登记链接) · [飞书 CLI 插件源码](https://github.com/QuiAI/quiai-loom/tree/main/modules/plugins/feishu-tables)

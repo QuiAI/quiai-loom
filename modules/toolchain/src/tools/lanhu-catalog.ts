@@ -1,5 +1,5 @@
 import { previewImage } from './lanhu-pages.js';
-import type { PluginRuntimeContext } from '@shadow/protocol';
+import type { PluginRuntimeContext } from '@quiai/loom-protocol';
 import {
   cancelLanhuQueue,
   confirmLanhuBlank,

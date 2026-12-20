@@ -8,7 +8,7 @@ import type {
   AgentTaskPacket,
   TaskPacketKind,
   TaskPacketListItem,
-} from '@shadow/protocol';
+} from '@quiai/loom-protocol';
 import type { ShadowWorkspace } from '../workspace/shadow-workspace.js';
 
 export const DEFAULT_MAX_VERSIONS = 5;

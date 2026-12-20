@@ -1,8 +1,8 @@
 {
-  "name": "quiteer-loom",
+  "name": "quiai-loom",
   "version": "0.5.8",
   "private": true,
-  "description": "Quiteer Loom — Modular AI Shadow Toolchain Desktop Workbench (Tauri 2 + Vue 3), Sub-ms Rust CLI & VitePress Landing Site",
+  "description": "QuiAI Loom — Modular AI Shadow Toolchain Desktop Workbench (Tauri 2 + Vue 3), Sub-ms Rust CLI & VitePress Landing Site",
   "workspaces": [
     "packages/*",
     "modules/*",
@@ -12,26 +12,26 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "build:protocol": "npm --workspace=@shadow/protocol run build",
-    "build:toolchain": "npm --workspace=@shadow/module-toolchain run build",
+    "build:protocol": "npm --workspace=@quiai/loom-protocol run build",
+    "build:toolchain": "npm --workspace=@quiai/loom-toolchain run build",
     "build:ts": "npm run build:protocol && npm run build:toolchain",
-    "build:cli": "cargo build --release -p shadow-check",
-    "build:desktop": "npm --workspace=@shadow/desktop run tauri:build",
-    "build:docs": "npm --workspace @quiteer/docs run build",
+    "build:cli": "cargo build --release -p quiai-loom-check",
+    "build:desktop": "npm --workspace=@quiai/loom-desktop run tauri:build",
+    "build:docs": "npm --workspace @quiai/loom-docs run build",
     "build:all": "npm run build:ts && npm run build:cli && npm run build:docs",
-    "dev:desktop": "npm --workspace=@shadow/desktop run tauri:dev",
-    "dev:ui": "npm --workspace=@shadow/desktop run dev",
-    "dev:docs": "npm --workspace=@quiteer/docs run dev",
-    "test:ts": "npm --workspace=@shadow/module-toolchain run test",
-    "test:rust": "cargo test -p shadow-core -p shadow-check",
+    "dev:desktop": "npm --workspace=@quiai/loom-desktop run tauri:dev",
+    "dev:ui": "npm --workspace=@quiai/loom-desktop run dev",
+    "dev:docs": "npm --workspace=@quiai/loom-docs run dev",
+    "test:ts": "npm --workspace=@quiai/loom-toolchain run test",
+    "test:rust": "cargo test -p quiai-loom-core -p quiai-loom-check",
     "test:all": "npm run test:ts && npm run test:rust",
     "prepare:sidecars": "node scripts/prepare-sidecars.mjs",
     "doctor": "node scripts/doctor.mjs",
-    "docs:dev": "npm --workspace @quiteer/docs run dev"
+    "docs:dev": "npm --workspace @quiai/loom-docs run dev"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/TaiAiAc/quiteer-loom.git"
+    "url": "https://github.com/QuiAI/quiai-loom.git"
   },
-  "homepage": "https://taiaiac.github.io/quiteer-loom/"
+  "homepage": "https://quiai.github.io/quiai-loom/"
 }

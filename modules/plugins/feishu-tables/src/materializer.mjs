@@ -192,7 +192,7 @@ function lockArchive(taskDir) {
 }
 
 /**
- * 将飞书表格记录汇总为极简结构化 Markdown，并按版本写入 Quiteer Loom 影子任务包存档（自动去重与滚动清理旧版）
+ * 将飞书表格记录汇总为极简结构化 Markdown，并按版本写入 QuiAI Loom 影子任务包存档（自动去重与滚动清理旧版）
  */
 export function materializeTableArchive({
   projectRoot,

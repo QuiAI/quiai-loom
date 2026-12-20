@@ -2253,20 +2253,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
-name = "loom-plugin-git-safety"
-version = "0.5.8"
-dependencies = [
- "shadow-core",
-]
-
-[[package]]
-name = "loom-plugin-port-radar"
-version = "0.5.8"
-dependencies = [
- "shadow-core",
-]
-
-[[package]]
 name = "mac-notification-sys"
 version = "0.6.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2966,23 +2952,34 @@ dependencies = [
 ]
 
 [[package]]
-name = "quick-xml"
-version = "0.42.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+name = "quiai-loom-check"
+version = "0.5.8"
 dependencies = [
- "memchr",
+ "clap",
+ "quiai-loom-core",
+ "quiai-loom-plugin-git-safety",
+ "quiai-loom-plugin-port-radar",
+ "serde_json",
+ "tempfile",
+ "toml_edit",
 ]
 
 [[package]]
-name = "quiteer-desktop"
+name = "quiai-loom-core"
 version = "0.5.8"
 dependencies = [
- "loom-plugin-git-safety",
- "loom-plugin-port-radar",
+ "serde_json",
+]
+
+[[package]]
+name = "quiai-loom-desktop"
+version = "0.5.8"
+dependencies = [
+ "quiai-loom-core",
+ "quiai-loom-plugin-git-safety",
+ "quiai-loom-plugin-port-radar",
  "rusqlite",
  "serde_json",
- "shadow-core",
  "tauri",
  "tauri-build",
  "tauri-plugin-notification",
@@ -2991,6 +2988,29 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "webview2-com",
+]
+
+[[package]]
+name = "quiai-loom-plugin-git-safety"
+version = "0.5.8"
+dependencies = [
+ "quiai-loom-core",
+]
+
+[[package]]
+name = "quiai-loom-plugin-port-radar"
+version = "0.5.8"
+dependencies = [
+ "quiai-loom-core",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -3564,26 +3584,6 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
-]
-
-[[package]]
-name = "shadow-check"
-version = "0.5.8"
-dependencies = [
- "clap",
- "loom-plugin-git-safety",
- "loom-plugin-port-radar",
- "serde_json",
- "shadow-core",
- "tempfile",
- "toml_edit",
-]
-
-[[package]]
-name = "shadow-core"
-version = "0.5.8"
-dependencies = [
- "serde_json",
 ]
 
 [[package]]

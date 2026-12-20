@@ -1,16 +1,16 @@
 ---
 name: quiteer-shadow
 description: >-
-  Workflow skill for Quiteer Loom's zero-intrusion AI Shadow Toolchain.
-  Use in any workspace managed by Quiteer Loom (Vue, React, TypeScript,
+  Workflow skill for QuiAI Loom's zero-intrusion AI Shadow Toolchain.
+  Use in any workspace managed by QuiAI Loom (Vue, React, TypeScript,
   Electron, Tauri, Flutter/Dart, or multi-repo projects) to obey active
   plugin gates, query deterministic data sources, run fast diagnostics &
   verification, create safety snapshots, and keep host repositories clean.
 ---
 
-# Quiteer Loom Shadow Toolchain Workflow
+# QuiAI Loom Shadow Toolchain Workflow
 
-You are working inside a repository monitored by **Quiteer Loom**. Core law: **never guess from stale memory when an enabled Loom plugin provides an authoritative source of truth.**
+You are working inside a repository monitored by **QuiAI Loom**. Core law: **never guess from stale memory when an enabled Loom plugin provides an authoritative source of truth.**
 
 ## 1. 两层全插件门禁（`plugin_gate` — Mandatory）
 - **工程底座门禁（`SessionStart` 常驻）**：会话启动时 `shadow-check bootstrap` 注入 `[Loom 工程底座门禁]`，覆盖已开启的图谱、诊断、验收与安全快照插件。

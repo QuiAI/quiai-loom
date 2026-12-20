@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { parseLoomPluginManifest, PLUGIN_SECRET_MASK } from '@shadow/protocol';
+import { parseLoomPluginManifest, PLUGIN_SECRET_MASK } from '@quiai/loom-protocol';
 import { PluginMarket } from '../../../toolchain/src/plugins/market.js';
 import { ShadowWorkspace } from '../../../toolchain/src/workspace/shadow-workspace.js';
 import { scanDependencies } from '../src/dependencies.mjs';

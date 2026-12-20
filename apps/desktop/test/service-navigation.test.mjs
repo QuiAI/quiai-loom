@@ -38,7 +38,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
       if (cmd === 'query_daemon_health') return ok({ pid: 1, projectHash: 'a' });
       if (cmd === 'plugin_list') return { ok: true, result: [
         ['quiteer-plugin-feishu-tables', '飞书 CLI'], ['lanhu-design', '蓝湖原型'], ['git-safety', 'Git 安全'],
-        ['quiteer-pilot', 'Quiteer Pilot'], ['context7', 'Context7'], ['dbhub', 'DBHub'],
+        ['quiteer-pilot', 'QuiAI Pilot'], ['context7', 'Context7'], ['dbhub', 'DBHub'],
         ['codegraph', 'CodeGraph CLI'], ['graphify', 'Graphify'],
       ].map(([id, name]) => ({ manifest: { id, name },
         circuitOpen: id === 'quiteer-pilot' && !localStorage.recovered,

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { LANHU_MIN_MINUTES, type LanhuSchedule } from '@shadow/protocol';
+import { LANHU_MIN_MINUTES, type LanhuSchedule } from '@quiai/loom-protocol';
 import { z } from 'zod';
 import { atomicJson } from '../../runtime/operation-history.mjs';
 

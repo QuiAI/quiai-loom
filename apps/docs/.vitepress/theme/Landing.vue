@@ -105,7 +105,7 @@ function move(event: KeyboardEvent, i: number) {
               <path d="M12 4 21 19l17 0M12 35l9-16M8 12l9 15h16m-25 0 9-15h16"/>
             </g>
           </svg>
-          <span>Quiteer Loom</span>
+          <span>QuiAI Loom</span>
         </a>
         <nav aria-label="主导航">
           <a href="#overview">项目概览</a>
@@ -114,7 +114,7 @@ function move(event: KeyboardEvent, i: number) {
           <a :href="withBase('/plugins/')">插件目录</a>
           <a :href="withBase('/guide/getting-started.html')">文档</a>
         </nav>
-        <a class="git" href="https://github.com/TaiAiAc/quiteer-loom">
+        <a class="git" href="https://github.com/QuiAI/quiai-loom">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path fill="currentColor" stroke="none" d="M12 .8a11.2 11.2 0 0 0-3.54 21.83c.56.1.77-.24.77-.54v-2.1c-3.13.68-3.8-1.33-3.8-1.33-.51-1.3-1.25-1.64-1.25-1.64-1.02-.7.08-.69.08-.69 1.13.08 1.72 1.16 1.72 1.16 1 1.72 2.63 1.22 3.27.93.1-.73.39-1.22.71-1.5-2.5-.28-5.12-1.25-5.12-5.54 0-1.23.44-2.23 1.15-3.02-.12-.28-.5-1.42.11-2.96 0 0 .94-.3 3.08 1.15a10.8 10.8 0 0 1 5.6 0c2.15-1.45 3.08-1.15 3.08-1.15.61 1.54.23 2.68.11 2.96.72.79 1.15 1.79 1.15 3.02 0 4.3-2.63 5.25-5.13 5.53.4.35.76 1.03.76 2.08v3.1c0 .3.2.65.78.54A11.2 11.2 0 0 0 12 .8Z"/>
           </svg>
@@ -161,7 +161,7 @@ function move(event: KeyboardEvent, i: number) {
             <h2>面向 AI Agent 的本地开发工作台</h2>
             <p>在一个工作区管理多个仓库，从 12 个插件中按需选择。<br class="desktop"> 让 Agent 通过 CLI 和 MCP 读取待办、核对资料、检查代码。</p>
             <div class="actions">
-              <a class="primary" href="https://github.com/TaiAiAc/quiteer-loom/releases/latest">
+              <a class="primary" href="https://github.com/QuiAI/quiai-loom/releases/latest">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
                 </svg>下载桌面端</a>
@@ -279,14 +279,14 @@ function move(event: KeyboardEvent, i: number) {
             <path d="m12 4 17 0 9 15-9 16H12L3 19Z"/>
             <path d="M12 4 21 19l17 0M12 35l9-16M8 12l9 15h16m-25 0 9-15h16"/>
           </g>
-        </svg>Quiteer Loom</a>
+        </svg>QuiAI Loom</a>
       <div>
         <a :href="withBase('/guide/roles.html')">按岗位上手</a>
         <a :href="withBase('/guide/getting-started.html#install-cli')">独立 CLI</a>
         <a :href="withBase('/guide/troubleshooting.html')">排错</a>
-        <a href="https://github.com/TaiAiAc/quiteer-loom">源代码</a>
-        <a href="https://github.com/TaiAiAc/quiteer-loom/releases">发行记录</a>
-        <a href="https://github.com/TaiAiAc/quiteer-loom/issues">反馈问题</a>
+        <a href="https://github.com/QuiAI/quiai-loom">源代码</a>
+        <a href="https://github.com/QuiAI/quiai-loom/releases">发行记录</a>
+        <a href="https://github.com/QuiAI/quiai-loom/issues">反馈问题</a>
       </div>
     </footer>
   </div>

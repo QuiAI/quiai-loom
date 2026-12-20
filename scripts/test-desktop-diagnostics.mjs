@@ -123,7 +123,7 @@ test('main-window close explains the tray before requesting a native hide', asyn
   await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle' });
   await page.evaluate(() => window.mainClose());
   const dialog = page.getByRole('alertdialog');
-  await dialog.getByText(/打开主工作台.*退出 Quiteer Loom/).waitFor();
+  await dialog.getByText(/打开主工作台.*退出 QuiAI Loom/).waitFor();
   await dialog.getByRole('button', { name: '留在工作台' }).click();
   assert.equal(await page.evaluate(() => window.hideCalls), 0);
   await page.evaluate(() => window.mainClose());

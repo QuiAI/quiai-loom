@@ -40,8 +40,8 @@ function loomHook(hook: unknown): boolean {
 
 export function editConfig(format: Format, input: string, owned: Fields, desired: Fields, name = 'shadow-toolchain', strict = false): Edit {
   const suffix = name === 'shadow-toolchain' ? '' : ' [' + name + ']';
-  const start = '# >>> Quiteer Loom managed MCP' + suffix;
-  const end = '# <<< Quiteer Loom managed MCP' + suffix;
+  const start = '# >>> QuiAI Loom managed MCP' + suffix;
+  const end = '# <<< QuiAI Loom managed MCP' + suffix;
   let text = input;
   const claims = { ...owned };
   const conflicts: string[] = [];

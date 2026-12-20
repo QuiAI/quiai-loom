@@ -8,7 +8,7 @@ import type {
   DiagnosticSource,
   DiagnosticSummary,
   UnifiedDiagnostic,
-} from '@shadow/protocol';
+} from '@quiai/loom-protocol';
 
 export function isProjectLevelDiagnostic(file: string): boolean {
   return file === PROJECT_DIAGNOSTIC_FILE || file === '' || file === '.';

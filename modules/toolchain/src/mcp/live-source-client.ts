@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { AgentCaller, DaemonHealthResult } from '@shadow/protocol';
+import type { AgentCaller, DaemonHealthResult } from '@quiai/loom-protocol';
 import { IpcClient, IpcMethodNotFound } from '../ipc/client.js';
 import { listConfiguredSources, selectLiveSource, SOURCE_PLUGIN_TIMEOUT_MS, type ConfiguredDataSource } from '../tools/sources-registry.js';
 import type { ShadowWorkspace } from '../workspace/shadow-workspace.js';
@@ -36,7 +36,7 @@ export async function daemonPath(health: DaemonHealthResult): Promise<string | u
 
 async function upgradeHint(health: DaemonHealthResult) {
   const runtime = await daemonPath(health);
-  return `请将 Quiteer Loom 桌面端和 Codex MCP 更新到同一版本，重启当前项目的守护进程并重新连接 Codex。MCP 模块：${fileURLToPath(import.meta.url)}；守护进程 PID ${health.pid}（${runtime || '旧版本未上报路径，可按 PID 查看启动命令'}）；项目：${health.projectRoot}。`;
+  return `请将 QuiAI Loom 桌面端和 Codex MCP 更新到同一版本，重启当前项目的守护进程并重新连接 Codex。MCP 模块：${fileURLToPath(import.meta.url)}；守护进程 PID ${health.pid}（${runtime || '旧版本未上报路径，可按 PID 查看启动命令'}）；项目：${health.projectRoot}。`;
 }
 
 export async function readLiveWithDaemon(client: IpcClient, workspace: ShadowWorkspace, params: Query,

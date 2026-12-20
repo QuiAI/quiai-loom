@@ -1,0 +1,15 @@
+{
+  "name": "@shadow/protocol",
+  "version": "0.5.8",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "npm --workspace @quiai/loom-protocol run build --",
+    "typecheck": "npm --workspace @quiai/loom-protocol run typecheck --"
+  },
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "dependencies": {
+    "@quiai/loom-protocol": "0.5.8"
+  }
+}

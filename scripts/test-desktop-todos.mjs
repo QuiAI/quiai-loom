@@ -1,4 +1,4 @@
-// Build with npm run build:ts and npm --workspace @shadow/desktop run build.
+// Build with npm run build:ts and npm --workspace @quiai/loom-desktop run build.
 // Run with node --test scripts/test-desktop-todos.mjs and a Playwright Chromium install.
 // PLAYWRIGHT_MODULE and CHROMIUM_PATH can select an existing QA installation.
 import assert from 'node:assert/strict';

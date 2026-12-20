@@ -7,7 +7,7 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { FeishuTaskResult, GetDiagnosticsResult } from '@shadow/protocol';
+import type { FeishuTaskResult, GetDiagnosticsResult } from '@quiai/loom-protocol';
 import { createTaskRequest, taskApiError } from '../../plugins/feishu-tables/src/task-client.mjs';
 import { IpcServer } from '../src/ipc/server.js';
 import { createShadowMcpServer } from '../src/mcp/server.js';

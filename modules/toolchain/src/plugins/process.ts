@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
-import { PluginError } from '@shadow/protocol';
-import type { PluginRuntimeContext } from '@shadow/protocol';
+import { PluginError } from '@quiai/loom-protocol';
+import type { PluginRuntimeContext } from '@quiai/loom-protocol';
 
 function terminate(child: ChildProcess): void {
   if (!child.pid) return;

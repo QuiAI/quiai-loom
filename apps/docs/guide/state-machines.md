@@ -34,4 +34,4 @@ Lint 可以针对传入文件重新运行，类型检查来自持续运行的 wa
 | 未覆盖或引擎不可用 | `not_covered`、`timeout`、`checker_exited`、`checker_unavailable`、`unverified`，或 `lintFailure` | 退出 1。先处理范围、依赖或引擎错误 |
 | daemon 离线 | stderr 的连接提示 | 退出 1。先重新连接项目 |
 
-普通 Hook 可以在工具不可用时放行，一次成功退出不能独立证明文件已检查。需要据此决定合并或交付时，使用严格模式并保存标准错误。[诊断返回协议](https://github.com/TaiAiAc/quiteer-loom/blob/main/packages/protocol/src/protocol.ts) · [覆盖周期的判断](https://github.com/TaiAiAc/quiteer-loom/blob/main/modules/plugins/frontend-diagnostics/src/fresh-cycle-gate.ts)
+普通 Hook 可以在工具不可用时放行，一次成功退出不能独立证明文件已检查。需要据此决定合并或交付时，使用严格模式并保存标准错误。[诊断返回协议](https://github.com/QuiAI/quiai-loom/blob/main/packages/protocol/src/protocol.ts) · [覆盖周期的判断](https://github.com/QuiAI/quiai-loom/blob/main/modules/plugins/frontend-diagnostics/src/fresh-cycle-gate.ts)

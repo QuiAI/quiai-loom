@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { PLUGIN_SECRET_MASK } from '@shadow/protocol';
+import { PLUGIN_SECRET_MASK } from '@quiai/loom-protocol';
 import { parsePluginArgs } from '../../../toolchain/src/cli/plugin-cli.js';
 import { PluginMarket } from '../../../toolchain/src/plugins/market.js';
 import { ShadowWorkspace } from '../../../toolchain/src/workspace/shadow-workspace.js';

@@ -7,7 +7,7 @@ case "$TAURI_TARGET_TRIPLE" in
   *) exit 1 ;;
 esac
 version=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
-name="Quiteer Loom.app"
+name="QuiAI Loom.app"
 bundle="target/$TAURI_TARGET_TRIPLE/release/bundle/macos"
 app="$bundle/$name"
 test -f "$app/Contents/Info.plist"
@@ -68,6 +68,6 @@ tar -czf "dist-macos/Quiteer.Loom_${arch}.app.tar.gz" -C "$bundle" "$name"
 ditto "$app" "$tmp/image/$name"
 ln -s /Applications "$tmp/image/Applications"
 dmg="dist-macos/Quiteer.Loom_${version}_${arch}.dmg"
-hdiutil create -volname "Quiteer Loom" -srcfolder "$tmp/image" -format UDZO "$dmg"
+hdiutil create -volname "QuiAI Loom" -srcfolder "$tmp/image" -format UDZO "$dmg"
 hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
 verify "$mount/$name"

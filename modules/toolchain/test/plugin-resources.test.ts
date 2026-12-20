@@ -9,7 +9,7 @@ import { downloadParts, extractBundle, resourceManager, type ResourceProgress, t
 
 const id = 'context7';
 const target = 'win32-x64';
-const origin = 'https://github.com/TaiAiAc/quiteer-loom-assets/releases/';
+const origin = 'https://github.com/QuiAI/quiai-loom-assets/releases/';
 const pkg = 'node_modules/@upstash/context7-mcp/';
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
 const key = publicKey.export({ format: 'der', type: 'spki' });

@@ -1,4 +1,4 @@
-import type { PluginRuntimeContext } from '@shadow/protocol';
+import type { PluginRuntimeContext } from '@quiai/loom-protocol';
 import { loadLanhuAdapter } from '../plugins/adapters.js';
 import type { LanhuCatalogPage, LanhuCapture } from './lanhu-policy.js';
 import type { LanhuPage } from './lanhu-reader.js';

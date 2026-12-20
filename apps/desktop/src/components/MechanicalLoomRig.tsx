@@ -1,4 +1,4 @@
-import type { ActivePluginCall } from '@shadow/protocol';
+import type { ActivePluginCall } from '@quiai/loom-protocol';
 import { useMemo } from 'react';
 import { Radio } from 'lucide-react';
 import type { TelemetryEventItem } from '@/bridge/monitor';

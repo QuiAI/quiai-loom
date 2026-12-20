@@ -9,7 +9,7 @@ import { defaultTimeoutMs, dsnStatus, redactSchema, validTimeout } from './confi
 const require = createRequire(new URL('../../../toolchain/package.json', import.meta.url));
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
-const { PluginError } = await import(pathToFileURL(require.resolve('@shadow/protocol')).href);
+const { PluginError } = await import(pathToFileURL(require.resolve('@quiai/loom-protocol')).href);
 // Resolve alongside the daemon, including when plugins are bundled as sibling resources.
 const launcher = fileURLToPath(new URL('./launch.mjs', import.meta.url));
 export const version = '2.1.0';

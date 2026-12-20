@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PluginError, type PluginListItem } from '@shadow/protocol';
+import { PluginError, type PluginListItem } from '@quiai/loom-protocol';
 import { atomicJson } from '../../runtime/operation-history.mjs';
 import { externalMcpServers } from '../cli/external-mcp.js';
 import { computeProjectHash, ShadowWorkspace } from '../workspace/shadow-workspace.js';

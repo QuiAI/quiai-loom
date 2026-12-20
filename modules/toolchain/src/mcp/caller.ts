@@ -1,4 +1,4 @@
-import type { AgentCaller } from '@shadow/protocol';
+import type { AgentCaller } from '@quiai/loom-protocol';
 
 // Only known client IDs enter telemetry. Never use the daemon's own environment
 // or a request's tool arguments to guess the client behind a plugin bridge.

@@ -46,7 +46,7 @@
 - [蓝湖原型](../plugins/lanhu)支持按来源定时拉取，默认关闭，最短间隔为 10 分钟。
 - 新增 Sentry 和 DBHub 数据页，修复飞书代理连接及 DeepSeek 外部 MCP 参数处理。
 
-升级后请从托盘退出旧版，再打开新版。[查看正式发行包](https://github.com/TaiAiAc/quiteer-loom/releases/latest)
+升级后请从托盘退出旧版，再打开新版。[查看正式发行包](https://github.com/QuiAI/quiai-loom/releases/latest)
 
 ## v0.3.9 → v0.4.0
 
@@ -55,7 +55,7 @@
 - **调整 Git 安全接入**　MCP 名称增加 `git-safety_` 前缀，CLI 短别名保留。POSIX 上相近文件名保持独立，禁用或清缓存仍保留有效租约。
 - **改进重试和诊断**　蓝湖指定页重试不会排除其他失败页。修改 Oxlint 本地继承规则后，全项目验收等待新结果。
 
-[升级和回退](../guide/migrate-040) · [桌面更新与签名](../guide/desktop-updates) · [正式发行包](https://github.com/TaiAiAc/quiteer-loom/releases)
+[升级和回退](../guide/migrate-040) · [桌面更新与签名](../guide/desktop-updates) · [正式发行包](https://github.com/QuiAI/quiai-loom/releases)
 
 ## 历史归档
 
@@ -111,18 +111,18 @@
 - Windows 精选 Skills 使用随包安装器。反重力调用在托管驾驶舱中有独立的来源统计。更新后重连 MCP，可用一次新调用核对归属。
 - 修复离线写入返回成功和新旧守护进程读取来源的兼容问题，降低飞书附件归档与桌面首屏的资源用量。
 
-安装包请从对应版本的发行页下载。[GitHub Releases](https://github.com/TaiAiAc/quiteer-loom/releases)
+安装包请从对应版本的发行页下载。[GitHub Releases](https://github.com/QuiAI/quiai-loom/releases)
 
 ## v0.3.1
 
 | 版本改动 | 用户可以怎样验收 | 变更记录 |
 | --- | --- | --- |
-| API 文档与自定义场景链接 | 在当前项目登记一个易认的别名，查接口时通过 Loom 找到它。需要登录的网页，先由用户在隔离浏览器完成登录，再核对抓到的正文 | [#53](https://github.com/TaiAiAc/quiteer-loom/pull/53) |
-| 查询时重新拉取 | 先读一次、修改远端字段，再问相同问题。查看第二次调用和字段新值。远端不可用时应明确报错。支持提交提示 Hook 的客户端能在提示阶段触发；仅支持 MCP 的客户端仍需实际调用工具 | [#56](https://github.com/TaiAiAc/quiteer-loom/pull/56) |
-| DeepSeek Harness | 用 `shadow-check setup deepseek` 生成项目启动命令，在 DSH 中调用 `mcp__loom__list_todos` 核对编号 | [#55](https://github.com/TaiAiAc/quiteer-loom/pull/55) |
-| 移除格式化能力 | 在 v0.3.1 中核对 MCP 工具列表和命令帮助；项目的格式化流程可继续使用项目自己的工具 | [#54](https://github.com/TaiAiAc/quiteer-loom/pull/54) |
-| Harness 自动接入和开关 | 打开工作台后看「接入 AI 工具」。关闭开关，在已连接的托管会话中再次列工具；重新开启，验证当前项目恢复。部分客户端首次需要重载或确认信任 | [#59](https://github.com/TaiAiAc/quiteer-loom/pull/59) |
-| 工作台更新 | 新版提示出现后可以稍后处理。点击下载并完成签名验证后，保存编辑内容，再点「重启更新」 | [#60](https://github.com/TaiAiAc/quiteer-loom/pull/60) |
+| API 文档与自定义场景链接 | 在当前项目登记一个易认的别名，查接口时通过 Loom 找到它。需要登录的网页，先由用户在隔离浏览器完成登录，再核对抓到的正文 | [#53](https://github.com/QuiAI/quiai-loom/pull/53) |
+| 查询时重新拉取 | 先读一次、修改远端字段，再问相同问题。查看第二次调用和字段新值。远端不可用时应明确报错。支持提交提示 Hook 的客户端能在提示阶段触发；仅支持 MCP 的客户端仍需实际调用工具 | [#56](https://github.com/QuiAI/quiai-loom/pull/56) |
+| DeepSeek Harness | 用 `shadow-check setup deepseek` 生成项目启动命令，在 DSH 中调用 `mcp__loom__list_todos` 核对编号 | [#55](https://github.com/QuiAI/quiai-loom/pull/55) |
+| 移除格式化能力 | 在 v0.3.1 中核对 MCP 工具列表和命令帮助；项目的格式化流程可继续使用项目自己的工具 | [#54](https://github.com/QuiAI/quiai-loom/pull/54) |
+| Harness 自动接入和开关 | 打开工作台后看「接入 AI 工具」。关闭开关，在已连接的托管会话中再次列工具；重新开启，验证当前项目恢复。部分客户端首次需要重载或确认信任 | [#59](https://github.com/QuiAI/quiai-loom/pull/59) |
+| 工作台更新 | 新版提示出现后可以稍后处理。点击下载并完成签名验证后，保存编辑内容，再点「重启更新」 | [#60](https://github.com/QuiAI/quiai-loom/pull/60) |
 
 ## 桌面更新器的状态
 

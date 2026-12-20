@@ -1,6 +1,6 @@
 # 从 v0.3.9 迁移到 v0.4.0
 
-先核对[正式发行标签](https://github.com/TaiAiAc/quiteer-loom/releases)。如果最新安装包仍为 v0.3.9，该包应按旧版入口操作。本指南按 v0.4.0 源码编写，执行前请检查实际客户端的工具列表。
+先核对[正式发行标签](https://github.com/QuiAI/quiai-loom/releases)。如果最新安装包仍为 v0.3.9，该包应按旧版入口操作。本指南按 v0.4.0 源码编写，执行前请检查实际客户端的工具列表。
 
 ## 升级前保留现场
 
@@ -49,6 +49,6 @@ git status --short
 
 ## 需要回退时
 
-保存脱敏日志和当前配置，退出相关客户端和桌面，待共享会话结束后运行 `shadow-check daemon stop --project .`。从 [v0.3.9 发布页](https://github.com/TaiAiAc/quiteer-loom/releases/tag/v0.3.9)手动安装旧版桌面与对应 CLI、运行时。还原旧版工具名与必要的客户端配置，重新连接原目录，核对在线路径、待办和有效租约。
+保存脱敏日志和当前配置，退出相关客户端和桌面，待共享会话结束后运行 `shadow-check daemon stop --project .`。从 [v0.3.9 发布页](https://github.com/QuiAI/quiai-loom/releases/tag/v0.3.9)手动安装旧版桌面与对应 CLI、运行时。还原旧版工具名与必要的客户端配置，重新连接原目录，核对在线路径、待办和有效租约。
 
 降级不会自动回滚设置或迁移后的缓存。若旧版看不到数据，先保留两份状态，再对照[文件位置](./architecture)检查路径和备份。不要把过期租约写回正在使用的工作区。

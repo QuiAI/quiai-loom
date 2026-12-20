@@ -325,7 +325,7 @@ async function main(opts, { emit, readInput, requestId, cacheBaseDir, runtime })
     return;
   }
 
-  emit(`quiteer-plugin-feishu-tables (Quiteer Loom 内置飞书插件)
+  emit(`quiteer-plugin-feishu-tables (QuiAI Loom 内置飞书插件)
 用法:
   install / qr-login / auth-status / logout  安装 CLI、绑定、查看状态或退出
   uninstall --yes                          卸载工作台或全局 npm 安装的飞书 CLI

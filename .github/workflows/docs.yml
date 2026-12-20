@@ -30,7 +30,7 @@ jobs:
           node-version: 22
       - name: Install & Build VitePress Docs
         env:
-          VITEPRESS_BASE: /quiteer-loom/
+          VITEPRESS_BASE: /quiai-loom/
         run: |
           npm install
           npm run build:docs

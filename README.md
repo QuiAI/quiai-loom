@@ -1,8 +1,8 @@
-# Quiteer Loom
+# QuiAI Loom
 
-Quiteer Loom 是按项目启用插件的本地工作台。团队在桌面整理任务和资料，Agent 通过 CLI、MCP 或 Hooks 读取同一工作区的任务、诊断与排障证据。工作树零侵入，接入时无需改业务仓库的依赖或规则。不同机器上的工作区不会自动同步。
+QuiAI Loom 是按项目启用插件的本地工作台。团队在桌面整理任务和资料，Agent 通过 CLI、MCP 或 Hooks 读取同一工作区的任务、诊断与排障证据。工作树零侵入，接入时无需改业务仓库的依赖或规则。不同机器上的工作区不会自动同步。
 
-[下载桌面版](https://github.com/TaiAiAc/quiteer-loom/releases/latest) · [使用文档](https://taiaiac.github.io/quiteer-loom/) · [按岗位上手](./apps/docs/guide/roles.md) · [反馈问题](https://github.com/TaiAiAc/quiteer-loom/issues)
+[下载桌面版](https://github.com/QuiAI/quiai-loom/releases/latest) · [使用文档](https://quiai.github.io/quiai-loom/) · [按岗位上手](./apps/docs/guide/roles.md) · [反馈问题](https://github.com/QuiAI/quiai-loom/issues)
 
 本文面向 **v0.4.1**，正式安装包以 Releases 标签为准。使用 v0.3.9 时先看[迁移指南](./apps/docs/guide/migrate-040.md)。
 
@@ -46,11 +46,11 @@ shadow-check plugin list --project . --json
 ```sh
 npm ci
 npm run build:ts
-cargo build --release -p shadow-check
+cargo build --release -p quiai-loom-check
 node scripts/prepare-sidecars.mjs --strict
 npm run dev:desktop
 ```
 
-工具链回归使用 `npm --workspace @shadow/module-toolchain test`，Rust 回归使用 `cargo test --workspace`。仅调整桌面布局时，可用 `npm run dev:ui` 在浏览器预览。需要实际 IPC、文件选择或守护进程时使用原生桌面。
+工具链回归使用 `npm --workspace @quiai/loom-toolchain test`，Rust 回归使用 `cargo test --workspace`。仅调整桌面布局时，可用 `npm run dev:ui` 在浏览器预览。需要实际 IPC、文件选择或守护进程时使用原生桌面。
 
 [协作约定](./AGENTS.md) · [IPC 协议](./docs/protocol.md) · [插件 SDK](./docs/plugin-sdk.md) · [MIT 许可证](./LICENSE)

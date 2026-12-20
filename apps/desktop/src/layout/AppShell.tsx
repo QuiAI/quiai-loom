@@ -66,7 +66,7 @@ export function AppShell() {
   }, [init]);
 
   useEffect(() => {
-    const label = daemon.status === 'ready' ? 'Quiteer Loom · 在线' : 'Quiteer Loom · 待命';
+    const label = daemon.status === 'ready' ? 'QuiAI Loom · 在线' : 'QuiAI Loom · 待命';
     void opsBridge.updateTrayStatus(label);
   }, [daemon.status]);
 
@@ -99,11 +99,11 @@ export function AppShell() {
             <div className="flex items-center gap-2">
               <img
                 src={theme === 'dark' ? '/logo-dark.svg' : '/logo-light.svg'}
-                alt="Quiteer Loom"
+                alt="QuiAI Loom"
                 className="h-7 w-7 shrink-0 rounded-lg shadow-xs"
               />
               <div className="leading-none">
-                <div className="text-[13px] font-semibold tracking-tight">Quiteer Loom</div>
+                <div className="text-[13px] font-semibold tracking-tight">QuiAI Loom</div>
                 <div className="mt-0.5 font-mono text-[9px] uppercase tracking-widest text-[var(--neon)]">
                   SHADOW STUDIO
                 </div>

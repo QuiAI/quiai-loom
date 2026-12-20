@@ -1,0 +1,10 @@
+{
+  "name": "@quiteer/docs",
+  "version": "0.5.8",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm --workspace @quiai/loom-docs run dev --",
+    "build": "npm --workspace @quiai/loom-docs run build --"
+  }
+}

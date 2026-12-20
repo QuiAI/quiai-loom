@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import lockfile from 'proper-lockfile';
 import { z } from 'zod';
-import { isPluginId, type GlobalSourcesResult, type LibrarySource } from '@shadow/protocol';
+import { isPluginId, type GlobalSourcesResult, type LibrarySource } from '@quiai/loom-protocol';
 import { atomicJson } from '../../runtime/operation-history.mjs';
 import { isGlobalServiceRoot, resolveCanonicalPath, type ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { documentUrl } from './document-reader.js';

@@ -10,7 +10,7 @@
 
 在插件详情页启用、切换图谱引擎或使用角色向导时，Loom 会自动检查当前插件的运行组件和配置。缺少必需项时，开关保持启用，详情页显示「已启用 · 未就绪」。批量启用时可在向导里逐项处理。
 
-- Context7、DBHub、Web / Electron 验收、Graphify 和 CodeGraph 缺少运行组件时，点击「一键安装运行环境」。Quiteer Pilot 提供「一键安装 qpilot」。
+- Context7、DBHub、Web / Electron 验收、Graphify 和 CodeGraph 缺少运行组件时，点击「一键安装运行环境」。QuiAI Pilot 提供「一键安装 qpilot」。
 - 飞书首次扫码登录时会安装 CLI。Flutter / Dart 需要本机 SDK，已有 SDK 时可在「插件配置」中填写路径。账号授权、数据库地址和 Sentry 配置需要单独完成。
 - 启用本身不会下载组件。安装完成后会自动复查。需要再次检查时可点「Doctor 自检」。
 

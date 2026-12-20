@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { feishuTaskMethods, type AgentCaller, type FeishuTaskOperation, type FeishuTaskResult } from '@shadow/protocol';
+import { feishuTaskMethods, type AgentCaller, type FeishuTaskOperation, type FeishuTaskResult } from '@quiai/loom-protocol';
 import { IpcClient } from '../ipc/client.js';
 import { FEISHU_TASK_TIMEOUT_MS, feishuTaskFailure, runDesktopFeishuTasks, taskSettings } from '../tools/feishu-tasks.js';
 import { ShadowWorkspace } from '../workspace/shadow-workspace.js';

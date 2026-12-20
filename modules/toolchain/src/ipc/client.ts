@@ -9,7 +9,7 @@ import type {
   IpcResponse,
   TriggerLintParams,
   TriggerLintResult,
-} from '@shadow/protocol';
+} from '@quiai/loom-protocol';
 
 export class IpcMethodNotFound extends Error {}
 

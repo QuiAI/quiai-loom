@@ -1,4 +1,4 @@
-import type { LibrarySource } from '@shadow/protocol';
+import type { LibrarySource } from '@quiai/loom-protocol';
 import { invoke } from '@tauri-apps/api/core';
 
 export type WorkspaceSourceKind = 'lanhu' | 'feishu-table' | 'mastergo' | 'api-doc' | 'scenario' | 'custom';

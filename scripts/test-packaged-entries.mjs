@@ -13,7 +13,7 @@ if (!process.argv[2]) throw new Error('Usage: node scripts/test-packaged-entries
 
 const image = path.resolve(process.argv[2]);
 const cli = path.join(image, 'usr/bin/shadow-check');
-const dist = path.join(image, 'usr/lib/Quiteer Loom/resources/toolchain/dist');
+const dist = path.join(image, 'usr/lib/QuiAI Loom/resources/toolchain/dist');
 const temp = await mkdtemp(path.join(os.tmpdir(), 'loom-pkg-'));
 const project = path.join(temp, 'project');
 const home = path.join(temp, 'home');

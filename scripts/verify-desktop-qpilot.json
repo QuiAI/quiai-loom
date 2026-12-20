@@ -1,7 +1,7 @@
 [
   {
     "action": "assertText",
-    "text": "Quiteer Loom"
+    "text": "QuiAI Loom"
   },
   {
     "action": "assertText",
@@ -38,13 +38,13 @@
   },
   {
     "action": "assertText",
-    "text": "Quiteer Pilot"
+    "text": "QuiAI Pilot"
   },
   {
     "action": "click",
     "locator": {
       "role": "link",
-      "name": "Quiteer Pilot (qpilot)"
+      "name": "QuiAI Pilot (qpilot)"
     }
   },
   {

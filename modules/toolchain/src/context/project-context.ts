@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ProjectContextSummary } from '@shadow/protocol';
+import type { ProjectContextSummary } from '@quiai/loom-protocol';
 import { detectHostTsconfig, parseJsonc } from '../../runtime/host-tsconfig.mjs';
 
 const KEY_PACKAGES = [

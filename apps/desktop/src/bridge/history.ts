@@ -33,7 +33,7 @@ export interface RestorePreviewResult {
 
 function ensureDesktop() {
   if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
-    throw new Error('请在 Quiteer Loom 桌面端查看本机操作记录。');
+    throw new Error('请在 QuiAI Loom 桌面端查看本机操作记录。');
   }
 }
 

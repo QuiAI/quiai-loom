@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { feishuTaskMethods, feishuTaskTool } from '@shadow/protocol';
+import { feishuTaskMethods, feishuTaskTool } from '@quiai/loom-protocol';
 import path from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';

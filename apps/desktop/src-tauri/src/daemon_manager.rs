@@ -213,7 +213,7 @@ fn bundled_daemon_cli_candidates(exe_dir: &Path) -> Vec<PathBuf> {
         exe_dir.join("../Resources").join(BUNDLED_DAEMON_CLI_FLAT),
     ];
     // Linux AppImage / deb / rpm: ${exe_dir}/../lib/<Product Name>/resources/...
-    // Product names may contain spaces (e.g. "Quiteer Loom"); scan lib/* instead of hardcoding.
+    // Product names may contain spaces (e.g. "QuiAI Loom"); scan lib/* instead of hardcoding.
     if let Some(install_prefix) = exe_dir.parent() {
         let lib_dir = install_prefix.join("lib");
         candidates.push(lib_dir.join(BUNDLED_DAEMON_CLI));
@@ -546,7 +546,7 @@ mod tests {
         let script = tmp
             .join("usr")
             .join("lib")
-            .join("Quiteer Loom")
+            .join("QuiAI Loom")
             .join(BUNDLED_DAEMON_CLI);
         fs::create_dir_all(&exe_dir).unwrap();
         fs::create_dir_all(script.parent().unwrap()).unwrap();

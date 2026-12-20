@@ -8,7 +8,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { LibrarySource, LibrarySourceOptions } from '@shadow/protocol';
+import type { LibrarySource, LibrarySourceOptions } from '@quiai/loom-protocol';
 import { createShadowMcpServer } from '../src/mcp/server.js';
 import { PluginMarket } from '../src/plugins/market.js';
 import { saveLanhuCatalog } from '../src/tools/lanhu-policy.js';

@@ -73,7 +73,7 @@ function isTauri(): boolean {
 
 function ensureDesktop(feature: string) {
   if (!isTauri()) {
-    throw new Error(`请在 Quiteer Loom 桌面端使用「${feature}」。`);
+    throw new Error(`请在 QuiAI Loom 桌面端使用「${feature}」。`);
   }
 }
 

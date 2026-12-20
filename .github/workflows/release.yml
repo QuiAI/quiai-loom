@@ -1,4 +1,4 @@
-name: Release Quiteer Loom
+name: Release QuiAI Loom
 
 on:
   push:
@@ -83,7 +83,7 @@ jobs:
         run: |
           npm install
           npm run build:ts
-          cargo build --release -p shadow-check --target ${{ matrix.target }}
+          cargo build --release -p quiai-loom-check --target ${{ matrix.target }}
           node scripts/prepare-sidecars.mjs --strict
       - name: Check all bundled plugin doctors, recovery and optional tools
         run: node scripts/test-packaged-plugins.mjs
@@ -117,7 +117,7 @@ jobs:
           LOOM_UPDATER_PUBLIC_KEY: ${{ vars.LOOM_UPDATER_PUBLIC_KEY }}
           QUITEER_FEISHU_APP_ID: ${{ secrets.QUITEER_FEISHU_APP_ID }}
           QUITEER_FEISHU_APP_SECRET: ${{ secrets.QUITEER_FEISHU_APP_SECRET }}
-        run: npm --workspace @shadow/desktop run tauri:build -- ${{ matrix.tauri_args }} --bundles app
+        run: npm --workspace @quiai/loom-desktop run tauri:build -- ${{ matrix.tauri_args }} --bundles app
       - name: Sign, notarize if configured, and verify app before and inside DMG
         if: runner.os == 'macOS'
         env:
@@ -131,7 +131,7 @@ jobs:
           bash scripts/package-macos.sh
           # Verify the updater archive independently after compression.
           tar -xzf dist-macos/*.app.tar.gz -C "$RUNNER_TEMP"
-          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/Quiteer Loom.app"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/QuiAI Loom.app"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'macOS'
         with:
@@ -166,15 +166,15 @@ jobs:
           projectPath: apps/desktop
           args: ${{ matrix.tauri_args }}
           tagName: v__VERSION__
-          releaseName: 'Quiteer Loom v__VERSION__'
+          releaseName: 'QuiAI Loom v__VERSION__'
           releaseBody: |
-            ## Quiteer Loom v__VERSION__
+            ## QuiAI Loom v__VERSION__
             - **桌面端安装包**：直接下载下方对应平台的 `.dmg`（macOS ARM64/Intel）、`.msi`/`.exe`（Windows）或 `.AppImage`/`.deb`（Linux），已随包内置 `shadow-check`、守护进程、`oxlint` 与飞书扫码模块。
             - ${{ needs.version.outputs.macos_note }}
             - **一键安装 CLI**：
-              - macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/TaiAiAc/quiteer-loom/main/scripts/install-cli.sh | bash`
-              - Windows PowerShell: `irm https://raw.githubusercontent.com/TaiAiAc/quiteer-loom/main/scripts/install-cli.ps1 | iex`
-            - **官方文档**：https://taiaiac.github.io/quiteer-loom/
+              - macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/QuiAI/quiai-loom/main/scripts/install-cli.sh | bash`
+              - Windows PowerShell: `irm https://raw.githubusercontent.com/QuiAI/quiai-loom/main/scripts/install-cli.ps1 | iex`
+            - **官方文档**：https://quiai.github.io/quiai-loom/
           releaseDraft: true
           prerelease: false
 
@@ -210,7 +210,7 @@ jobs:
           cp "../docs/releases/$GITHUB_REF_NAME.md" "$notes"
           printf '\n%s\n' "$MACOS_NOTE" >> "$notes"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --latest=false \
-            --title "Quiteer Loom $GITHUB_REF_NAME" --notes-file "$notes" ./*
+            --title "QuiAI Loom $GITHUB_REF_NAME" --notes-file "$notes" ./*
       - name: Upload verified macOS packages and CLI archives
         if: needs.version.outputs.rc == 'false'
         env:

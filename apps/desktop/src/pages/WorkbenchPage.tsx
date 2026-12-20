@@ -131,7 +131,7 @@ export function WorkbenchPage() {
               ACTIVE WORKSPACE
             </div>
             <h1 className="mt-2 text-xl font-semibold tracking-tight">
-              {workspaceName || 'Quiteer Loom 工作台'}
+              {workspaceName || 'QuiAI Loom 工作台'}
             </h1>
             <p className="mt-0.5 font-mono text-[11px] text-[var(--fg-muted)]">
               {projectRoot || '请在左侧选择或添加本地工作区目录'}

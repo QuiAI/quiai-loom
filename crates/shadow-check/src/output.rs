@@ -92,7 +92,7 @@ pub(crate) fn handle_unreachable(strict: bool, err: &str) -> ExitCode {
         eprintln!("[shadow-check] Daemon unavailable: {}", err);
         ExitCode::from(1)
     } else {
-        eprintln!("[shadow-check] Daemon offline — skipped diagnostics (run `shadow-check daemon start` or open Quiteer Loom)");
+        eprintln!("[shadow-check] Daemon offline — skipped diagnostics (run `shadow-check daemon start` or open QuiAI Loom)");
         ExitCode::SUCCESS
     }
 }

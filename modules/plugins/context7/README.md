@@ -2,9 +2,9 @@
 
 先在「插件市场 → Context7 依赖文档」启用插件。体检会检查 Node.js 20.18.1 或更新版本和本机 `context7-mcp`。若本机缺少兼容安装，可在插件详情点击「一键安装运行环境」，或运行 `shadow-check plugin resources install context7 --json`。各工作区共享运行组件，密钥按配置范围保存。
 
-`CONTEXT7_API_KEY` 可选。网桥优先读取 Quiteer Loom 保存的项目插件配置，否则沿用同名环境变量。插件市场在配置响应中显示掩码，体检只显示是否设置。
+`CONTEXT7_API_KEY` 可选。网桥优先读取 QuiAI Loom 保存的项目插件配置，否则沿用同名环境变量。插件市场在配置响应中显示掩码，体检只显示是否设置。
 
-从 Quiteer Loom 源码仓库运行以下命令。网桥需要先完成 `npm run build:ts` 并为目标项目启用 Context7。
+从 QuiAI Loom 源码仓库运行以下命令。网桥需要先完成 `npm run build:ts` 并为目标项目启用 Context7。
 
 ```sh
 node modules/plugins/context7/src/cli.mjs scan --project <项目目录>

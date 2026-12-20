@@ -32,7 +32,7 @@ jobs:
         run: |
           npm ci
           npm run build:ts
-          cargo build --release -p shadow-check --target "$TAURI_TARGET_TRIPLE"
+          cargo build --release -p quiai-loom-check --target "$TAURI_TARGET_TRIPLE"
           node scripts/prepare-sidecars.mjs --strict
-          npm --workspace @shadow/desktop run tauri:build -- --target "$TAURI_TARGET_TRIPLE" --bundles app
+          npm --workspace @quiai/loom-desktop run tauri:build -- --target "$TAURI_TARGET_TRIPLE" --bundles app
           bash scripts/package-macos.sh

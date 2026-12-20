@@ -1,8 +1,8 @@
-# 一键安装 Quiteer Loom 的 Rust 原生 shadow-check CLI（Windows PowerShell）
+# 一键安装 QuiAI Loom 的 Rust 原生 shadow-check CLI（Windows PowerShell）
 # 支持环境变量：$env:SHADOW_AUTO_SETUP="1" 安装后自动配置本机 AI 工具；$env:SHADOW_AUTO_UI="1" 自动拉起界面
 
 $ErrorActionPreference = "Stop"
-$Repo = if ($env:SHADOW_REPO) { $env:SHADOW_REPO } else { "TaiAiAc/quiteer-loom" }
+$Repo = if ($env:SHADOW_REPO) { $env:SHADOW_REPO } else { "QuiAI/quiai-loom" }
 $InstallDir = if ($env:SHADOW_INSTALL_DIR) { $env:SHADOW_INSTALL_DIR } else { Join-Path $HOME ".quiteer-loom\bin" }
 $Asset = "shadow-check-windows-x64.zip"
 $Url = "https://github.com/$Repo/releases/latest/download/$Asset"

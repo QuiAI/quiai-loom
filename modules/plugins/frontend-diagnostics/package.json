@@ -1,5 +1,5 @@
 {
-  "name": "@shadow/plugin-frontend-diagnostics",
+  "name": "@quiai/loom-plugin-frontend-diagnostics",
   "version": "0.5.0",
   "private": true,
   "type": "module"

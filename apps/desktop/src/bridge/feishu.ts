@@ -73,7 +73,7 @@ async function feishuTableCall(
   confirmed = false,
   projectRoot?: string,
 ): Promise<string> {
-  if (!isTauri()) throw new Error('请在 Quiteer Loom 桌面端打开飞书表格。');
+  if (!isTauri()) throw new Error('请在 QuiAI Loom 桌面端打开飞书表格。');
   return invoke<string>('feishu_table', {
     action,
     url,
@@ -86,7 +86,7 @@ async function feishuTableCall(
 export const feishuBridge = {
   async getSessionStatus(): Promise<FeishuSessionState> {
     if (!isTauri()) {
-      return { loggedIn: false, error: '请在 Quiteer Loom 桌面端管理飞书连接。' };
+      return { loggedIn: false, error: '请在 QuiAI Loom 桌面端管理飞书连接。' };
     }
     try {
       const parsed = JSON.parse(await invoke<string>('get_feishu_session_status'));

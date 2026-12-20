@@ -1,5 +1,5 @@
 {
-  "name": "@shadow/protocol",
+  "name": "@quiai/loom-protocol",
   "version": "0.5.8",
   "type": "module",
   "main": "./dist/index.js",

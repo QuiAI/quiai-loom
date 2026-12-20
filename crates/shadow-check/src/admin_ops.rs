@@ -119,14 +119,11 @@ pub fn resolve_toolchain_script(rel_path: &str) -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        candidates.push(
-            PathBuf::from("/Applications/Quiteer Loom.app/Contents/Resources/resources/toolchain")
-                .join(rel_path),
-        );
-        candidates.push(
-            PathBuf::from("/Applications/Quiteer Loom.app/Contents/Resources/toolchain")
-                .join(rel_path),
-        );
+        for app in ["QuiAI Loom", "Quiteer Loom"] {
+            let resources = PathBuf::from(format!("/Applications/{app}.app/Contents/Resources"));
+            candidates.push(resources.join("resources/toolchain").join(rel_path));
+            candidates.push(resources.join("toolchain").join(rel_path));
+        }
     }
     if let Ok(mut cur) = env::current_dir() {
         for _ in 0..5 {
@@ -236,7 +233,7 @@ pub fn ensure_daemon_with_cache(project_root: &str, cache: Option<&str>) -> bool
     false
 }
 
-const GOLDEN_RULES_MD: &str = "# Quiteer Loom 全局协作协议
+const GOLDEN_RULES_MD: &str = "# QuiAI Loom 全局协作协议
 - 查询项目链接：每次相关提问或追问都调用 pull_source 或 shadow-check pull，引用当次结果。拉取失败时说明原因，历史包仅供人工查档。
 - 查栈：开局优先跑 `shadow-check context`（或 MCP `get_project_context`），读目录/图谱用 MCP `get_repo_map`，读文件骨架用 `read_code_skeleton`，动公共模块前用 `get_file_impact`（或 `shadow-check map` / `skim` / `impact`）。
 - 工程门禁：改动后必须通过 MCP `trigger_lint` / `get_diagnostics`（或 `shadow-check --fresh`）校验；GUI 验收用 `qpilot`，Web/Electron 验收用 `shadow-check plugin run web-electron-verify`，不得跳过门禁。
@@ -657,7 +654,7 @@ args = [{}"--project", {}, "--agent", "codex"{}]
             launch
         );
     } else {
-        println!("[Quiteer Loom Setup] Configured {} AI tool(s) for project {} (0 host-repo intrusion, .bak backups saved):", agents.len(), project_root);
+        println!("[QuiAI Loom Setup] Configured {} AI tool(s) for project {} (0 host-repo intrusion, .bak backups saved):", agents.len(), project_root);
         if let Some(cmd) = dsh_launch {
             println!("{}", cmd);
         }
@@ -781,18 +778,21 @@ pub fn run_ui(project: Option<&str>, args: &[String]) -> Result<(), String> {
     #[cfg(windows)]
     for var in ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"] {
         if let Some(dir) = env::var_os(var) {
+            dirs.push(PathBuf::from(&dir).join("QuiAI Loom"));
             dirs.push(PathBuf::from(dir).join("Quiteer Loom"));
         }
     }
     #[cfg(target_os = "macos")]
     dirs.push(PathBuf::from(
-        "/Applications/Quiteer Loom.app/Contents/MacOS",
+        "/Applications/QuiAI Loom.app/Contents/MacOS",
     ));
+    #[cfg(target_os = "macos")]
+    dirs.push(PathBuf::from("/Applications/Quiteer Loom.app/Contents/MacOS"));
     if let Some(path) = env::var_os("PATH") {
         dirs.extend(env::split_paths(&path));
     }
 
-    let names = ["quiteer-desktop", "quiteer-loom", "Quiteer Loom"];
+    let names = ["quiteer-desktop", "quiteer-loom", "Quiteer Loom", "quiai-loom", "QuiAI Loom"];
     let bin = dirs
         .iter()
         .flat_map(|dir| {
@@ -801,7 +801,7 @@ pub fn run_ui(project: Option<&str>, args: &[String]) -> Result<(), String> {
                 .map(move |name| dir.join(format!("{}{}", name, env::consts::EXE_SUFFIX)))
         })
         .find(|p| p.is_file())
-        .ok_or("未找到 Quiteer Loom 桌面程序，请先安装桌面工作台。")?;
+        .ok_or("未找到 QuiAI Loom 桌面程序，请先安装桌面工作台。")?;
     let mut cmd = Command::new(&bin);
     if let Some(module) = module {
         cmd.args(["--module", module]);
@@ -817,7 +817,7 @@ pub fn run_ui(project: Option<&str>, args: &[String]) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|err| format!("打开主工作台失败: {}", err))?;
-    println!("OK: opened Quiteer Loom ({})", bin.display());
+    println!("OK: opened QuiAI Loom ({})", bin.display());
     Ok(())
 }
 
@@ -889,7 +889,7 @@ pub fn run_doctor(
             has_electron
         );
     } else {
-        println!("[Quiteer Loom Doctor]");
+        println!("[QuiAI Loom Doctor]");
         println!("  ✓ Rust shadow-check CLI : ready");
         println!(
             "    shadow-daemon runtime : {}",
@@ -968,7 +968,7 @@ pub fn run_skills(project_root: &str, args: &[String]) -> Result<(), String> {
             println!("{}", skills::list_curated(project_root, &args[1])?);
         }
         "list" if args.len() <= 1 => {
-            println!("[Quiteer Loom Curated Skills Whitelist]");
+            println!("[QuiAI Loom Curated Skills Whitelist]");
             for &(id, src, _) in skills::CATALOG {
                 println!("  • {id:<25} {src}");
             }
@@ -999,7 +999,7 @@ pub fn run_skills(project_root: &str, args: &[String]) -> Result<(), String> {
             };
             let runtime = if source == skills::BUILTIN { None } else {
                 let daemon = resolve_toolchain_script("dist/cli/daemon-cli.js")
-                    .ok_or("未找到工具链，请重新安装完整的 Quiteer Loom。")?;
+                    .ok_or("未找到工具链，请重新安装完整的 QuiAI Loom。")?;
                 let node = runtime_node(&daemon)?;
                 Some((daemon, node))
             };

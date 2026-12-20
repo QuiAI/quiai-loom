@@ -1,4 +1,4 @@
-import type { PluginDoctorCheck } from '@shadow/protocol';
+import type { PluginDoctorCheck } from '@quiai/loom-protocol';
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import { create } from 'zustand';

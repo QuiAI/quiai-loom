@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { EngineState, PluginDoctorCheck, TriggerLintResult, TypecheckFreshness } from '@shadow/protocol';
+import type { EngineState, PluginDoctorCheck, TriggerLintResult, TypecheckFreshness } from '@quiai/loom-protocol';
 import type { DiagnosticSink, DiagnosticsWorkspace } from './host.js';
 import { ensureShadowOxlintConfig, hostOxlintRevision } from './oxlint-migrator.js';
 import { DEFAULT_FRESH_WAIT_TIMEOUT_MS } from './fresh-cycle-gate.js';

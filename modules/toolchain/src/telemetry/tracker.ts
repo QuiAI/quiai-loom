@@ -6,7 +6,7 @@ import type {
   LoopAlert,
   TelemetrySnapshot,
   UnifiedDiagnostic,
-} from '@shadow/protocol';
+} from '@quiai/loom-protocol';
 
 const MAX_EVENTS = 150;
 const MAX_CONVERGENCE_POINTS = 24;

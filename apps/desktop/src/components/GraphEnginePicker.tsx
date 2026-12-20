@@ -1,4 +1,4 @@
-import type { PluginDoctorResult } from '@shadow/protocol';
+import type { PluginDoctorResult } from '@quiai/loom-protocol';
 import { useState } from 'react';
 import { pluginsBridge } from '@/bridge/plugins';
 import { PluginIcon } from '@/components/PluginIcon';

@@ -103,7 +103,7 @@ fn hide_main_to_tray(window: tauri::WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 fn update_tray_status(app: AppHandle, status_text: String) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some(&format!("Quiteer Loom — {}", status_text)));
+        let _ = tray.set_tooltip(Some(&format!("QuiAI Loom — {}", status_text)));
     }
 }
 
@@ -165,7 +165,7 @@ async fn start_daemon(
     if explicit && res.contains("\"started\":true") {
         push_os_notification(
             &app,
-            "Quiteer Loom 守护进程已启动",
+            "QuiAI Loom 守护进程已启动",
             "守护进程已启动，检查进度请查看诊断页。",
         );
     }
@@ -1183,7 +1183,7 @@ pub fn run() {
             let header = MenuItem::with_id(
                 app,
                 "header",
-                "Quiteer Loom · 后台守护中",
+                "QuiAI Loom · 后台守护中",
                 false,
                 None::<&str>,
             )?;
@@ -1204,7 +1204,7 @@ pub fn run() {
             let setup_i =
                 MenuItem::with_id(app, "open-setup", "一键接入 AI 工具", true, None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
-            let quit_i = MenuItem::with_id(app, "quit", "退出 Quiteer Loom", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", "退出 QuiAI Loom", true, None::<&str>)?;
 
             let menu = Menu::with_items(
                 app,
@@ -1215,7 +1215,7 @@ pub fn run() {
             )?;
 
             let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
-                .tooltip("Quiteer Loom — AI 影子工具链运行中")
+                .tooltip("QuiAI Loom — AI 影子工具链运行中")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {
@@ -1369,7 +1369,7 @@ pub fn run() {
             db_get_stats
         ])
         .build(context)
-        .expect("error while building Quiteer Loom")
+        .expect("error while building QuiAI Loom")
         .run(|app, event| {
             #[cfg(windows)]
             webview_recovery::on_event(app, event);

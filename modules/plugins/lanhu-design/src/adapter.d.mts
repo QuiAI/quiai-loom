@@ -1,4 +1,4 @@
-import type { PluginDoctorCheck, PluginRuntimeContext } from '@shadow/protocol';
+import type { PluginDoctorCheck, PluginRuntimeContext } from '@quiai/loom-protocol';
 import type { BrowserContext } from 'playwright-core';
 
 export function applyLanhuCredentials(context: BrowserContext, url: URL, ctx: PluginRuntimeContext): Promise<void>;

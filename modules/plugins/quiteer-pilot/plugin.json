@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "id": "quiteer-pilot",
-  "name": "Quiteer Pilot (qpilot)",
+  "name": "QuiAI Pilot (qpilot)",
   "version": "0.5.0",
   "description": "纯 Rust 单二进制原生 CDP 验收引擎：支持 repl 长连接（6.6ms/步）、Shadow DOM / 同源 iframe 穿透与 qpilot.event.v1 卫星事件总线。",
   "category": "dev-diagnostics",

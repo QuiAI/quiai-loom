@@ -2,7 +2,7 @@ import type {
   ShadowModuleHealth,
   ShadowModuleInstance,
   ShadowModuleManifest,
-} from '@shadow/protocol';
+} from '@quiai/loom-protocol';
 import { ShadowToolchainDaemon, type DaemonOptions } from './daemon/daemon.js';
 
 export const TOOLCHAIN_MODULE_MANIFEST: ShadowModuleManifest = {
@@ -24,7 +24,7 @@ export const TOOLCHAIN_MODULE_MANIFEST: ShadowModuleManifest = {
 };
 
 /**
- * 将 ShadowToolchainDaemon 封装为符合 Quiteer Loom 统一契约的第一个标准模块。
+ * 将 ShadowToolchainDaemon 封装为符合 QuiAI Loom 统一契约的第一个标准模块。
  */
 export class ToolchainModule implements ShadowModuleInstance {
   public readonly manifest = TOOLCHAIN_MODULE_MANIFEST;

@@ -1,5 +1,5 @@
 {
-  "name": "@shadow/plugin-git-safety",
+  "name": "@quiai/loom-plugin-git-safety",
   "version": "0.5.0",
   "private": true,
   "type": "module"

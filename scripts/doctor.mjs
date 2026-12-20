@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Quiteer Loom 一键冒烟自检脚本（npm run doctor）
+ * QuiAI Loom 一键冒烟自检脚本（npm run doctor）
  * 用于周一首次本地构建后快速验证全链路环境、Rust CLI、工具链产物与运行前提。
  */
 import { execFileSync } from 'node:child_process';
@@ -56,7 +56,7 @@ check('Rust shadow-check 二进制与 map 子命令', () => {
     path.join(rootDir, 'target/debug', `shadow-check${ext}`),
   ];
   const bin = candidates.find((p) => fs.existsSync(p));
-  if (!bin) throw new Error('未找到编译后的 shadow-check，请运行 cargo build --release -p shadow-check');
+  if (!bin) throw new Error('未找到编译后的 shadow-check，请运行 cargo build --release -p quiai-loom-check');
   const out = execFileSync(bin, ['map', '--budget', '300', '--project', rootDir], {
     encoding: 'utf8',
     timeout: 5000,

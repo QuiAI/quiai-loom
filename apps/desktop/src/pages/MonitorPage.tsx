@@ -1,4 +1,4 @@
-import type { ActivePluginCall } from '@shadow/protocol';
+import type { ActivePluginCall } from '@quiai/loom-protocol';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, LockOpen, Play, Radio, RefreshCw, Search, ShieldCheck, Square } from 'lucide-react';
 import { toast } from 'sonner';
@@ -321,7 +321,7 @@ function WorkspaceMonitor() {
         </Card>
       )}
 
-      {/* Tier 1.6: Fault-Isolated Quiteer Pilot Live Verification Micro-Scene */}
+      {/* Tier 1.6: Fault-Isolated QuiAI Pilot Live Verification Micro-Scene */}
       <QpilotEventsCard
         projectRoot={projectRoot}
         enabled={pluginList.some((p) => p.id === 'quiteer-pilot' && p.enabled)}

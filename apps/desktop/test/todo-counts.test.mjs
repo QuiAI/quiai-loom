@@ -1,4 +1,4 @@
-// Run from the repository root after building @shadow/desktop.
+// Run from the repository root after building @quiai/loom-desktop.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chromium } from 'playwright-core';

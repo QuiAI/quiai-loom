@@ -1,8 +1,8 @@
 [package]
-name = "loom-plugin-port-radar"
+name = "quiai-loom-plugin-port-radar"
 version = "0.5.8"
 edition = "2021"
 publish = false
 
 [dependencies]
-shadow-core = { path = "../../crates/shadow-core" }
+shadow-core = { package = "quiai-loom-core", path = "../../crates/shadow-core" }

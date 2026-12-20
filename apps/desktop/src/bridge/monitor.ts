@@ -1,4 +1,4 @@
-import type { ActivePluginCall, ActivityEvent } from '@shadow/protocol';
+import type { ActivePluginCall, ActivityEvent } from '@quiai/loom-protocol';
 import { invoke } from '@tauri-apps/api/core';
 
 export interface DiagnosticItem {

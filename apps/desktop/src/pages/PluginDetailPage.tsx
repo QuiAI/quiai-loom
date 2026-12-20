@@ -1,4 +1,4 @@
-import type { PluginDoctorCheck, PluginDoctorResult } from '@shadow/protocol';
+import type { PluginDoctorCheck, PluginDoctorResult } from '@quiai/loom-protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {

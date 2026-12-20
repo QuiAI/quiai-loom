@@ -34,15 +34,15 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
           npm ci
           npm run build:ts
-          cargo build --release -p shadow-check
+          cargo build --release -p quiai-loom-check
           node scripts/prepare-sidecars.mjs --strict
           python scripts/test-packaged-skills.py
-          npm --workspace @shadow/desktop run build
+          npm --workspace @quiai/loom-desktop run build
           CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace
           node scripts/package-cli.mjs
           sh scripts/test-cli-reinstall.sh dist-cli/shadow-check-linux-x64.tar.gz
       - name: Build AppImage
-        run: npm --workspace @shadow/desktop run tauri -- build --bundles appimage
+        run: npm --workspace @quiai/loom-desktop run tauri -- build --bundles appimage
       - name: Launch AppImage on Debian 13
         run: |
           docker run --rm -v "$PWD/target/release/bundle/appimage:/packages:ro" -v "$PWD/scripts/check-appimage.sh:/check.sh:ro" debian:13 bash -ec '
@@ -65,6 +65,6 @@ jobs:
         run: |
           npm ci
           npm run build:ts
-          cargo build --release -p shadow-check
+          cargo build --release -p quiai-loom-check
           node scripts/prepare-sidecars.mjs --strict
           python scripts/test-packaged-skills.py

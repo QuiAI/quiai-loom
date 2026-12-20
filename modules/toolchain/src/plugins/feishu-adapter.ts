@@ -1,4 +1,4 @@
-import type { PluginDoctorCheck, PluginRuntimeContext } from '@shadow/protocol';
+import type { PluginDoctorCheck, PluginRuntimeContext } from '@quiai/loom-protocol';
 import type { TaskRequest } from '../tools/feishu-tasks.js';
 import { loadPluginModule } from './adapters.js';
 

@@ -9,7 +9,7 @@ import { nodeRecipe, prepareNodeRuntime, verifyNodeRuntime } from './node-resour
 import { graphRecipe, prepareGraphRuntime, verifyGraphRuntime } from './graph-resources.mjs';
 import { installedResource, platformKey, readPointer, resourceBase, resourceIds, validDigest } from './plugin-resources.mjs';
 
-const origin = 'https://github.com/TaiAiAc/quiteer-loom-assets/releases/';
+const origin = 'https://github.com/QuiAI/quiai-loom-assets/releases/';
 const publicKey = Buffer.from('MCowBQYDK2VwAyEAYt+VA3CxHre5y2WCCnQxMnkrCpFyaw88MNCz+5no/DM=', 'base64');
 const MiB = 1024 ** 2;
 const maxIndex = 12 * MiB;

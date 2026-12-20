@@ -395,7 +395,7 @@ pub fn pick_workspace_directory(initial_dir: Option<&str>) -> Result<String, Str
     let output = Command::new("osascript")
         .args([
             "-e",
-            "POSIX path of (choose folder with prompt \"选择 Quiteer Loom 托管工作区目录\")",
+            "POSIX path of (choose folder with prompt \"选择 QuiAI Loom 托管工作区目录\")",
         ])
         .output()
         .map_err(|e| format!("无法打开 macOS 目录选择器: {}", e))?;
@@ -405,7 +405,7 @@ pub fn pick_workspace_directory(initial_dir: Option<&str>) -> Result<String, Str
         .args([
             "-NoProfile",
             "-Command",
-            "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = '选择 Quiteer Loom 托管工作区目录'; if ($f.ShowDialog() -eq 'OK') { Write-Output $f.SelectedPath }",
+            "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = '选择 QuiAI Loom 托管工作区目录'; if ($f.ShowDialog() -eq 'OK') { Write-Output $f.SelectedPath }",
         ])
         .output()
         .map_err(|e| format!("无法打开 Windows 目录选择器: {}", e))?;
@@ -778,7 +778,7 @@ mod workspace_tests {
 
         let linux_exe_dir = tmp.join("linux/usr/bin");
         let linux_cli = tmp
-            .join("linux/usr/lib/Quiteer Loom/resources")
+            .join("linux/usr/lib/QuiAI Loom/resources")
             .join("toolchain/dist/cli/daemon-cli.js");
         fs::create_dir_all(&linux_exe_dir).unwrap();
         fs::create_dir_all(linux_cli.parent().unwrap()).unwrap();

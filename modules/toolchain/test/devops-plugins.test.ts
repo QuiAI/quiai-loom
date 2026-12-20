@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import type { PluginListItem, PluginRuntimeState, TelemetrySnapshot } from '@shadow/protocol';
+import type { PluginListItem, PluginRuntimeState, TelemetrySnapshot } from '@quiai/loom-protocol';
 import {
   acquireFileLocks, checkFileLockConflicts, releaseFileLocksDetailed,
 } from '../../../plugins/git-safety/src/file-locks.js';

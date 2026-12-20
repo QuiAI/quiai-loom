@@ -4,8 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   globalPluginMode, isPluginId, parseLoomPluginManifest, PluginDoctorError, PluginError, PluginRuntimeManager,
-} from '@shadow/protocol';
-import type { PluginCommandName, PluginCommandResult, PluginDoctorCheck, PluginDoctorResult, PluginInvocation, PluginRuntimeAdapter, PluginRuntimeContext } from '@shadow/protocol';
+} from '@quiai/loom-protocol';
+import type { PluginCommandName, PluginCommandResult, PluginDoctorCheck, PluginDoctorResult, PluginInvocation, PluginRuntimeAdapter, PluginRuntimeContext } from '@quiai/loom-protocol';
 import { migrateFeishuCache } from '../../runtime/task-archive-paths.mjs';
 import type { ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { doctorFeishu, FEISHU_MANIFEST, FEISHU_PLUGIN_ID, runFeishuCommand } from './feishu-adapter.js';

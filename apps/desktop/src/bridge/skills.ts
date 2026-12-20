@@ -53,12 +53,12 @@ export interface CatalogItem {
 export const CURATED_SKILLS: CuratedSkillEntry[] = [
   {
     id: 'quiteer-shadow',
-    name: 'Quiteer Loom 工作流',
-    author: 'Quiteer Loom',
+    name: 'QuiAI Loom 工作流',
+    author: 'QuiAI Loom',
     trustBadge: '内置原生',
     tokenFootprint: '极低',
-    description: '让 AI 通过 Quiteer Loom 了解项目结构，在改动后检查代码，并将诊断数据保存在项目之外。',
-    repoUrl: 'https://github.com/TaiAiAc/quiteer-loom',
+    description: '让 AI 通过 QuiAI Loom 了解项目结构，在改动后检查代码，并将诊断数据保存在项目之外。',
+    repoUrl: 'https://github.com/QuiAI/quiai-loom',
     source: 'builtin:quiteer-shadow',
     installCommand: '内置直写用户全局 ~/.codex & ~/.gemini & ~/.claude skills',
   },
@@ -160,7 +160,7 @@ export const CURATED_SKILLS: CuratedSkillEntry[] = [
 
 function ensureDesktop() {
   if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
-    throw new Error('请在 Quiteer Loom 桌面端查看和管理本机技能。');
+    throw new Error('请在 QuiAI Loom 桌面端查看和管理本机技能。');
   }
 }
 

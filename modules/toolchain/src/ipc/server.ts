@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import type { IpcMethod, IpcRequest, IpcResponse } from '@shadow/protocol';
-import { PluginError } from '@shadow/protocol';
+import type { IpcMethod, IpcRequest, IpcResponse } from '@quiai/loom-protocol';
+import { PluginError } from '@quiai/loom-protocol';
 import { asHistoryCaller } from '../../runtime/operation-history.mjs';
 
 export type IpcHandler = (params: unknown) => Promise<unknown> | unknown;
