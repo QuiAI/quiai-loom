@@ -20,7 +20,7 @@ You are working inside a repository monitored by **QuiAI Loom**. Core law: **nev
   - **代码图谱 (`graphify`)**：跨模块架构探索先跑 `shadow-check plugin run graphify query <keyword>` 或 `god-nodes`。
   - **桌面 GUI 验收 (`quiteer-pilot`)**：Electron / Windows 桌面界面改动后，必须调用 `qpilot` / `shadow-check plugin run quiteer-pilot` 实测验收，禁止盲猜 UI 状态。
   - **Web / Electron 回归 (`web-electron-verify`)**：端到端与视觉回归验收运行 `shadow-check plugin run web-electron-verify`。
-  - **代码与类型诊断 (`frontend-lint` / `frontend-typecheck`)**：改完 `.ts`/`.tsx`/`.js`/`.vue` 后直接走 `shadow-check <files...> --fresh`（或 MCP `get_diagnostics`），不要跑慢速全量 `eslint` / `vue-tsc` / `tsc --noEmit`。
+  - **代码与类型诊断 (`frontend-diagnostics`)**：改完 `.ts`/`.tsx`/`.js`/`.vue` 后直接走 `shadow-check <files...> --fresh`（或 MCP `get_diagnostics`），不要跑慢速全量 `eslint` / `vue-tsc` / `tsc --noEmit`。
   - **依赖文档 (`context7`)**：查第三方库 API 必须走 `shadow-check plugin run context7`，禁止凭旧记忆写过期参数。
   - **数据库 (`dbhub`)**：查表结构与只读 SQL 走 `shadow-check plugin run dbhub`，禁止手猜 Schema。
   - **跨端诊断 (`flutter-dart`)**：Dart / Flutter 改动经由 `shadow-check plugin run flutter-dart` 校验。

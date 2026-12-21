@@ -39,7 +39,7 @@ shadow-check status --project . --json
 
 ## Harness 同步失败
 
-对照 `shadow-check plugin list --project . --json` 与 `shadow-check harness status --project .`。如果 `toggle.workspaceUpdated` 为 `true` 且 `toggle.harnessSync` 为 `failed`，工作区已更新。先排除同名手写配置冲突，再运行 `shadow-check harness sync --project .`。重载客户端核对 `tools/list` 和 `get_daemon_status`。[管理受管配置](./harness-startup)
+插件开关只保存当前范围的启停状态，不会改写客户端配置。客户端没变化时，显式运行 `shadow-check harness sync --project .`。若同步失败，对照 `shadow-check plugin list --project . --json` 与 `shadow-check harness status --project .` 确认开关和受管范围，排除同名手写配置冲突后重试。重载客户端核对 `tools/list` 和 `get_daemon_status`。[管理受管配置](./harness-startup)
 
 ## 刚改了类型，为什么没有新错误
 

@@ -6,15 +6,15 @@ description: 对照 QuiAI Loom 内置工作区插件的用途、依赖、权限�
 
 打开左侧「插件市场」，从下方四类中挑选需要的插件，也可以从[岗位与预设](/guide/roles)开始。仓库里的 `plugins/antigravity` 是客户端接入包，不计入工作区插件。
 
-左侧进入「插件市场」时，**管理范围默认是全局**。飞书 CLI、蓝湖原型、Context7、DBHub、Flutter / Dart、Web / Electron 验证、Sentry 和端口雷达支持全局开关。AI 接入、前端项目诊断、Git 安全和代码图谱需要先选工作区。
+左侧进入「插件市场」时，**管理范围默认是全局**。飞书 CLI、蓝湖原型、Context7、DBHub、Flutter / Dart、Web / Electron 验证、QuiAI Pilot、Sentry 和端口雷达支持全局开关。AI 接入、前端项目诊断、Git 安全和代码图谱需要先选工作区。
 
-在「管理范围」中选择工作区和目录，再调整开关或应用岗位预设。底栏的当前工作区不会跟着切换。已单独设置的开关不受全局更改影响，在「插件详情」中点击「跟随全局开关」可恢复。开关的跟随关系不会复制连接、密钥或缓存。
+在「管理范围」中选择工作区和目录，再调整开关或应用岗位预设。底栏的当前工作区不会跟着切换。全局服务与每个工作区各自保存显式开关和配置，互不影响、互不继承；旧版的「跟随全局开关」已移除，已有开关按各自保存的值生效。切换开关不会复制或改写另一范围的连接、密钥与缓存。
 
 ## 启用后去哪里操作
 
 - **工作台**　先选当前仓库，从「已启用工具」进入插件。要修改其他仓库的开关，请回到「插件市场」核对管理范围。
 - **独立页面**　飞书和蓝湖可分别从「插件」打开或固定到侧栏。Sentry 和 DBHub 点「进入数据页」，分别查询异常事件和数据库结构。首次查询前先配置凭据并完成体检。
-- **插件详情**　Context7、代码图谱、前端项目诊断、Flutter / Dart、Web / Electron 验证、端口雷达和 Git 安全在详情中查看配置与可用操作。需要 Agent 调用时，按下方各插件说明核对 CLI 或 MCP 入口。
+- **插件详情**　Context7、代码图谱、前端项目诊断、Flutter / Dart、DBHub、Web / Electron 验证、QuiAI Pilot、端口雷达和 Git 安全在详情中查看配置与可用操作。需要 Agent 调用时，按下方各插件说明核对 CLI 或 MCP 入口。
 - **监控**　打开「监控 → 服务与插件运行态」查看运行情况。工具无法使用时，先区分服务离线、插件停用和缺少凭据，再看[恢复步骤](/guide/plugin-recovery)。
 
 ## 分清三个状态
@@ -24,7 +24,7 @@ description: 对照 QuiAI Loom 内置工作区插件的用途、依赖、权限�
 | 卡片开关表示所选范围是否启用了插件。推荐标签只表示项目技术栈匹配。 | 「运行态」显示空闲、运行中、降级或熔断。打开插件详情看体检结果，再执行下方验收命令。 | 「AI 接入」检查受管客户端的 MCP 与 Hooks。同步完成后，在客户端核对工具列表，必要时重连。 |
 | `shadow-check plugin list --json` 查看 `enabled` | `shadow-check plugin status --json` 查看运行状态和近期调用 | `shadow-check harness status` 查看接入情况 |
 
-如果 CLI 切换开关后提示同步失败，先核对返回的 `toggle.workspaceUpdated` 和 `toggle.harnessSync`。前者为 `true`、后者为 `failed` 时，工作区已保存变更。按[插件排障](/guide/plugin-recovery)处理同步，避免重复切换。
+切换开关只保存当前范围的启停状态，不会改写 AI 客户端配置：`toggle.harnessSync` 恒为 `not_required`（仅开关写入失败前为 `not_started`）。需要让客户端反映插件贡献变化时，显式运行 `shadow-check harness sync --project .`；同步失败时按[插件排障](/guide/plugin-recovery)处理，无需重复切换开关。
 
 下方命令在目标项目根目录运行。先启用对应插件，再按指南完成授权或配置。若使用独立 CLI，请先用 `shadow-check daemon status` 确认工作区守护进程在线。
 
@@ -124,6 +124,12 @@ QuiAI Pilot 缺少可执行文件时，在启用后点击「一键安装 qpilot�
 - **入口与依赖**　「插件市场 → Web / Electron 验证 → 配置」。需要已开启 CDP 的应用，以及 Playwright CLI 或 Chrome DevTools MCP。
 - **权限与联网**　通过调试端口附着已有页面，可采集截图、页面结构和日志。只向自己控制的 CDP 地址发起连接。
 - **最短验收**　`shadow-check plugin web-electron-verify attach-check --json` 核对采集后端和目标页面来源。
+
+### [QuiAI Pilot (qpilot)](/plugins/quiteer-pilot) · `quiteer-pilot`
+
+- **入口与依赖**　「插件市场 → QuiAI Pilot (qpilot)」。需要本机 Chrome / Chromium 或已开启 CDP 的 Electron / Web 实例；缺少可执行文件时可点击「一键安装 qpilot」。
+- **权限与联网**　通过本机 CDP 检查页面结构、截图和事件；安装或升级 qpilot、同步 Skill 时联网，常规验收在本地完成。
+- **最短验收**　`shadow-check plugin quiteer-pilot doctor --json` 核对可执行文件，再用 `targets` / `inspect` 查看可用调试目标。
 
 ## 研发运维与安全
 

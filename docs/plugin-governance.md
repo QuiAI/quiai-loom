@@ -4,19 +4,21 @@ QuiAI Loom v0.4.0 由工作区守护进程管理插件注册、启用、调用�
 
 ## 注册与命名
 
-市场先注册随包插件，再按目录名排序读取用户目录中的 v1 清单。内置目录共有 4 类、12 个插件。
+市场先注册随包插件，再按目录名排序读取用户目录中的 v1 清单。内置目录共有 4 类、14 个插件。
 
 | 分类 | 插件 ID |
 | --- | --- |
 | 协作与资料源 · `collaboration` | `quiteer-plugin-feishu-tables`、`lanhu-design` |
-| AI 接入与知识 · `ai-knowledge` | `ai-harness`、`context7`、`graphify` |
-| 研发诊断与工具 · `dev-diagnostics` | `frontend-diagnostics`、`flutter-dart`、`dbhub`、`web-electron-verify` |
+| AI 接入与知识 · `ai-knowledge` | `ai-harness`、`codegraph`、`context7`、`graphify` |
+| 研发诊断与工具 · `dev-diagnostics` | `frontend-diagnostics`、`flutter-dart`、`dbhub`、`quiteer-pilot`、`web-electron-verify` |
 | 研发运维与安全 · `dev-ops` | `port-radar`、`git-safety`、`sentry-observability` |
 
 `plugins/antigravity` 是客户端接入包。飞书插件位于 `modules/plugins/feishu-tables`，沿用完整协议 ID `quiteer-plugin-feishu-tables`。蓝湖的市场 ID 为 `lanhu-design`，来源登记兼容 `quiteer-plugin-lanhu`。用户插件 ID 必须与目录名一致，以小写 ASCII 字母或数字开头，其余还可使用连字符，最长 64 个字符。Windows 设备名保留。
 
 | 声明 | 示例 | 校验与用途 |
 | --- | --- | --- |
+| `scope` | `"global"` | 可选，`global` 或 `project`（默认）。决定能否在未选择工作区的全局服务启用；两个范围各自保存显式开关，互不继承 |
+| `injection` | `{"summary":"…","triggers":["飞书"]}` | 可选的会话门禁声明。`summary` 注入用法，`triggers` 声明后按需命中；门禁不启动插件进程 |
 | `capabilities` | `["lint","typecheck","fresh-diagnostics"]` | 可省略。字符串描述能力，具名贡献使用 `{ kind, name }` |
 | MCP 工具 | `quiteer-plugin-feishu-tables_list_feishu_tasks` | 插件 ID 本身，或 ID 加下划线和工具名。外部 stdio 工具由代理添加前缀 |
 | CLI 子命令 | `loom plugin dbhub schema` | 清单写作 `dbhub schema`，以插件 ID 为首个词 |
@@ -64,7 +66,7 @@ QuiAI Loom v0.4.0 由工作区守护进程管理插件注册、启用、调用�
 
 已启用插件的独立 MCP 入口使用 `loom-<id>`。代理将工具请求交给工作区守护进程，每次调用检查启用状态和熔断器。用户安装的 stdio 模块必须位于插件目录内，并使用支持 `--permission` 的 Node 运行时。文件读取限于模块目录和独立缓存，写入限于缓存。Skill 通过托管 MCP 的 prompts 接口提供，显示方式由客户端决定。
 
-首次同步使用 `loom harness sync --project <目录>`。已有托管配置时，开关变更会尝试同步贡献。若返回 `toggle.workspaceUpdated: true` 且 `toggle.harnessSync: "failed"`，工作区已更新，外部配置仍需排查。用 `loom plugin doctor ai-harness --json` 核对客户端状态，修复冲突后再同步。
+首次同步使用 `loom harness sync --project <目录>`。启用或停用插件只保存当前作用域的开关，不会顺带改写外部客户端配置，`toggle.harnessSync` 恒为 `not_required`（仅开关写入失败前为 `not_started`）。需要让客户端反映插件贡献变化时，显式运行 `loom harness sync --project <目录>`。同步失败时命令返回非零退出码与结构化错误码（如 `PLUGIN_CONFIG_INVALID`），用 `loom plugin doctor ai-harness --json` 核对客户端状态，修复冲突后再次同步。
 
 ## 运行时与缓存
 

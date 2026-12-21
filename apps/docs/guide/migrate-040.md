@@ -42,9 +42,9 @@ git status --short
 ## 升级后按顺序读回
 
 1. **工作区**　执行 `shadow-check workspaces list` 和 `shadow-check status --project . --json`。核对 `ok`、`result.projectRoot`、`projectHash`、`runtimePath`，再用 `shadow-check todo --project . --strict` 核对原待办。
-2. **插件**　用 `shadow-check plugin list --project . --json` 对照[官方目录](../plugins/)的 12 个 ID 和实际开关。用 `shadow-check plugin status --project . --json` 查看运行状态，遇到缺项先核对当前 daemon 的运行时版本。已有工作区优先考虑[仅追加](./roles)。
+2. **插件**　用 `shadow-check plugin list --project . --json` 对照[官方目录](../plugins/)的 14 个 ID 和实际开关。用 `shadow-check plugin status --project . --json` 查看运行状态，遇到缺项先核对当前 daemon 的运行时版本。已有工作区优先考虑[仅追加](./roles)。
 3. **租约**　启用 Git 安全后运行 `shadow-check plugin git-safety locks --project .`，比较仍在有效期内的文件与持有人。确认迁移结果前不要手动删除旧锁或强制解锁。
-4. **宿主接入**　执行 `shadow-check harness status --project .`，确认受管范围。若开关已保存而同步失败，按[接入管理](./harness-startup)修复，再在目标客户端调用 `get_daemon_status` 并核对项目。
+4. **宿主接入**　执行 `shadow-check harness status --project .`，确认受管范围。切换插件开关不会改写客户端配置，需要同步时显式运行 `shadow-check harness sync --project .`；若同步失败，按[接入管理](./harness-startup)修复，再在目标客户端调用 `get_daemon_status` 并核对项目。
 5. **缓存与归档**　从 `result.shadowDir` 确认缓存根，在 `plugin status` 的 `result.plugins` 里核对 `cachePath`。抽查已保存的任务包历史和蓝湖选页。对比 `git status --short`，确认工作树没有多出接入文件。
 
 ## 需要回退时

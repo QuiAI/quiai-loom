@@ -159,7 +159,7 @@ function move(event: KeyboardEvent, i: number) {
               <span class="period">.</span>
             </h1>
             <h2>面向 AI Agent 的本地开发工作台</h2>
-            <p>在一个工作区管理多个仓库，从 12 个插件中按需选择。<br class="desktop"> 让 Agent 通过 CLI 和 MCP 读取待办、核对资料、检查代码。</p>
+            <p>在一个工作区管理多个仓库，从 14 个插件中按需选择。<br class="desktop"> 让 Agent 通过 CLI 和 MCP 读取待办、核对资料、检查代码。</p>
             <div class="actions">
               <a class="primary" href="https://github.com/QuiAI/quiai-loom/releases/latest">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

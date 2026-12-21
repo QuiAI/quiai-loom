@@ -58,10 +58,12 @@ shadow-check plugin git-safety locks --project . --strict
 
 ## 开关已变，客户端没变
 
+切换插件开关只保存当前作用域的启停状态，不会改写 AI 客户端配置；需要客户端反映变化时另行执行 `shadow-check harness sync --project .`。
+
 | 返回值 | 下一步 |
 | --- | --- |
-| `toggle.workspaceUpdated: false`、`harnessSync: not_started` | 本次工作区写入未完成。先解决忙碌、互斥或设置错误，重新核对 `enabled`。 |
-| `workspaceUpdated: true`、`harnessSync: completed` 或 `not_required` | 工作区已写入。前者已同步，后者本次无需同步。在客户端重载后核对实际工具。 |
-| `workspaceUpdated: true`、`harnessSync: failed` | 即使 `ok: false`，开关也已保存。核对 `toggle.enabled` 与 `plugin list`，检查受管配置冲突。 |
+| `toggle.workspaceUpdated: false`、`harnessSync: not_started` | 本次开关写入未完成。先解决忙碌、互斥或设置错误，重新核对 `enabled`。 |
+| `workspaceUpdated: true`、`harnessSync: not_required` | 开关已保存，客户端配置未改动。需要时运行 `shadow-check harness sync --project .`，再在客户端重载后核对实际工具。 |
+| 显式 `harness sync` 返回失败 | 已保存的开关不受影响。按错误码和冲突提示修复后重新同步，不要反复切换开关。 |
 
 用 `shadow-check harness status --project .` 检查接入。确认目标客户端和受管范围，解决冲突后再执行 `shadow-check harness sync --project .`，重载客户端并复查 `tools/list`。[配置归属与冲突保护](./harness-startup)

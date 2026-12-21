@@ -48,6 +48,7 @@ export default defineConfig({
           { text: 'Flutter / Dart', link: '/plugins/flutter-dart' },
           { text: 'DBHub', link: '/plugins/dbhub' },
           { text: 'Web / Electron 验证', link: '/plugins/web-electron-verify' },
+          { text: 'QuiAI Pilot (qpilot)', link: '/plugins/quiteer-pilot' },
         ] },
         { text: '研发运维与安全', items: [
           { text: 'Sentry', link: '/plugins/sentry' },

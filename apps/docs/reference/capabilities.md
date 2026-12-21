@@ -101,12 +101,12 @@ MCP 的 `add_todo` 与 `update_todo` 在 `ENOENT` 或 `ECONNREFUSED` 时可以�
 | --- | --- | --- |
 | 查目录、查运行态 | `shadow-check plugin list --json`、`shadow-check plugin status --json` | 查看 `result` 下的目录或 `result.plugins` 下的状态。两条命令都不带插件 ID |
 | 体检、查看日志 | `shadow-check plugin doctor <id> --json`、`shadow-check plugin logs <id> --tail 20 --json` | 核对环境与最近调用，体检会更新检查结果 |
-| 启用、停用 | `shadow-check plugin enable <id> --json`、`shadow-check plugin disable <id> --json` | 改工作区开关，可能同步用户级 AI 客户端配置 |
+| 启用、停用 | `shadow-check plugin enable <id> --json`、`shadow-check plugin disable <id> --json` | 改当前作用域开关，不改客户端配置；需要时另行执行 `shadow-check harness sync --project .` |
 | 读写配置 | `shadow-check plugin config get <id> --json`、`shadow-check plugin config set <id> --key <键> --value <值> --json` | 写用户目录下的项目设置。DBHub 的 `dsn` 和 Sentry 的 `authToken` 必须使用 `--stdin` 替代 `--value` |
 | 清插件缓存 | `shadow-check plugin cache clear <id> --json` | 清理指定插件的生成物，Git 租约保留 |
 | 重启、恢复 | `shadow-check plugin restart <id> --json`、`shadow-check plugin recover <id> --json` | 重启已启用的运行时。已熔断时先排除原因再恢复，恢复会重置失败计数并体检 |
 
-若启停失败，先读 `toggle.workspaceUpdated`、`toggle.enabled` 与 `toggle.harnessSync`。工作区已更新而客户端同步失败时，先[查两阶段状态](/guide/harness-startup#同步失败后先查两个状态)，再决定是否重试。
+若启停返回 `toggle.workspaceUpdated: false`，本次开关未写入，按错误码处理。开关只保存当前范围的启停状态，`toggle.harnessSync` 恒为 `not_required`（仅开关写入失败前为 `not_started`）；客户端配置需要显式同步，失败时按[接入管理](/guide/harness-startup#同步失败后先查两个状态)排查。
 
 ## 专项插件
 

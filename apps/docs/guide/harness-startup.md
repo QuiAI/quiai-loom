@@ -19,7 +19,7 @@ shadow-check harness status
 
 | 操作 | 终端命令 | 影响 |
 | --- | --- | --- |
-| 允许当前工作区管理接入 | `shadow-check plugin enable ai-harness --project . --json` | 启用项目插件，已有托管记录时尝试同步 |
+| 允许当前工作区管理接入 | `shadow-check plugin enable ai-harness --project . --json` | 启用项目插件，只保存开关；需要时再执行同步 |
 | 打开自动接入并指定项目 | `shadow-check harness on --project .` | 更改用户级开关和活动项目，更新已初始化的客户端 |
 | 刷新接入配置 | `shadow-check harness sync --project .` | 按现有开关重新同步，关闭时不会自动打开 |
 | 逐个核实客户端 | `shadow-check plugin doctor ai-harness --project . --json` | 检查配置、托管记录和项目是否相符，查看 `result.checks` |
@@ -49,37 +49,35 @@ Hooks 是否真正运行还取决于客户端的事件支持与信任设置。`S
 
 - **自动接入**会直接更新识别出的 Loom MCP 启动项和 shadow-check Hooks。其他服务和个人 Hook 保留。同名但无法确认来自 Loom 的服务仍会报告冲突。
 - **手动接入**适用于明确指定项目和客户端。`shadow-check setup <客户端> --project . --no-rules` 仍会写入 MCP 与相应 Hooks。已有文件发生变化时会生成同目录备份。手动生成 Cursor、Antigravity 配置前尤其要核对内容，这两个目标可能整份替换。去掉 `--no-rules` 还可能写入用户级规则。
-- **停用与回收**按归属处理。停用贡献插件时回收它的托管入口和 Skill，保留其他插件与个人配置。关闭自动接入不会代替手动卸载，已手动配置的核心服务、独立项目启动文件和第三方工具需分别检查。
+- **停用与回收**按归属处理。切换插件开关只保存当前作用域状态，不会立即改写客户端；执行同步时回收已停用贡献的托管入口和 Skill，保留其他插件与个人配置。关闭自动接入不会代替手动卸载，已手动配置的核心服务、独立项目启动文件和第三方工具需分别检查。
 
 本机 `~/.config/quiteer-loom/harness/state.json` 保存自动接入状态，`managed-files.json` 记录受管文件、条目归属和未完成的写入。自动同步和手动发布共用写入锁，通过同目录临时文件逐个替换目标。下一次同步会核对中断记录。多个客户端文件可能只更新了一部分，应分别检查结果。
 
 ## 同步失败后先查两个状态
 
-启用或停用插件时，Loom 先改变工作区状态，再同步客户端。**命令返回失败时，工作区可能已经更新。** 例如，停用一个插件后收到以下返回片段。
+启用或停用插件只保存当前作用域的开关，不会顺带改写外部客户端配置。例如停用成功后的返回片段：
 
 ```json
 {
-  "ok": false,
-  "code": "PLUGIN_CONFIG_INVALID",
-  "incomplete": true,
+  "ok": true,
   "toggle": {
     "workspaceUpdated": true,
     "enabled": false,
-    "harnessSync": "failed"
+    "harnessSync": "not_required"
   }
 }
 ```
 
 | `toggle.harnessSync` | 应该核对什么 |
 | --- | --- |
-| `not_started` | `workspaceUpdated` 为 `false`。检查错误码和 `enabled`，为 `null` 时状态未能读取，重新查询工作区 |
-| `not_required` | 工作区已更新，本次无需同步客户端。首次接入请单独执行同步 |
-| `completed` | 工作区与配置同步步骤已完成。客户端可能仍需重新加载 |
-| `failed` | 工作区已更新，客户端同步失败。按下列步骤检查，避免反复切换插件 |
+| `not_started` | `workspaceUpdated` 为 `false`，开关写入未完成。先解决忙碌、互斥或设置错误，再读回工作区 `enabled` |
+| `not_required` | 开关已保存到当前范围，客户端配置没有改动。需要客户端反映变化时，另行执行显式同步 |
+
+首次接入或修改插件开关后，运行 `shadow-check harness sync --project .` 才会更新客户端配置。同步失败时命令返回非零退出码和结构化错误码（如 `PLUGIN_CONFIG_INVALID`），已保存的开关不受影响。
 
 1. **读回工作区。** 运行 `shadow-check plugin list --project . --json`，按插件 ID 找到 `enabled`。如果收到 `PLUGIN_CONFLICT`，先看 `conflicts` 中会受影响的插件。详情见[插件恢复](/guide/plugin-recovery)。
 2. **读回客户端。** 运行 `shadow-check harness status` 核对用户级开关和活动项目，再运行 `shadow-check plugin doctor ai-harness --project . --json` 查看各客户端检查结果。`status` 只报告保存状态，不能证明当前文件都已匹配。
-3. **解决冲突后再同步。** 对照首次失败的文件路径和错误信息检查权限、格式、同名个人配置。若目标是继续接入且两个开关已开启，点对应客户端的「重试同步」，或执行 `shadow-check harness sync --project .`。检查这次报告的 `errors` 数组，即使命令退出码为 0 也要核对。若目标是关闭自动接入，修复后再次执行 `shadow-check harness off`，核对已回收的条目。
+3. **解决冲突后再同步。** 对照失败的文件路径和错误信息检查权限、格式、同名个人配置。若目标是继续接入且两个开关已开启，修复后执行 `shadow-check harness sync --project .`（或点击对应客户端的「重试同步」）。检查这次报告的 `errors` 数组，即使命令退出码为 0 也要核对。若目标是关闭自动接入，修复后执行 `shadow-check harness off`，核对已回收的条目。
 
 ## Harness 每次读取登记链接
 
