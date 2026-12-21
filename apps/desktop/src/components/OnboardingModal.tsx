@@ -14,8 +14,8 @@ import { useAppStore } from '@/stores/useAppStore';
 const ROLE_PRESETS = [
   { id: 'general-product', label: '通用办公 / 产品', desc: '聚焦飞书多维表格、飞书任务与蓝湖原型同步', plugins: ['quiteer-plugin-feishu-tables', 'lanhu-design'] },
   { id: 'qa-verify', label: '测试验收', desc: '飞书、蓝湖、Web/Electron 验收与端口雷达', plugins: ['quiteer-plugin-feishu-tables', 'lanhu-design', 'web-electron-verify', 'port-radar'] },
-  { id: 'frontend', label: '前端开发', desc: '前端诊断、端口雷达、Git 安全、AI 接入、Context7、蓝湖、Sentry（全局）', plugins: ['frontend-lint', 'frontend-typecheck', 'port-radar', 'git-safety', 'ai-harness', 'context7', 'lanhu-design', 'sentry-observability'] },
-  { id: 'backend-fullstack', label: '后端 / 全栈', desc: '全栈诊断、DBHub、Sentry（全局）。图谱引擎可在「代码图谱」中选择。', plugins: ['frontend-lint', 'frontend-typecheck', 'dbhub', 'port-radar', 'git-safety', 'ai-harness', 'context7', 'sentry-observability'] },
+  { id: 'frontend', label: '前端开发', desc: '前端诊断、端口雷达、Git 安全、AI 接入、Context7、蓝湖、Sentry（全局）', plugins: ['frontend-diagnostics', 'port-radar', 'git-safety', 'ai-harness', 'context7', 'lanhu-design', 'sentry-observability'] },
+  { id: 'backend-fullstack', label: '后端 / 全栈', desc: '全栈诊断、DBHub、Sentry（全局）。图谱引擎可在「代码图谱」中选择。', plugins: ['frontend-diagnostics', 'dbhub', 'port-radar', 'git-safety', 'ai-harness', 'context7', 'sentry-observability'] },
   { id: 'client-cross', label: '跨端客户端', desc: 'Flutter/Dart + Web/Electron + 端口雷达 + Git 安全 + AI 接入', plugins: ['flutter-dart', 'web-electron-verify', 'port-radar', 'git-safety', 'ai-harness'] },
 ];
 

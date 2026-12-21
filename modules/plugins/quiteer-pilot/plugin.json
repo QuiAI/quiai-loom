@@ -21,6 +21,10 @@
     "vite"
   ],
   "uiSurface": "drawer",
+  "injection": {
+    "summary": "QuiAI Pilot 桌面验收门禁已开启；涉及 Electron / Windows GUI 界面验收时必须调用 `qpilot` / `{cli} plugin run quiteer-pilot`，禁止盲猜 UI 状态。"
+  },
+  "scope": "global",
   "runtimeMode": "external-cli",
   "configSchema": [
     {

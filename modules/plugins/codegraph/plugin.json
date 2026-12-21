@@ -10,6 +10,9 @@
   "recommendedForStacks": ["rust", "vue", "electron", "tauri", "typescript", "javascript", "python", "go", "java"],
   "runtimeMode": "external-cli",
   "uiSurface": "drawer",
+  "injection": {
+    "summary": "CodeGraph 用于符号调用与影响分析。先运行 `{cli} plugin run codegraph status`，需要时建图或同步，再用 callers / callees / impact 查询并核对源码。"
+  },
   "configSchema": [],
   "capabilities": [
     { "kind": "cli", "name": "codegraph build" },

@@ -20,6 +20,7 @@ import {
 import { toast } from 'sonner';
 import { opsBridge } from '@/bridge/ops';
 import { ServicePin } from '@/components/ServicePin';
+import { DesktopUpdatePrompt } from '@/components/DesktopUpdatePrompt';
 import { librarySections, serviceEnabled, services } from '@/lib/sourceSections';
 import { CommandPalette } from '@/components/CommandPalette';
 import { WorkspaceManagerDialog } from '@/components/WorkspaceManagerDialog';
@@ -238,6 +239,7 @@ export function AppShell() {
 
         {/* Architectural Dot-Grid + Ambient Glow Canvas */}
         <main className="loom-canvas min-w-0 flex-1 overflow-auto p-6">
+          <DesktopUpdatePrompt />
           <Outlet />
         </main>
       </div>

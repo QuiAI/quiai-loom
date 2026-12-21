@@ -2,7 +2,6 @@ import type {
   LoomPluginManifest, PluginConfigResult, PluginConfigValue, PluginDoctorResult, PluginErrorCode, PluginFailure,
   ActivePluginCall, PluginInvocation, PluginListItem, PluginLogEntry, PluginRuntimeState, PluginStatusResult,
 } from './plugin-market.js';
-import { globalPluginMode } from './plugin-market.js';
 import {
   isPluginConfigValue, parseLoomPluginManifest, parsePluginDoctorChecks, PLUGIN_SECRET_MASK, PluginError,
 } from './plugin-validation.js';
@@ -22,7 +21,6 @@ export interface PluginRuntimeAdapter {
 
 export interface PluginSettings {
   enabled: boolean;
-  inheritEnabled?: boolean;
   values: Readonly<Record<string, PluginConfigValue>>;
   failures?: number;
   statusFailure?: boolean;
@@ -30,7 +28,6 @@ export interface PluginSettings {
 
 export interface PluginStorage {
   readonly global?: boolean;
-  inheritedEnabled?(id: string, enabledByDefault: boolean): boolean;
   read(id: string, enabledByDefault: boolean): PluginSettings;
   write(id: string, settings: PluginSettings): void;
   writeFailures?(id: string, settings: PluginSettings): void;
@@ -169,7 +166,14 @@ export class PluginRuntimeManager {
     return plugin;
   }
 
+  /** `global` means the plugin may run in the project-less service; everything else needs a workspace. */
+  scope(id: string): 'global' | 'project' {
+    return this.get(id).manifest.scope === 'global' ? 'global' : 'project';
+  }
+
   private settings(plugin: Runtime): PluginSettings {
+    // Project-scoped plugins never read or write global-service settings.
+    if (this.storage.global && plugin.manifest.scope !== 'global') return { enabled: false, values: {} };
     return this.storage.read(plugin.manifest.id, plugin.enabledByDefault);
   }
 
@@ -233,13 +237,9 @@ export class PluginRuntimeManager {
       try { settings = this.refreshCircuit(plugin); }
       catch (error) { if (!(error instanceof PluginError)) throw error; }
       const matchedStacks = plugin.manifest.recommendedForStacks.filter((stack) => stacks.has(stack));
-      const globalMode = globalPluginMode(id);
       return {
         manifest: structuredClone(plugin.manifest), category: plugin.manifest.category, enabled: settings?.enabled ?? false,
         circuitOpen: plugin.open,
-        globalMode,
-        toggleScope: this.storage.global ? 'global' : globalMode === 'project' || !this.storage.inheritedEnabled
-          ? 'project' : settings?.inheritEnabled ? 'inherited' : 'override',
         doctor: plugin.doctor && { ...plugin.doctor }, recommended: matchedStacks.length > 0, matchedStacks,
       };
     });
@@ -251,7 +251,7 @@ export class PluginRuntimeManager {
     const ordered = [...plugin.latencies].sort((a, b) => a - b);
     return {
       id,
-      enabled, status: !enabled || (this.storage.global && globalPluginMode(id) !== 'tool') ? 'disabled' : plugin.open ? 'circuit_open'
+      enabled, status: !enabled || (this.storage.global && plugin.manifest.scope !== 'global') ? 'disabled' : plugin.open ? 'circuit_open'
         : plugin.active && !plugin.active.signal.aborted ? 'running' : plugin.failures ? 'degraded' : 'idle',
       runtimeMode: plugin.manifest.runtimeMode, lastLatencyMs: plugin.latencies.at(-1) ?? null,
       p50LatencyMs: ordered[Math.ceil(ordered.length / 2) - 1] ?? null,
@@ -335,14 +335,13 @@ export class PluginRuntimeManager {
     return blockers;
   }
 
-  enable(id: string, setting: boolean | 'inherit', switchConflicts = false): PluginRuntimeState {
+  enable(id: string, setting: boolean, switchConflicts = false): PluginRuntimeState {
     const plugin = this.get(id);
     this.assertIdle(plugin);
-    if (this.storage.global && globalPluginMode(id) === 'project') {
+    if (this.storage.global && plugin.manifest.scope !== 'global') {
       throw new PluginError('PLUGIN_DISABLED', '此插件需要先选择项目。');
     }
-    const enabled = setting === 'inherit' ? this.storage.inheritedEnabled?.(id, plugin.enabledByDefault) : setting;
-    if (enabled === undefined) throw new PluginError('INVALID_PLUGIN_REQUEST', '当前插件不支持继承全局开关。');
+    const enabled = setting;
     const blockers = enabled ? this.conflicts(plugin, switchConflicts) : [];
     for (const other of blockers) this.assertIdle(other);
     const target = this.settings(plugin);
@@ -350,18 +349,17 @@ export class PluginRuntimeManager {
     try {
       for (const other of blockers) {
         const before = this.settings(other);
-        this.storage.write(other.manifest.id, { ...before, enabled: false, inheritEnabled: undefined });
+        this.storage.write(other.manifest.id, { ...before, enabled: false });
         disabled.set(other.manifest.id, before);
       }
       this.storage.write(id, { ...target, enabled,
-        ...(id === 'graphify' && !enabled && { failures: 0 }),
-        inheritEnabled: setting === 'inherit' || undefined });
+        ...(id === 'graphify' && !enabled && { failures: 0 }) });
     } catch (error) {
       for (const [other, settings] of disabled) this.storage.write(other, settings);
       throw error;
     }
     for (const other of blockers) this.log(other, 'Disabled by explicit switch to ' + id);
-    this.log(plugin, setting === 'inherit' ? '已恢复继承全局开关。' : enabled ? 'Plugin enabled.' : 'Plugin disabled.');
+    this.log(plugin, enabled ? 'Plugin enabled.' : 'Plugin disabled.');
     // The write has committed. A cache probe failure is a health warning.
     try { return this.state(id); }
     catch (error) { return this.unavailableState(id, error); }
@@ -479,7 +477,7 @@ export class PluginRuntimeManager {
       this.options.onInvocation?.(invocation);
     };
     try {
-      if (this.storage.global && globalPluginMode(id) !== 'tool') {
+      if (this.storage.global && plugin.manifest.scope !== 'global') {
         throw new PluginError('PLUGIN_DISABLED', '此插件需要先选择项目才能运行。');
       }
       if (!this.refreshCircuit(plugin).enabled && !options.allowDisabled) throw new PluginError('PLUGIN_DISABLED', 'Plugin is disabled.');

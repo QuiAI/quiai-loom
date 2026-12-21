@@ -3,9 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  globalPluginMode, isPluginId, parseLoomPluginManifest, PluginDoctorError, PluginError, PluginRuntimeManager,
+  isPluginId, parseLoomPluginManifest, PluginDoctorError, PluginError, PluginRuntimeManager,
 } from '@quiai/loom-protocol';
-import type { PluginCommandName, PluginCommandResult, PluginDoctorCheck, PluginDoctorResult, PluginInvocation, PluginRuntimeAdapter, PluginRuntimeContext } from '@quiai/loom-protocol';
+import type { PluginCommandName, PluginCommandResult, PluginDoctorCheck, PluginDoctorResult, PluginInvocation, PluginRuntimeAdapter, PluginRuntimeContext, PluginToggleOutcome } from '@quiai/loom-protocol';
 import { migrateFeishuCache } from '../../runtime/task-archive-paths.mjs';
 import type { ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { doctorFeishu, FEISHU_MANIFEST, FEISHU_PLUGIN_ID, runFeishuCommand } from './feishu-adapter.js';
@@ -13,7 +13,7 @@ import { clientIdentity } from '../mcp/caller.js';
 import { runPluginProcess } from './process.js';
 import { AI_HARNESS_ID, AI_HARNESS_MANIFEST, loadAiHarness } from './ai-harness-adapter.js';
 import {
-  FRONTEND_DIAGNOSTICS_ID, FRONTEND_LINT_ID, FRONTEND_LINT_MANIFEST, FRONTEND_TYPECHECK_ID, FRONTEND_TYPECHECK_MANIFEST, hasFrontendConfig, isFrontendConfig, loadFrontendDiagnostics,
+  FRONTEND_DIAGNOSTICS_ID, FRONTEND_DIAGNOSTICS_MANIFEST, hasFrontendConfig, isFrontendConfig, loadFrontendDiagnostics,
 } from './frontend-diagnostics-adapter.js';
 import { devopsManifest, doctorGitSafety, doctorPortRadar, GIT_SAFETY_ID, PORT_RADAR_ID, loadGitSafety } from './devops-adapter.js';
 import { desktopData } from './desktop-data.js';
@@ -68,7 +68,7 @@ function projectStacks(root: string, detectDbhubStacks?: typeof import('../../..
   for (let entry = pending.pop(); entry; entry = pending.pop()) {
     const children = fs.readdirSync(entry.dir, { withFileTypes: true });
     const files = new Set(children.filter((child) => child.isFile()).map((child) => child.name));
-    if ([...files].some(isFrontendConfig)) { stacks.add(FRONTEND_LINT_ID); stacks.add(FRONTEND_TYPECHECK_ID); }
+    if ([...files].some(isFrontendConfig)) stacks.add(FRONTEND_DIAGNOSTICS_ID);
     if (files.has('Cargo.toml')) stacks.add('rust');
     if (files.has('pubspec.yaml')) stacks.add('dart');
     if (files.has('pubspec.yaml') && /^\s+sdk:\s+flutter\s*$/m.test(fs.readFileSync(path.join(entry.dir, 'pubspec.yaml'), 'utf8'))) {
@@ -291,37 +291,19 @@ export class PluginMarket {
 
     const defaultFrontend = frontend?.forceDefault || hasFrontendConfig(workspace.paths.projectRoot);
     try {
-      const manifest = parseLoomPluginManifest(readManifest(fileURLToPath(FRONTEND_LINT_MANIFEST)));
-      if (manifest.id !== FRONTEND_LINT_ID) throw new Error('Built-in plugin ID mismatch.');
+      const manifest = parseLoomPluginManifest(readManifest(fileURLToPath(FRONTEND_DIAGNOSTICS_MANIFEST)));
+      if (manifest.id !== FRONTEND_DIAGNOSTICS_ID) throw new Error('Built-in plugin ID mismatch.');
       this.runtime.register(manifest, {
         doctor: async () => {
           await loadFrontendDiagnostics();
           const all = frontend?.doctor() ?? [];
-          const lintChecks = all.filter(c => /lint|oxlint/i.test(`${c.key} ${c.label}`));
-          return lintChecks.length > 0
-            ? lintChecks
-            : [{ key: 'oxlint', label: 'Oxlint 代码检查', status: all.length ? 'pass' : 'warn', detail: all.length ? 'Oxlint 引擎已就绪。' : '当前未运行 Lint 会话。' }];
+          return all.length > 0
+            ? all
+            : [{ key: 'runtime', label: '前端诊断引擎', status: 'warn', detail: '当前未运行诊断会话。' }];
         },
       }, defaultFrontend);
     } catch (error) {
-      this.reject(FRONTEND_LINT_ID, error);
-    }
-
-    try {
-      const manifest = parseLoomPluginManifest(readManifest(fileURLToPath(FRONTEND_TYPECHECK_MANIFEST)));
-      if (manifest.id !== FRONTEND_TYPECHECK_ID) throw new Error('Built-in plugin ID mismatch.');
-      this.runtime.register(manifest, {
-        doctor: async () => {
-          await loadFrontendDiagnostics();
-          const all = frontend?.doctor() ?? [];
-          const tcChecks = all.filter(c => /type|ts|vue/i.test(`${c.key} ${c.label}`));
-          return tcChecks.length > 0
-            ? tcChecks
-            : [{ key: 'typecheck', label: 'TypeScript / Vue 类型检查', status: all.length ? 'pass' : 'warn', detail: all.length ? '类型检查引擎已就绪。' : '当前未运行类型检查会话。' }];
-        },
-      }, defaultFrontend);
-    } catch (error) {
-      this.reject(FRONTEND_TYPECHECK_ID, error);
+      this.reject(FRONTEND_DIAGNOSTICS_ID, error);
     }
 
     const devopsPlugins = [
@@ -397,8 +379,8 @@ export class PluginMarket {
     }
   }
 
-  private async setEnabled(id: string, setting: boolean | 'inherit', switchConflicts = false):
-    Promise<PluginCommandResult<'plugin_enable' | 'plugin_disable' | 'plugin_inherit'>> {
+  private async setEnabled(id: string, setting: boolean, switchConflicts = false):
+    Promise<PluginCommandResult<'plugin_enable' | 'plugin_disable'>> {
     let result;
     try {
       result = this.runtime.enable(id, setting, switchConflicts);
@@ -408,52 +390,25 @@ export class PluginMarket {
       return { ...pluginFailure(error), toggle: { workspaceUpdated: false, enabled: current, harnessSync: 'not_started' } };
     }
     const enabled = result.enabled ?? null;
-    const applied = { workspaceUpdated: true, enabled };
+    // Toggling only commits the workspace switch. Harness config files are never
+    // rewritten as a side effect; hosts pick up changes on an explicit harness sync.
+    const toggle: PluginToggleOutcome = { workspaceUpdated: true, enabled, harnessSync: 'not_required' };
     // Enabling commits the switch. A missing prerequisite is a completed
-    // inspection, not a reason to roll back the switch or skip Harness sync.
+    // inspection, not a reason to roll back the switch.
     let doctor: PluginDoctorResult | undefined;
-    let syncError: ReturnType<typeof pluginFailure> | undefined;
-    let harnessSync: 'completed' | 'not_required' | 'failed';
-    try {
-      harnessSync = await this.syncHarness();
-    } catch (error) {
-      harnessSync = 'failed';
-      syncError = pluginFailure(error);
-    }
-    const toggle = { ...applied, harnessSync };
     if (enabled) {
       try {
-        if (id === FRONTEND_LINT_ID || id === FRONTEND_TYPECHECK_ID) await this.frontend?.onEnable?.();
+        if (id === FRONTEND_DIAGNOSTICS_ID) await this.frontend?.onEnable?.();
         doctor = await this.runtime.doctor(id);
       } catch (error) {
         if (error instanceof PluginDoctorError) doctor = error.doctor;
-        else if (!syncError) {
+        else {
           const failure = pluginFailure(error);
           return { ...failure, toggle, message: `插件已启用，依赖检查未完成。${failure.message}` };
         }
       }
     }
-    if (syncError) {
-      return { ...syncError, toggle, doctor,
-        message: `工作区已${enabled ? '启用' : '停用'}插件 ${id}，Harness 同步失败：${syncError.message}` };
-    }
     return { ok: true, result: doctor ? { ...result, doctor } : result, toggle };
-  }
-
-  private async syncHarness(): Promise<'completed' | 'not_required'> {
-    if (this.storage.global) return 'not_required';
-    if (this.runtime.has(AI_HARNESS_ID) && this.configRoot === path.join(os.homedir(), '.config', 'quiteer-loom') &&
-        fs.existsSync(path.join(this.configRoot, 'harness', 'managed-files.json'))) {
-      const output = await runPluginProcess(fileURLToPath(new URL('../../dist/cli/daemon-cli.js', import.meta.url)),
-        ['harness', 'reconcile', '--project', this.workspace.paths.projectRoot], {
-          config: {}, cachePath: this.storage.ensureCache(AI_HARNESS_ID),
-          signal: AbortSignal.timeout(15_000),
-        });
-      const report = JSON.parse(output);
-      if (report.errors.length) throw new PluginError('PLUGIN_CONFIG_INVALID', report.errors.join('\n'));
-      return 'completed';
-    }
-    return 'not_required';
   }
 
   gitSafetyEnabled(): boolean {
@@ -500,18 +455,17 @@ export class PluginMarket {
   }
 
   frontendSettings() {
-    const isActive = (id: string) => {
-      if (!this.runtime.has(id)) return false;
-      const { status } = this.runtime.state(id, 0);
-      return status !== 'disabled' && status !== 'circuit_open';
-    };
-    const lintEnabled = isActive(FRONTEND_LINT_ID);
-    const typecheckEnabled = isActive(FRONTEND_TYPECHECK_ID);
+    if (!this.runtime.has(FRONTEND_DIAGNOSTICS_ID)) return;
+    const { status } = this.runtime.state(FRONTEND_DIAGNOSTICS_ID, 0);
+    if (status === 'disabled' || status === 'circuit_open') return;
+    const { values } = this.storage.read(FRONTEND_DIAGNOSTICS_ID, true);
+    const lintEnabled = values.lintEnabled !== false;
+    const typecheckEnabled = values.typecheckEnabled !== false;
     if (!lintEnabled && !typecheckEnabled) return;
     return {
       lintEnabled,
       typecheckEnabled,
-      ownerPluginId: lintEnabled ? FRONTEND_LINT_ID : FRONTEND_TYPECHECK_ID,
+      ownerPluginId: FRONTEND_DIAGNOSTICS_ID,
       config: { lintEnabled, typecheckEnabled },
     };
   }
@@ -684,8 +638,7 @@ export class PluginMarket {
       if (!isPluginId(id)) badRequest();
       if (this.invalid.has(id)) throw new PluginError('INVALID_PLUGIN_MANIFEST', this.invalid.get(id)!);
       if (this.storage.global) {
-        if (command === 'plugin_inherit') badRequest();
-        if (globalPluginMode(id) === 'project') {
+        if (this.runtime.scope(id) !== 'global') {
           throw new PluginError('PLUGIN_DISABLED', '此插件需要先选择工作区。');
         }
         if (id === 'context7' && command === 'plugin_cli') {
@@ -818,7 +771,6 @@ export class PluginMarket {
           if (this.descriptorsOnly.has(id)) throw new PluginError('PLUGIN_RUNTIME_UNAVAILABLE', 'Plugin runtime adapter is unavailable.');
           return this.setEnabled(id, true, (raw as Record<string, unknown>).switchConflicts === true);
         case 'plugin_disable': return this.setEnabled(id, false);
-        case 'plugin_inherit': return this.setEnabled(id, 'inherit');
         case 'plugin_config_get': {
           const result = this.runtime.configGet(id);
           if (id !== SENTRY_ID || this.storage.global) return { ok: true, result };

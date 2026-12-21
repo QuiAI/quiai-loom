@@ -9,6 +9,9 @@
   "recommendedForStacks": [],
   "runtimeMode": "in-process",
   "uiSurface": "drawer",
+  "injection": {
+    "summary": "AI Harness 规则门禁已开启；跨端规则与 Hook 同步统一经由 Loom 管理。"
+  },
   "configSchema": [
     {
       "key": "deepseekProjectOverlay",

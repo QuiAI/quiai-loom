@@ -8,6 +8,9 @@
   "tags": ["git", "snapshot", "locks"],
   "runtimeMode": "in-process",
   "uiSurface": "toggle",
+  "injection": {
+    "summary": "Git 安全门禁已开启；高风险重构前必须通过 `create_snapshot` 创建安全快照并尊重文件互斥锁。"
+  },
   "recommendedForStacks": [],
   "readonly": false,
   "capabilities": [

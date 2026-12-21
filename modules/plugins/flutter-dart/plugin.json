@@ -13,8 +13,12 @@
   "recommendedForStacks": [
     "flutter"
   ],
+  "scope": "global",
   "runtimeMode": "mcp-bridge",
   "uiSurface": "drawer",
+  "injection": {
+    "summary": "Flutter / Dart 诊断门禁已开启；改动 Dart 代码后必须经由 `{cli} plugin run flutter-dart` 校验。"
+  },
   "configSchema": [
     {
       "key": "flutterBin",

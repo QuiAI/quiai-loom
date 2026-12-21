@@ -129,15 +129,6 @@ pub async fn plugin_disable(
 }
 
 #[tauri::command]
-pub async fn plugin_inherit(
-    state: State<'_, ManagedDaemons>,
-    project_root: String,
-    id: String,
-) -> Result<Value, Value> {
-    Ok(call(state, project_root, "plugin_inherit", json!({ "id": id })).await)
-}
-
-#[tauri::command]
 pub async fn plugin_config_get(
     state: State<'_, ManagedDaemons>,
     project_root: String,

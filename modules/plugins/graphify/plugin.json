@@ -10,6 +10,9 @@
   "recommendedForStacks": ["rust", "vue", "electron", "tauri", "flutter", "typescript", "javascript", "python", "go", "java", "c", "cpp"],
   "runtimeMode": "external-cli",
   "uiSurface": "drawer",
+  "injection": {
+    "summary": "Graphify 知识图谱门禁已开启；跨模块探索或改动前优先调用 MCP 工具 `get_repo_map` / `read_code_skeleton` / `get_file_impact`，或运行 `{cli} plugin run graphify query <keyword>` / `god-nodes`。"
+  },
   "configSchema": [],
   "capabilities": [
     { "kind": "cli", "name": "graphify doctor" },

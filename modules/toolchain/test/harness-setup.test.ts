@@ -149,7 +149,7 @@ test('startup installs six clients, off survives another startup, and an open MC
   assert.deepEqual(fs.readdirSync(path.join(home,'other')), []);
 });
 
-test('enabled contributions reconcile across six hosts and a live skill session', async t => {
+test('enabled contributions reconcile on explicit sync across six hosts and a live skill session', async t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-contributions-'));
   const project = path.join(home, 'project');
   for (const dir of ['project', '.codex', '.claude', '.gemini', '.cursor', '.dsh', '.workbuddy']) fs.mkdirSync(path.join(home, dir));
@@ -188,11 +188,15 @@ test('enabled contributions reconcile across six hosts and a live skill session'
       skills: [{ name: id + '_read', description: 'Read', instructions: id + ' instructions' }],
     }));
   }
-  await run('harness', 'sync', '--sidecar', process.execPath);
-  await run('plugin', 'enable', 'beta');
-  await run('plugin', 'enable', 'alpha');
   const files = ['.claude/.claude.json', '.gemini/config/mcp_config.json', '.cursor/mcp.json', '.codex/config.toml', '.dsh/cordis.patch.yml', '.workbuddy/mcp.json'];
   const read = (file: string) => fs.readFileSync(path.join(home, file), 'utf8');
+  await run('harness', 'sync', '--sidecar', process.execPath);
+  const baseline = files.map(read);
+  assert.ok(baseline.every(text => !text.includes('loom-alpha') && !text.includes('loom-beta')));
+  await run('plugin', 'enable', 'beta');
+  await run('plugin', 'enable', 'alpha');
+  assert.deepEqual(files.map(read), baseline, 'toggling plugins must not rewrite Harness files');
+  await run('harness', 'sync', '--sidecar', process.execPath);
   const before = files.map(read);
   assert.ok(before.every(text => text.includes('loom-alpha') && text.includes('loom-beta')));
   await run('harness', 'sync', '--sidecar', process.execPath);
@@ -220,8 +224,12 @@ test('enabled contributions reconcile across six hosts and a live skill session'
     }
   }
   const disabled = JSON.parse((await run('plugin', 'disable', 'alpha')).stdout);
-  assert.deepEqual(disabled.toggle, { workspaceUpdated: true, enabled: false, harnessSync: 'completed' });
+  assert.deepEqual(disabled.toggle, { workspaceUpdated: true, enabled: false, harnessSync: 'not_required' });
   await assert.rejects(proxy.callTool({ name: 'alpha_echo', arguments: {} }), /PLUGIN_DISABLED/);
+  assert.deepEqual(files.map(read), before, 'disabling must wait for an explicit Harness sync');
+  assert.ok((await client.listPrompts()).prompts.some(entry => entry.name === 'alpha_read'),
+    'Harness state refreshes on explicit sync');
+  await run('harness', 'sync', '--sidecar', process.execPath);
   assert.ok(files.map(read).every(text => !text.includes('loom-alpha') && text.includes('loom-beta')));
   assert.ok(!(await client.listPrompts()).prompts.some(entry => entry.name === 'alpha_read'));
   const prompt = (await client.getPrompt({ name: 'beta_read' })).messages[0].content;
@@ -230,14 +238,10 @@ test('enabled contributions reconcile across six hosts and a live skill session'
   const cursor = JSON.parse(read('.cursor/mcp.json'));
   cursor.mcpServers['loom-beta'].command = 'my-custom-launcher';
   fs.writeFileSync(path.join(home, '.cursor/mcp.json'), JSON.stringify(cursor));
-  await assert.rejects(run('plugin', 'disable', 'beta'), (error: any) => {
-    const reply = JSON.parse(error.stdout);
-    assert.equal(error.code, 1);
-    assert.ok(!reply.ok && reply.incomplete && reply.code === 'PLUGIN_CONFIG_INVALID');
-    assert.deepEqual(reply.toggle, { workspaceUpdated: true, enabled: false, harnessSync: 'failed' });
-    assert.match(reply.message, /已停用.*Harness/);
-    return true;
-  });
+  const disabledBeta = JSON.parse((await run('plugin', 'disable', 'beta')).stdout);
+  assert.deepEqual(disabledBeta.toggle, { workspaceUpdated: true, enabled: false, harnessSync: 'not_required' });
+  // A stale entry the user edited is never rewritten during an explicit sync either.
+  await run('harness', 'sync', '--sidecar', process.execPath);
   const list = JSON.parse((await run('plugin', 'list')).stdout);
   assert.equal(list.result.find((item: any) => item.manifest.id === 'beta').enabled, false);
   assert.deepEqual(JSON.parse(read('.cursor/mcp.json')).mcpServers['loom-beta'], cursor.mcpServers['loom-beta']);

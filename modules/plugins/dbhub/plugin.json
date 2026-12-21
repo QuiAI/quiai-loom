@@ -8,8 +8,13 @@
   "category": "dev-diagnostics",
   "tags": ["sql", "schema", "readonly"],
   "recommendedForStacks": ["prisma", "drizzle", "typeorm", "sqlalchemy", "sqlite", "database-config"],
+  "scope": "global",
   "runtimeMode": "mcp-bridge",
   "uiSurface": "drawer",
+  "injection": {
+    "summary": "DBHub 数据库门禁已命中；查表结构与只读 SQL 必须经由 `{cli} plugin run dbhub`，禁止手猜 Schema。",
+    "triggers": ["数据库", "dbhub", "mysql", "postgres", "sqlite", "mssql", "sql", "表结构", "schema", "字段", "库表", "查表"]
+  },
   "configSchema": [
     { "key": "dsn", "label": "数据库连接串（DSN）", "type": "string", "required": true, "secret": true },
     { "key": "dbType", "label": "数据库类型（选填，默认从连接串识别）", "type": "string" },

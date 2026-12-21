@@ -8,6 +8,11 @@
   "tags": ["dependencies", "documentation"],
   "recommendedForStacks": ["node", "vue", "electron", "tauri", "dart", "flutter", "rust"],
   "uiSurface": "toggle",
+  "injection": {
+    "summary": "Context7 依赖文档门禁已命中；查询第三方库 API 必须优先走 `{cli} plugin run context7`，禁止凭旧记忆猜写法。",
+    "triggers": ["context7", "官方文档", "第三方库", "sdk", "api文档", "api用法", "怎么用", "迁移指南", "migration", "版本升级"]
+  },
+  "scope": "global",
   "runtimeMode": "mcp-bridge",
   "mcpServer": { "command": "node", "args": ["governed-mcp"] },
   "configSchema": [

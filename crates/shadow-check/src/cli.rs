@@ -95,7 +95,7 @@ Usage:
   shadow-check feishu [install|uninstall --yes|login|status|logout|list|create|update|delete|pull] [options]
   shadow-check feishu-tasks [list|show|claim|report|settings] [options] --json
   shadow-check plugin run <id> <action> [args...] [--json]
-  shadow-check plugin [list|doctor|enable|disable|inherit|config|cache|status|logs|restart|recover] [--global|--project <dir>] [options] --json
+  shadow-check plugin [list|doctor|enable|disable|config|cache|status|logs|restart|recover] [--global|--project <dir>] [options] --json
   shadow-check global-sources [list|save|inspect|remove] [options]
   shadow-check all-todos --json
   shadow-check [ports|todo|daemon|status] [options] --global
@@ -387,7 +387,6 @@ pub(crate) fn plugin_invocation(args: &[String]) -> Result<&[String], String> {
                     | "doctor"
                     | "enable"
                     | "disable"
-                    | "inherit"
                     | "config"
                     | "cache"
                     | "status"

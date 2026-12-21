@@ -121,7 +121,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
         return ok({ revision, activeCalls: calls });
       }
       if (cmd === 'query_telemetry') return ok({ recentEvents: [
-        { id: '1', timestamp: new Date().toISOString(), caller: 'codex', tool: 'trigger_lint', pluginId: 'frontend-lint',
+        { id: '1', timestamp: new Date().toISOString(), caller: 'codex', tool: 'trigger_lint', pluginId: 'frontend-diagnostics',
           files: ['feishu.ts'], status: 'ok', estimatedTokensSaved: 99 },
         { id: '2', timestamp: new Date().toISOString(), caller: 'codex', tool: 'list_sources', note: '0 sources' },
         { id: '3', timestamp: new Date().toISOString(), caller: 'codex', tool: 'plugin_gate',
@@ -328,7 +328,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   await link('监控').click();
   const table = page.getByRole('table').filter({ hasText: '执行动作' });
   const row = text => table.getByRole('row').filter({ hasText: text });
-  await row('feishu.ts').getByText('frontend-lint', { exact: true }).waitFor();
+  await row('feishu.ts').getByText('frontend-diagnostics', { exact: true }).waitFor();
   assert.match(await row('feishu.ts').innerText(), /增量 Lint 扫描/);
   assert.match(await row('列出 MCP 工具').innerText(), /MCP（客户端未知）/);
   assert.match(await row('0 个数据源').innerText(), /Loom 内置/);
@@ -349,7 +349,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   assert.equal(await flow.count(), 0);
   assert.equal(await page.locator('animateMotion').count(), 0);
   assert.equal(await page.locator('path[style*="running"]').count(), 0);
-  await page.evaluate(() => window.activity([{ caller: 'codex', pluginId: 'frontend-lint', toolName: 'lint' }]));
+  await page.evaluate(() => window.activity([{ caller: 'codex', pluginId: 'frontend-diagnostics', toolName: 'lint' }]));
   await page.getByText('1 个调用中').waitFor();
   await page.evaluate(() => window.activity(null));
   await page.getByText('实时状态不可用').waitFor();

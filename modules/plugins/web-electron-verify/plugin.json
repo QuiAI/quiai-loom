@@ -19,6 +19,10 @@
     "playwright"
   ],
   "uiSurface": "drawer",
+  "injection": {
+    "summary": "Playwright 验收门禁已开启；Web / Electron 端到端与视觉回归验收必须运行 `{cli} plugin run web-electron-verify`。"
+  },
+  "scope": "global",
   "runtimeMode": "external-cli",
   "configSchema": [
     {

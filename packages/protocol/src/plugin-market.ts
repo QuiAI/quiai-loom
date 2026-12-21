@@ -7,26 +7,8 @@ export type LoomPluginCategory = typeof LOOM_PLUGIN_CATEGORIES[number];
 export type LoomPluginRuntimeMode = typeof LOOM_PLUGIN_RUNTIME_MODES[number];
 export type PluginConfigValue = string | number | boolean;
 
-/** Only bundled tools with an explicit policy may be enabled outside a project. */
-export type GlobalPluginMode = 'tool' | 'project';
-export type PluginToggleScope = 'global' | 'inherited' | 'override' | 'project';
-
-export function globalPluginMode(id: string): GlobalPluginMode {
-  switch (id) {
-    case 'port-radar':
-    case 'context7':
-    case 'quiteer-plugin-feishu-tables':
-    case 'lanhu-design':
-    case 'web-electron-verify':
-    case 'quiteer-pilot':
-    case 'flutter-dart':
-    case 'sentry-observability':
-    case 'dbhub':
-      return 'tool';
-    default:
-      return 'project';
-  }
-}
+/** Manifest-declared execution scope. `global` plugins may also run in the project-less global service. */
+export type PluginScope = 'global' | 'project';
 
 interface PluginConfigFieldBase {
   key: string;
@@ -52,6 +34,14 @@ export interface PluginWorkspaceRoute {
   icon: string;
 }
 
+/** Declarative session-gate metadata. Injected text is built from this, never from daemon-side tables. */
+export interface PluginInjection {
+  /** One-line usage guidance; `{cli}` is replaced with the resolved CLI invocation. */
+  summary: string;
+  /** When present the plugin is an on-demand data source matched against the user prompt; otherwise it is a base gate. */
+  triggers?: readonly string[];
+}
+
 interface LoomPluginMetadata {
   manifestVersion: 1;
   id: string;
@@ -61,9 +51,12 @@ interface LoomPluginMetadata {
   category: LoomPluginCategory;
   tags: readonly string[];
   recommendedForStacks: readonly string[];
+  /** Defaults to `project` when omitted. Each scope keeps its own explicit enable switch. */
+  scope?: PluginScope;
   runtimeMode: LoomPluginRuntimeMode;
   capabilities?: readonly (PluginCapability | string)[];
   conflictsWith?: readonly string[];
+  injection?: PluginInjection;
   readonly?: boolean;
   navSlot?: { title: string; route: string };
   mcpServer?: { command: string; args: string[] };
@@ -173,9 +166,6 @@ export interface PluginListItem {
   category: LoomPluginCategory;
   enabled: boolean;
   circuitOpen?: boolean;
-  /** Only the enabled bit is inherited. Values and runtime data are always local. */
-  toggleScope?: PluginToggleScope;
-  globalMode?: GlobalPluginMode;
   /** Latest explicit doctor result. Null until a check has run in this workspace. */
   doctor: { status: PluginDoctorStatus; pass: number; warn: number; fail: number } | null;
   recommended: boolean;
@@ -208,7 +198,6 @@ export interface PluginCommands {
   plugin_doctor: PluginCommand<ById & { disableMissing?: boolean }, PluginDoctorResult>;
   plugin_enable: PluginCommand<ById & { switchConflicts?: boolean }, PluginRuntimeState & { doctor: PluginDoctorResult }>;
   plugin_disable: PluginCommand<ById, PluginRuntimeState>;
-  plugin_inherit: PluginCommand<ById, PluginRuntimeState>;
   plugin_config_get: PluginCommand<ById, PluginConfigResult>;
   plugin_config_set: PluginCommand<ById & { key: string; value: PluginConfigValue }, PluginConfigResult>;
   plugin_cache_clear: PluginCommand<ById, PluginRuntimeState>;
@@ -222,7 +211,8 @@ export type PluginCommandName = keyof PluginCommands;
 export interface PluginToggleOutcome {
   workspaceUpdated: boolean;
   enabled: boolean | null;
-  harnessSync: 'not_started' | 'not_required' | 'completed' | 'failed';
+  /** Toggling never edits Harness files: `not_started` means the switch was not written; otherwise `not_required`. */
+  harnessSync: 'not_started' | 'not_required';
 }
 
 export type PluginCommandResult<K extends PluginCommandName> = (

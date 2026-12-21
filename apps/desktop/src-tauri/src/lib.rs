@@ -1286,7 +1286,6 @@ pub fn run() {
             plugin_market::plugin_sentry,
             plugin_market::plugin_data,
             plugin_market::plugin_enable,
-            plugin_market::plugin_inherit,
             plugin_market::plugin_disable,
             plugin_market::plugin_config_get,
             plugin_market::plugin_config_set,

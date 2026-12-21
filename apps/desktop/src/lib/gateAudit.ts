@@ -26,8 +26,6 @@ const DATA_SOURCE_IDS = new Set([
 /** Core check/verify engineering gates that should fire during active coding sessions. */
 const ACTIVE_CHECK_GATES = new Set([
   'graphify',
-  'frontend-lint',
-  'frontend-typecheck',
   'frontend-diagnostics',
   'flutter-dart',
   'quiteer-pilot',
@@ -92,12 +90,7 @@ export function computeGateCompliance(
   nowMs = Date.now(),
 ): GateComplianceReport {
   const enabled = plugins.filter((p) => p.enabled && p.status !== 'circuit_open');
-  const hasSplitDiag = enabled.some(
-    (p) => p.id === 'frontend-lint' || p.id === 'frontend-typecheck',
-  );
-  const activePlugins = enabled.filter(
-    (p) => !(hasSplitDiag && p.id === 'frontend-diagnostics'),
-  );
+  const activePlugins = enabled;
 
   const sorted = [...events].sort(
     (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0),

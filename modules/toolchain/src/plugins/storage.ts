@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setImmediate as yieldIO } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
-import { globalPluginMode, isPluginId, PluginError } from '@quiai/loom-protocol';
+import { isPluginId, PluginError } from '@quiai/loom-protocol';
 import type { PluginSettings, PluginStorage } from '@quiai/loom-protocol';
 import { isGlobalServiceRoot } from '../workspace/shadow-workspace.js';
 
@@ -43,7 +43,7 @@ export class LocalPluginStorage implements PluginStorage {
     private readonly privateSettings: ReadonlyMap<string, string> = new Map(),
   ) {
     this.global = isGlobalServiceRoot(projectRoot);
-    // Standalone plugin adapters also construct this storage with the workspace hash.
+    // Global-service settings live next to the per-workspace plugin-settings directory.
     if (path.basename(path.dirname(settingsRoot)) === 'plugin-settings') {
       this.defaultsRoot = path.join(path.dirname(settingsRoot), 'global');
     }
@@ -71,8 +71,9 @@ export class LocalPluginStorage implements PluginStorage {
   private settingsFile(id: string, create = false, global = this.global): string {
     if (!isPluginId(id)) unsafe();
     const local = this.privateSettings.get(id) ?? this.settingsRoot;
-    const root = !global ? local : this.privateSettings.has(id)
-      ? path.join(path.dirname(local), 'global') : this.defaultsRoot;
+    const root = global
+      ? (this.privateSettings.has(id) ? path.join(path.dirname(local), 'global') : this.defaultsRoot)
+      : local;
     if (!root) unsafe();
     const file = path.join(this.directory(root, create), id + '.json');
     const info = stat(file);
@@ -89,36 +90,15 @@ export class LocalPluginStorage implements PluginStorage {
     });
   }
 
-  inheritedEnabled(id: string, enabledByDefault: boolean): boolean {
-    if (this.global || !this.defaultsRoot || globalPluginMode(id) === 'project') {
-      throw new PluginError('INVALID_PLUGIN_REQUEST', '当前插件不支持继承全局开关。');
-    }
-    return storageOperation(() => {
-      const file = this.settingsFile(id, false, true);
-      if (!stat(file)) return enabledByDefault;
-      // Never merge global tokens, connections, cache state or counters into the project.
-      const { enabled, values } = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (typeof enabled !== 'boolean' || !values || typeof values !== 'object' || Array.isArray(values)) {
-        throw new Error('Malformed global plugin toggle.');
-      }
-      return enabled;
-    });
-  }
-
   read(id: string, enabledByDefault: boolean): LocalSettings {
     return storageOperation(() => {
       if (!isPluginId(id)) unsafe();
-      if (this.global && globalPluginMode(id) === 'project') return { enabled: false, values: {} };
       const file = this.settingsFile(id);
       const exists = !!stat(file);
       const data: PluginSettings = exists
         ? JSON.parse(fs.readFileSync(file, 'utf8'))
         : { enabled: enabledByDefault, values: {} };
-      if (!this.global && this.defaultsRoot && globalPluginMode(id) !== 'project' && (!exists || data.inheritEnabled === true)) {
-        data.enabled = this.inheritedEnabled(id, enabledByDefault);
-        data.inheritEnabled = true;
-      }
-      const counter = this.failureCounter(id);
+      const counter = this.failureCounter(id, false);
       if (counter && stat(counter)) {
         const raw = fs.readFileSync(counter, 'utf8').trim();
         if (!/^\d+$/.test(raw)) throw new Error('Malformed failure count.');
@@ -133,10 +113,9 @@ export class LocalPluginStorage implements PluginStorage {
     });
   }
 
-  // A failed call must not create a project toggle or change global defaults.
-  // Native plugins share the same per-workspace counter with Rust.
-  private failureCounter(id: string, create = false): string | undefined {
-    if (id !== 'git-safety' && globalPluginMode(id) === 'project') return;
+  // A failed call must not create a project toggle or change another scope.
+  // Every plugin shares the per-scope counter with native Rust callers.
+  private failureCounter(id: string, create = false): string {
     const root = this.privateSettings.get(id) ?? this.settingsRoot;
     const file = path.join(this.directory(root, create), id + '.failures');
     const info = stat(file);
@@ -157,15 +136,11 @@ export class LocalPluginStorage implements PluginStorage {
   write(id: string, settings: LocalSettings): void {
     storageOperation(() => {
       const file = this.settingsFile(id, true);
-      const counter = this.failureCounter(id);
-      if (counter && settings.failures && !settings.statusFailure && !stat(counter)) this.writeFailures(id, settings);
-      if (settings.inheritEnabled && !Object.keys(settings.values).length) {
-        // With no local options left, absence is also the native port-radar fallback.
-        fs.rmSync(file, { force: true });
-        return;
-      }
-      this.replace(file, JSON.stringify(counter
-        ? { enabled: settings.enabled, inheritEnabled: settings.inheritEnabled, values: settings.values, databaseProfiles: settings.databaseProfiles } : settings));
+      const counter = this.failureCounter(id, false);
+      if (settings.failures && !settings.statusFailure && !stat(counter)) this.writeFailures(id, settings);
+      this.replace(file, JSON.stringify({
+        enabled: settings.enabled, values: settings.values, databaseProfiles: settings.databaseProfiles,
+      }));
     });
   }
 
@@ -173,8 +148,7 @@ export class LocalPluginStorage implements PluginStorage {
     storageOperation(() => {
       if (!isPluginId(id)) unsafe();
       const counter = this.failureCounter(id, true);
-      if (counter) this.replace(counter, String(settings.failures ?? 0));
-      else this.replace(this.settingsFile(id, true), JSON.stringify(settings));
+      this.replace(counter, String(settings.failures ?? 0));
     });
   }
 

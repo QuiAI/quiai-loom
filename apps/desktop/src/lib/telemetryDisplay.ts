@@ -1,8 +1,7 @@
 import type { TelemetryEventItem } from '@/bridge/monitor';
 
 export const PLUGIN_FALLBACK_NAMES: Record<string, string> = {
-  'frontend-lint': 'Oxlint 代码检查',
-  'frontend-typecheck': 'TypeScript / Vue 类型',
+  'frontend-diagnostics': '前端诊断',
   'lanhu-design': '蓝湖原型',
   'quiteer-plugin-feishu-tables': '飞书 CLI',
   'ai-harness': 'AI 接入',

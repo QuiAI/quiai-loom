@@ -10,8 +10,13 @@
     "lanhu"
   ],
   "recommendedForStacks": [],
+  "scope": "global",
   "runtimeMode": "in-process",
   "uiSurface": "workspace-page",
+  "injection": {
+    "summary": "蓝湖设计稿门禁已命中；涉及页面样式、切图或接口文档时必须优先读取蓝湖数据源 (`pull_source` / `{cli} sources pull lanhu`)。",
+    "triggers": ["蓝湖", "lanhu", "原型", "设计稿", "切图", "接口文档", "样式稿", "ui稿", "设计图"]
+  },
   "workspaceRoute": {
     "routeId": "lanhu-design",
     "label": "蓝湖原型",

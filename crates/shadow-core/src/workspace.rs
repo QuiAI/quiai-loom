@@ -66,7 +66,8 @@ pub fn global_service_root() -> Result<String, String> {
     Ok(resolve_canonical_path(&root))
 }
 
-/// Read the same workspace setting used by the daemon plugin registry.
+/// Read the same explicit per-scope switch used by the daemon plugin registry.
+/// Scopes never share a switch: the global service and each workspace have their own defaults.
 pub fn plugin_is_enabled(home: &Path, canonical_root: &str, id: &str) -> bool {
     let root = home.join(".config/quiteer-loom");
     let settings = root.join(if id == "dbhub" {
@@ -74,9 +75,6 @@ pub fn plugin_is_enabled(home: &Path, canonical_root: &str, id: &str) -> bool {
     } else {
         "plugin-settings"
     });
-    let local = settings
-        .join(compute_project_hash(canonical_root))
-        .join(format!("{id}.json"));
     let shared = matches!(
         id,
         "port-radar"
@@ -102,7 +100,7 @@ pub fn plugin_is_enabled(home: &Path, canonical_root: &str, id: &str) -> bool {
             | "lanhu-design"
             | "quiteer-plugin-feishu-tables"
     );
-    let read_setting = |path: &Path| -> Result<Option<(bool, bool)>, ()> {
+    let read_setting = |path: &Path| -> Result<Option<bool>, ()> {
         if path.is_symlink() || path.parent().is_some_and(Path::is_symlink) {
             return Err(());
         }
@@ -119,22 +117,15 @@ pub fn plugin_is_enabled(home: &Path, canonical_root: &str, id: &str) -> bool {
             .get("enabled")
             .and_then(crate::json::JsonValue::as_bool)
             .ok_or(())?;
-        let inherit = value
-            .get("inheritEnabled")
-            .and_then(crate::json::JsonValue::as_bool)
-            == Some(true);
-        Ok(Some((enabled, inherit)))
+        Ok(Some(enabled))
     };
-    if !global {
-        match read_setting(&local) {
-            Ok(Some((enabled, inherit))) if !inherit || !shared => return enabled,
-            Err(()) => return false,
-            _ if !shared => return default_enabled,
-            _ => {}
-        }
-    }
-    match read_setting(&settings.join("global").join(format!("{id}.json"))) {
-        Ok(Some((enabled, _))) => enabled,
+    let directory = if global {
+        settings.join("global")
+    } else {
+        settings.join(compute_project_hash(canonical_root))
+    };
+    match read_setting(&directory.join(format!("{id}.json"))) {
+        Ok(Some(enabled)) => enabled,
         Ok(None) => default_enabled,
         Err(()) => false,
     }
@@ -206,8 +197,9 @@ mod tests {
     }
 
     #[test]
-    fn native_port_toggle_inherits_only_when_there_is_no_local_override() {
+    fn native_toggles_are_explicit_per_scope() {
         let home = env::temp_dir().join(format!("loom-scope-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
         let settings = home.join(".config/quiteer-loom/plugin-settings");
         let root = resolve_canonical_path(&home.join("project"));
         let project = settings.join(compute_project_hash(&root));
@@ -215,22 +207,32 @@ mod tests {
         fs::create_dir_all(settings.join("global")).unwrap();
         let off = r#"{"enabled":false,"values":{}}"#;
         fs::write(settings.join("global/port-radar.json"), off).unwrap();
-        fs::write(settings.join("global/git-safety.json"), off).unwrap();
-        assert!(!plugin_is_enabled(&home, &root, "port-radar"));
-        assert!(plugin_is_enabled(&home, &root, "git-safety"));
         fs::write(
-            project.join("port-radar.json"),
+            settings.join("global/context7.json"),
             r#"{"enabled":true,"values":{}}"#,
         )
         .unwrap();
+        // Global switches never leak into a workspace; each scope keeps its own default.
         assert!(plugin_is_enabled(&home, &root, "port-radar"));
+        assert!(plugin_is_enabled(&home, &root, "git-safety"));
+        assert!(!plugin_is_enabled(&home, &root, "context7"));
+        fs::write(project.join("port-radar.json"), off).unwrap();
+        assert!(!plugin_is_enabled(&home, &root, "port-radar"));
+        // Legacy inheritEnabled files are honoured as their stored explicit switch.
         fs::write(
             project.join("port-radar.json"),
             r#"{"enabled":true,"inheritEnabled":true,"values":{"port":1}}"#,
         )
         .unwrap();
-        assert!(!plugin_is_enabled(&home, &root, "port-radar"));
+        assert!(plugin_is_enabled(&home, &root, "port-radar"));
         assert!(!plugin_is_enabled(&home, &root, "context7"));
+        let service_dir = home.join(".config/quiteer-loom/global-service");
+        fs::create_dir_all(&service_dir).unwrap();
+        let service = resolve_canonical_path(&service_dir);
+        // Project-scoped native plugins stay off in the global service.
+        assert!(!plugin_is_enabled(&home, &service, "git-safety"));
+        assert!(!plugin_is_enabled(&home, &service, "port-radar"));
+        assert!(plugin_is_enabled(&home, &service, "context7"));
         let secrets = home.join(".config/quiteer-loom/secrets/global");
         fs::create_dir_all(&secrets).unwrap();
         fs::write(
@@ -238,7 +240,8 @@ mod tests {
             r#"{"enabled":true,"values":{}}"#,
         )
         .unwrap();
-        assert!(plugin_is_enabled(&home, &root, "dbhub"));
+        assert!(plugin_is_enabled(&home, &service, "dbhub"));
+        assert!(!plugin_is_enabled(&home, &root, "dbhub"));
         fs::remove_dir_all(home).unwrap();
     }
 }

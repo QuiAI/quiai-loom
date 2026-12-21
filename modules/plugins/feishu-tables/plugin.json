@@ -34,11 +34,16 @@
     ],
     "recommendedForStacks": [],
     "uiSurface": "workspace-page",
+    "injection": {
+      "summary": "飞书多维表格与任务门禁已命中；涉及需求单、任务或表数据时必须先读取飞书数据源，禁止凭记忆编造字段。",
+      "triggers": ["飞书", "feishu", "多维表格", "bitable", "任务单", "需求单", "需求表", "排期", "缺陷表", "飞书任务"]
+    },
     "workspaceRoute": {
       "routeId": "quiteer-plugin-feishu-tables",
       "label": "飞书 CLI",
       "icon": "table"
     },
+    "scope": "global",
     "runtimeMode": "in-process",
     "configSchema": [
       {

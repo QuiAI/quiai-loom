@@ -69,7 +69,7 @@ const legacyCategories = {
 export function parseLoomPluginManifest(value: unknown): LoomPluginManifest {
   check(object(value), 'manifest');
   check(hasOnly(value, ['manifestVersion', 'id', 'name', 'version', 'description', 'category', 'tags',
-    'recommendedForStacks', 'runtimeMode', 'uiSurface', 'workspaceRoute', 'configSchema', 'capabilities', 'conflictsWith', 'readonly', 'navSlot', 'skills', 'mcpServer']), 'manifest keys');
+    'recommendedForStacks', 'scope', 'runtimeMode', 'uiSurface', 'workspaceRoute', 'configSchema', 'capabilities', 'conflictsWith', 'injection', 'readonly', 'navSlot', 'skills', 'mcpServer']), 'manifest keys');
   check(value.manifestVersion === 1, 'manifestVersion');
   check(isPluginId(value.id), 'id');
   check(text(value.name), 'name');
@@ -94,7 +94,18 @@ export function parseLoomPluginManifest(value: unknown): LoomPluginManifest {
   }
   if (value.conflictsWith !== undefined) check(uniqueStrings(value.conflictsWith)
     && (value.conflictsWith as unknown[]).every(other => isPluginId(other) && other !== id), 'conflictsWith');
+  if (value.injection !== undefined) {
+    const injection = value.injection;
+    check(object(injection) && hasOnly(injection, ['summary', 'triggers'])
+      && text(injection.summary) && injection.summary.trim().length <= 512, 'injection');
+    if (injection.triggers !== undefined) {
+      check(Array.isArray(injection.triggers) && injection.triggers.length >= 1 && injection.triggers.length <= 32
+        && uniqueStrings(injection.triggers)
+        && injection.triggers.every(trigger => trigger.length <= 64 && trigger === trigger.trim()), 'injection triggers');
+    }
+  }
   check(value.readonly === undefined || typeof value.readonly === 'boolean', 'readonly');
+  check(value.scope === undefined || oneOf(['global', 'project'], value.scope), 'scope');
   if (value.mcpServer !== undefined) {
     const server = value.mcpServer;
     check(object(server) && hasOnly(server, ['command', 'args']) && text(server.command)

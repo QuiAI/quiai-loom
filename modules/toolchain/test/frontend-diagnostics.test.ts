@@ -104,11 +104,11 @@ test('frontend plugin recommends a detected project, switches real IPC diagnosti
     const ipc = new IpcClient(daemon.workspace.paths.socketPath);
     type Reply<T> = { ok: true; result: T } | { ok: false; message: string };
     async function plugin<T>(command: string, fields: Record<string, unknown> = {}) {
-      const reply = await ipc.call<Reply<T>>('plugin_command', { command: 'plugin_' + command, id: 'frontend-lint', ...fields });
+      const reply = await ipc.call<Reply<T>>('plugin_command', { command: 'plugin_' + command, id: 'frontend-diagnostics', ...fields });
       assert.ok(reply.ok, !reply.ok ? reply.message : undefined);
       return reply.result;
     }
-    const entry = (await plugin<PluginListItem[]>('list')).find(item => item.manifest.id === 'frontend-lint');
+    const entry = (await plugin<PluginListItem[]>('list')).find(item => item.manifest.id === 'frontend-diagnostics');
     assert.equal(entry?.category, 'dev-diagnostics');
     assert.equal(entry?.recommended, true);
     assert.equal(entry?.enabled, true);
@@ -138,8 +138,8 @@ test('frontend plugin recommends a detected project, switches real IPC diagnosti
     assert.equal((await ipc.triggerLint({})).lintFailure, undefined);
     const doctor = await plugin<{ checks: { key: string; status: string }[] }>('doctor');
     assert.ok(doctor.checks.some(check => check.key === 'lint' && check.status === 'pass'));
-    const running = (await plugin<PluginStatusResult>('status')).plugins.find(item => item.id === 'frontend-lint');
-    assert.equal(running?.cachePath, path.join(daemon.workspace.paths.rootDir, 'plugins', 'frontend-lint'));
+    const running = (await plugin<PluginStatusResult>('status')).plugins.find(item => item.id === 'frontend-diagnostics');
+    assert.equal(running?.cachePath, path.join(daemon.workspace.paths.rootDir, 'plugins', 'frontend-diagnostics'));
     assert.equal(fs.existsSync(path.join(running.cachePath, '.oxlintrc.json')), false);
 
     await plugin('disable');
@@ -181,7 +181,7 @@ test('non-frontend repositories are not recommended and do not start diagnostic 
     const ipc = new IpcClient(daemon.workspace.paths.socketPath);
     const reply = await ipc.call<{ ok: boolean; result: PluginListItem[] }>('plugin_command', { command: 'plugin_list' });
     assert.ok(reply.ok);
-    const entry = reply.result.find(item => item.manifest.id === 'frontend-lint');
+    const entry = reply.result.find(item => item.manifest.id === 'frontend-diagnostics');
     assert.deepEqual([entry?.enabled, entry?.recommended, entry?.matchedStacks], [false, false, []]);
     assert.deepEqual(Object.values((await ipc.health()).engines).map(engine => engine.status), ['disabled', 'disabled']);
   } finally {
@@ -268,7 +268,7 @@ test('invalid host lint configuration stays incomplete without tripping the circ
       assert.ok((await ipc.triggerLint({ files: ['entry.ts'] })).lintFailure);
     }
     const status = await ipc.call<{ result: PluginStatusResult }>('plugin_command', { command: 'plugin_status' });
-    assert.equal(status.result.plugins.find(plugin => plugin.id === 'frontend-lint')?.consecutiveFailures, 0);
+    assert.equal(status.result.plugins.find(plugin => plugin.id === 'frontend-diagnostics')?.consecutiveFailures, 0);
     assert.ok((await ipc.getDiagnostics({ fresh: true, sources: ['oxlint'] })).lintFailure);
     fs.writeFileSync(config, '{"rules":{"no-debugger":"error"}}');
     const repaired = await ipc.getDiagnostics({ fresh: true, sources: ['oxlint'] });
@@ -291,7 +291,7 @@ test('failed foreground lint trips the diagnostics circuit while the daemon stay
       assert.ok((await ipc.triggerLint({ files: ['entry.ts'] })).lintFailure);
     }
     const status = await ipc.call<{ result: PluginStatusResult }>('plugin_command', { command: 'plugin_status' });
-    assert.equal(status.result.plugins.find(plugin => plugin.id === 'frontend-lint')?.status, 'circuit_open');
+    assert.equal(status.result.plugins.find(plugin => plugin.id === 'frontend-diagnostics')?.status, 'circuit_open');
     assert.match((await ipc.health()).engines.lint.detail ?? '', /circuit is open|ENOENT|missing-oxlint/i);
   } finally {
     await daemon.stop();

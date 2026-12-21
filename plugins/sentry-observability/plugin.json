@@ -11,8 +11,13 @@
     "readonly"
   ],
   "recommendedForStacks": [],
+  "scope": "global",
   "runtimeMode": "external-cli",
   "uiSurface": "drawer",
+  "injection": {
+    "summary": "Sentry 告警门禁已命中；排查线上报错前必须先拉取对应 Sentry Issue 堆栈上下文。",
+    "triggers": ["sentry", "报错", "异常", "堆栈", "stacktrace", "线上崩溃", "告警", "issue"]
+  },
   "configSchema": [
     {
       "key": "baseUrl",

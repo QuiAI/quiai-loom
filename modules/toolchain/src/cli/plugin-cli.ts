@@ -13,7 +13,7 @@ const aliases = new Map<string, PluginCommandName>([
   ['sentry_release_regressions', 'plugin_sentry'],
   ['schema', 'plugin_schema'],
   ['list', 'plugin_list'], ['doctor', 'plugin_doctor'],
-  ['enable', 'plugin_enable'], ['disable', 'plugin_disable'], ['inherit', 'plugin_inherit'],
+  ['enable', 'plugin_enable'], ['disable', 'plugin_disable'],
   ['config get', 'plugin_config_get'], ['config set', 'plugin_config_set'],
   ['cache clear', 'plugin_cache_clear'], ['status', 'plugin_status'],
   ['logs', 'plugin_logs'], ['restart', 'plugin_restart'], ['recover', 'plugin_recover'],
@@ -49,14 +49,13 @@ export function parsePluginArgs(argv: string[]) {
   }
   const command = aliases.get(action === 'config' || action === 'cache' ? action + ' ' + args.shift() : action ?? '');
   const invalid = () => new PluginError('INVALID_PLUGIN_REQUEST',
-    'Usage: loom plugin sentry_list_issues|sentry_get_crash_packet|sentry_release_regressions [filters] --json, or loom plugin list|schema|doctor|enable|disable|inherit|config get|config set|cache clear|status|logs|restart|recover [id] [--project dir | --global] [--disable-missing (doctor only)] --json');
+    'Usage: loom plugin sentry_list_issues|sentry_get_crash_packet|sentry_release_regressions [filters] --json, or loom plugin list|schema|doctor|enable|disable|config get|config set|cache clear|status|logs|restart|recover [id] [--project dir | --global] [--disable-missing (doctor only)] --json');
   if (!command) throw invalid();
   const id = command === 'plugin_sentry' ? 'sentry-observability' : command === 'plugin_list' || command === 'plugin_status' ? undefined : args.shift();
   if (id?.startsWith('-') || (id === undefined && command !== 'plugin_list' && command !== 'plugin_status')) throw invalid();
 
   const flags = new Map<string, string>();
-  const allowed = new Set(['--project', '--json']);
-  if (command !== 'plugin_inherit') allowed.add('--global');
+  const allowed = new Set(['--project', '--json', '--global']);
   if (command === 'plugin_config_set') {
     allowed.add('--key');
     allowed.add('--value');

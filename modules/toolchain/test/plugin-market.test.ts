@@ -38,14 +38,14 @@ function fixture(t: TestContext) {
   return { root, project, config, cache, cacheBase, storage, workspace };
 }
 
-test('plugin_list exposes all fifteen bundled plugins with three dev-ops entries', async t => {
+test('plugin_list exposes all fourteen bundled plugins with three dev-ops entries', async t => {
   const { workspace, config, project } = fixture(t);
   fs.writeFileSync(path.join(project, 'main.ts'), 'export {};');
   const response = await new PluginMarket(workspace, config).command({ command: 'plugin_list' });
   assert.ok(response.ok && Array.isArray(response.result));
   const ids = response.result.map(entry => entry.manifest.id);
   assert.equal(new Set(ids).size, ids.length);
-  assert.equal(ids.length, 15);
+  assert.equal(ids.length, 14);
   const devOps = response.result.filter(entry => entry.category === 'dev-ops');
   assert.deepEqual(devOps.map(entry => entry.manifest.id).sort(), ['git-safety', 'port-radar', 'sentry-observability']);
   const sentry = response.result.find(entry => entry.manifest.id === 'sentry-observability');
@@ -88,32 +88,29 @@ test('enable checks the new configuration once and returns missing dependencies 
   assert.equal(calls, 1);
 });
 
-test('global plugin defaults apply live, legacy workspace switches win and inherit preserves local secrets', async t => {
+test('global-scope plugins keep explicit switches and secrets per scope', async t => {
   const { global, local, config, workspace } = globalFixture(t);
   const id = 'context7';
   const key = 'CONTEXT7_API_KEY';
-  const scope = () => local.runtime.list(new Set()).find(plugin => plugin.manifest.id === id)?.toggleScope;
   const dir = path.join(config, 'plugin-settings', workspace.paths.projectHash);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, id + '.json'), JSON.stringify({ enabled: false, values: { [key]: 'private-workspace' } }));
   global.runtime.configSet(id, key, 'private-global');
+  assert.equal(global.runtime.list(new Set()).find(plugin => plugin.manifest.id === id)?.manifest.scope, 'global');
   assert.deepEqual((await global.command({ command: 'plugin_enable', id })).toggle,
     { workspaceUpdated: true, enabled: true, harnessSync: 'not_required' });
-  assert.equal(scope(), 'override');
+  // Enabling in the global service never flips a workspace switch.
   assert.equal(local.runtime.enabled(id), false);
-  assert.ok((await local.command({ command: 'plugin_inherit', id })).ok);
-  assert.equal(scope(), 'inherited');
-  assert.equal(local.runtime.enabled(id), true);
+  local.runtime.enable(id, true);
   assert.equal(await local.runtime.execute(id, 'test', 'test', async ctx => ctx.config[key]), 'private-workspace');
   assert.equal(await global.runtime.execute(id, 'test', 'test', async ctx => ctx.config[key]), 'private-global');
   global.runtime.enable(id, false);
-  assert.equal(local.runtime.enabled(id), false);
-  local.runtime.enable(id, true);
-  assert.equal(scope(), 'override');
   assert.equal(global.runtime.enabled(id), false);
   assert.equal(local.runtime.enabled(id), true);
-  assert.ok(!(await global.command({ command: 'plugin_inherit', id })).ok);
-  assert.ok(!(await local.command({ command: 'plugin_inherit', id: 'git-safety' })).ok);
+  local.runtime.enable(id, false);
+  assert.equal(local.runtime.enabled(id), false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(config, 'plugin-settings', 'global', id + '.json'), 'utf8')).enabled, false);
+  assert.throws(() => parsePluginArgs(['inherit', id, '--project', '.']), { code: 'INVALID_PLUGIN_REQUEST' });
 });
 
 test('global plugin settings never share credentials, caches, native counters or a circuit with a workspace', async t => {
@@ -122,7 +119,7 @@ test('global plugin settings never share credentials, caches, native counters or
   const dir = path.join(config, 'plugin-settings', workspace.paths.projectHash);
   global.runtime.configSet('dbhub', 'dsn', 'postgresql://test:private@localhost/test');
   global.runtime.enable('dbhub', true);
-  assert.equal(local.runtime.enabled('dbhub'), true);
+  assert.equal(local.runtime.enabled('dbhub'), false);
   assert.equal(local.runtime.configGet('dbhub').values.dsn, undefined);
   assert.ok(fs.existsSync(path.join(config, 'secrets', 'global', 'dbhub.json')));
   global.runtime.configSet('context7', 'CONTEXT7_API_KEY', 'private-global');
@@ -137,20 +134,20 @@ test('global plugin settings never share credentials, caches, native counters or
   assert.equal(fs.readFileSync(path.join(dir, id + '.failures'), 'utf8').trim(), '3');
   assert.equal(fs.existsSync(path.join(config, 'plugin-settings', service.paths.projectHash, id + '.failures')), false);
   global.runtime.enable(id, false);
-  assert.equal(local.runtime.enabled(id), false);
-  local.runtime.enable(id, true);
-  assert.equal(local.runtime.state(id).status, 'circuit_open');
-  local.runtime.enable(id, 'inherit');
-  assert.equal(fs.existsSync(path.join(dir, id + '.json')), false);
-  assert.equal(local.runtime.enabled(id), false);
+  assert.equal(global.runtime.enabled(id), false);
+  // The workspace default stays on even though the global scope is off.
+  assert.equal(local.runtime.enabled(id), true);
+  local.runtime.enable(id, false);
+  assert.equal(local.runtime.state(id).status, 'disabled');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, id + '.json'), 'utf8')).enabled, false);
 });
 
 test('global plugin CLI and market isolate repository-only operations and never default to cwd', async t => {
   const { global, service } = globalFixture(t);
   const list = await global.command({ command: 'plugin_list' });
   assert.ok(list.ok && Array.isArray(list.result));
-  assert.ok(list.result.every(item => !item.recommended && item.toggleScope === 'global'));
-  for (const id of ['git-safety', 'ai-harness', 'frontend-lint', 'graphify']) {
+  assert.ok(list.result.every(item => !item.recommended));
+  for (const id of ['git-safety', 'ai-harness', 'frontend-diagnostics', 'graphify']) {
     assert.equal(global.runtime.enabled(id), false);
     for (const command of ['plugin_enable', 'plugin_config_set', 'plugin_doctor', 'plugin_cache_clear']) {
       const blocked = await global.command({ command, id });
@@ -173,12 +170,11 @@ test('global plugin CLI and market isolate repository-only operations and never 
     ['web-electron-verify', 'attach-check'], ['flutter-dart', 'devices']]) {
     assert.equal(parsePluginArgs([...args, '--global', '--json']).projectRoot, service.paths.projectRoot);
   }
-  assert.equal(parsePluginArgs(['inherit', 'dbhub', '--project', '.']).params.command, 'plugin_inherit');
   assert.ok(parsePluginArgs(['config', 'set', 'context7', '--key', 'CONTEXT7_API_KEY', '--stdin', '--global']).fromStdin);
   for (const action of ['session-status', 'runtime-errors']) {
     assert.ok(parsePluginArgs(['flutter-dart', action, '--stdin', '--json']).fromStdin);
   }
-  for (const args of [['list', '--project', '.'], ['context7', 'scan'], ['graphify', 'query'], ['inherit', 'dbhub']]) {
+  for (const args of [['list', '--project', '.'], ['context7', 'scan'], ['graphify', 'query'], ['enable', 'dbhub', '--project', '.']]) {
     assert.throws(() => parsePluginArgs([...args, '--global']), { code: 'INVALID_PLUGIN_REQUEST' });
   }
 });
@@ -187,6 +183,7 @@ test('only explicit checks disable missing prerequisites in the selected scope a
   const { global, local, config, workspace } = globalFixture(t);
   const id = 'sentry-observability';
   global.runtime.enable(id, true);
+  local.runtime.enable(id, true);
   local.runtime.configSet(id, 'orgSlug', 'workspace-org');
   const before = local.runtime.configGet(id);
   const check = (globalScope = false) => parsePluginArgs(['doctor', id, '--disable-missing',
@@ -230,7 +227,7 @@ test('a missing executable is definitive for Git and port radar, without touchin
   assert.deepEqual(fs.readdirSync(project), []);
 });
 
-test('automatic disable requires explicit evidence and preserves partial Harness results', async t => {
+test('automatic disable requires explicit evidence and leaves Harness files to explicit sync', async t => {
   const { local } = globalFixture(t);
   const id = manifest.id;
   let missing = false;
@@ -244,12 +241,9 @@ test('automatic disable requires explicit evidence and preserves partial Harness
   assert.equal(local.runtime.enabled(id), true);
   assert.equal(unavailable.toggle, undefined);
   missing = true;
-  t.mock.method(local as unknown as { syncHarness(): Promise<string> }, 'syncHarness', async () => {
-    throw new PluginError('PLUGIN_CONFIG_INVALID', 'sync failed');
-  });
-  const partial = await check();
-  assert.ok(!partial.ok && partial.code === 'PLUGIN_CONFIG_INVALID' && partial.doctor?.checks[0].missingRequired === 'component');
-  assert.deepEqual(partial.toggle, { workspaceUpdated: true, enabled: false, harnessSync: 'failed' });
+  const disabled = await check();
+  assert.ok(!disabled.ok && disabled.doctor?.status === 'fail' && disabled.doctor.checks[0].missingRequired === 'component');
+  assert.deepEqual(disabled.toggle, { workspaceUpdated: true, enabled: false, harnessSync: 'not_required' });
   assert.equal(local.runtime.enabled(id), false);
   for (const entry of [{ status: 'warn', missingRequired: 'component' }, { status: 'fail', missingRequired: true }]) {
     assert.throws(() => parsePluginDoctorChecks([{ key: 'tool', label: 'Test', ...entry }]), { code: 'PLUGIN_DOCTOR_FAILED' });
@@ -511,14 +505,14 @@ test('catalog recommends one descriptor for both Web and Flutter without writing
   assert.ok(list.ok && Array.isArray(list.result));
   assert.deepEqual(list.result.map(item => [item.manifest.id, item.matchedStacks]), [
     ['ai-harness', []], ['codegraph', ['vue']], ['context7', ['node', 'vue', 'dart', 'flutter']], ['dbhub', []], ['fixture', ['vue', 'flutter']],
-    ['flutter-dart', ['flutter']], ['frontend-lint', ['frontend-lint']], ['frontend-typecheck', ['frontend-typecheck']], ['git-safety', []], ['graphify', ['vue', 'flutter']],
+    ['flutter-dart', ['flutter']], ['frontend-diagnostics', ['frontend-diagnostics']], ['git-safety', []], ['graphify', ['vue', 'flutter']],
     ['lanhu-design', []], ['port-radar', []], ['quiteer-pilot', ['vue']], [FEISHU_PLUGIN_ID, []], ['sentry-observability', []], ['web-electron-verify', ['vue']],
   ]);
   assert.ok(list.result.every(item => item.category === item.manifest.category));
   assert.deepEqual(list.result.map(item => item.category), [
     'ai-knowledge', 'ai-knowledge', 'ai-knowledge', 'dev-diagnostics', 'dev-diagnostics', 'dev-diagnostics',
-    'dev-diagnostics', 'dev-diagnostics', 'dev-ops', 'ai-knowledge', 'collaboration', 'dev-ops',
-    'dev-diagnostics', 'collaboration', 'dev-ops', 'dev-diagnostics',
+    'dev-diagnostics', 'dev-ops', 'ai-knowledge', 'collaboration', 'dev-ops', 'dev-diagnostics',
+    'collaboration', 'dev-ops', 'dev-diagnostics',
   ]);
   const doctor = await market.command({ command: 'plugin_doctor', id: 'fixture' });
   assert.ok(!doctor.ok && doctor.incomplete && doctor.doctor?.checks[0].status === 'fail');

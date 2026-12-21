@@ -47,3 +47,6 @@ desktop.ini
 *.swp
 *.swo
 *~
+
+# WorkBuddy workspace memory (local agent notes)
+.workbuddy/

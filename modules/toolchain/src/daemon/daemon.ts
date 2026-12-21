@@ -21,7 +21,8 @@ import { DiagnosticsStore } from '../diagnostics/store.js';
 import { IpcServer } from '../ipc/server.js';
 import { FEISHU_PLUGIN_ID, openWorkspaceFeishuTaskRequest } from '../plugins/feishu-adapter.js';
 import { PluginMarket, pluginFailure } from '../plugins/market.js';
-import { FRONTEND_LINT_ID, isFrontendConfig, isFrontendDiagnosticPluginId, loadFrontendDiagnostics } from '../plugins/frontend-diagnostics-adapter.js';
+import { FRONTEND_DIAGNOSTICS_ID, isFrontendConfig, isFrontendDiagnosticPluginId, loadFrontendDiagnostics } from '../plugins/frontend-diagnostics-adapter.js';
+import { buildPluginGate, gateDirective } from '../plugins/gate.js';
 import { TelemetryTracker } from '../telemetry/tracker.js';
 import { analyzeFileImpact } from '../tools/file-impact.js';
 import { checkIpcBridge } from '../tools/ipc-bridge.js';
@@ -68,7 +69,7 @@ const GLOBAL_METHODS = new Set<IpcMethod>([
 ]);
 
 const DIAGNOSTICS_LIFECYCLE_COMMANDS = new Set([
-  'plugin_enable', 'plugin_disable', 'plugin_inherit', 'plugin_config_set', 'plugin_cache_clear', 'plugin_restart', 'plugin_recover',
+  'plugin_enable', 'plugin_disable', 'plugin_config_set', 'plugin_cache_clear', 'plugin_restart', 'plugin_recover',
 ]);
 
 const IGNORED_DIRS = new Set([
@@ -147,7 +148,7 @@ export class ShadowToolchainDaemon {
     }, ({ pluginId, toolName, caller, durationMs, status }) => {
       // Enriched IPC events below already include file paths, source aliases or snapshot labels.
       if (caller === 'desktop' || caller === 'daemon' || caller === 'runtime') return;
-      if (pluginId === FRONTEND_LINT_ID && toolName === 'lint') return;
+      if (pluginId === FRONTEND_DIAGNOSTICS_ID && toolName === 'lint') return;
       if (status === 'success' && ['create_snapshot', 'pull_source', 'report_back_source'].includes(toolName)) return;
       if (status === 'success' && caller === 'ipc' && toolName === 'acquire_file_locks') return;
       const agent = ['cli', 'mcp', 'hook-cli', 'codex', 'antigravity', 'cursor', 'claude-code', 'deepseek', 'workbuddy']
@@ -288,7 +289,7 @@ export class ShadowToolchainDaemon {
     let incomplete: PluginError | undefined;
     if (engine) {
       try {
-        return await this.market.runtime.execute(FRONTEND_LINT_ID, 'lint', params.caller ?? 'cli', async ctx => {
+        return await this.market.runtime.execute(FRONTEND_DIAGNOSTICS_ID, 'lint', params.caller ?? 'cli', async ctx => {
           const abort = () => engine.stop();
           ctx.signal.addEventListener('abort', abort, { once: true });
           try {
@@ -319,10 +320,14 @@ export class ShadowToolchainDaemon {
   }
 
   private diagnosticStates(): DaemonHealthResult['engines'] {
-    const fallback = (name: string) => ({
-      name, active: false, status: this.frontendError ? 'error' as const : 'disabled' as const,
-      detail: this.frontendError ?? 'Frontend diagnostics plugin is disabled or unavailable',
-    });
+    const fallback = (name: string) => {
+      let detail = this.frontendError ?? 'Frontend diagnostics plugin is disabled or unavailable';
+      if (!this.frontendError && this.market.runtime.has(FRONTEND_DIAGNOSTICS_ID)
+        && this.market.runtime.state(FRONTEND_DIAGNOSTICS_ID, 0).status === 'circuit_open') {
+        detail = 'Frontend diagnostics circuit is open.';
+      }
+      return { name, active: false, status: this.frontendError ? 'error' as const : 'disabled' as const, detail };
+    };
     return this.frontendDiagnostics?.states() ?? { lint: fallback('oxlint'), typecheck: fallback('ts7') };
   }
 
@@ -528,7 +533,7 @@ export class ShadowToolchainDaemon {
           caller: params.caller ?? 'hook-cli',
           tool: 'trigger_lint',
           files: res.scannedFiles,
-          pluginId: attempted ? FRONTEND_LINT_ID : undefined,
+          pluginId: attempted ? FRONTEND_DIAGNOSTICS_ID : undefined,
           durationMs: Date.now() - t0,
           blocked: !attempted,
           note: attempted ? undefined : '未启动代码检查',
@@ -584,26 +589,11 @@ export class ShadowToolchainDaemon {
         return { enabled: false, compactText: '' };
       }
       const cli = cliCommand();
-      let summary = `Graphify 图谱门禁已激活；跨模块探索或改动前优先调用 MCP 工具 \`get_repo_map\` / \`read_code_skeleton\` / \`get_file_impact\`，或运行 \`${cli} plugin run graphify query <keyword>\` / \`god-nodes\`。`;
-      let note = 'gate-ready';
-      try {
-        const probe = Promise.race([
-          this.market.command({ id: 'graphify', command: 'plugin_cli', args: ['status'] }, 'daemon'),
-          new Promise<null>(resolve => setTimeout(() => resolve(null), 1000)),
-        ]);
-        const reply = await probe;
-        if (reply && reply.ok && reply.result && typeof reply.result === 'object') {
-          const r = reply.result as Record<string, unknown>;
-          const nodes = r.nodeCount ?? r.nodes;
-          const communities = r.communityCount ?? r.communities;
-          if (typeof nodes === 'number') {
-            note = `${nodes} nodes` + (typeof communities === 'number' ? ` · ${communities} clusters` : '');
-            summary = `Graphify 图谱就绪（${note}）；跨模块探索优先调用 MCP 工具 \`get_repo_map\` / \`read_code_skeleton\` / \`get_file_impact\`，或运行 \`${cli} plugin run graphify query <keyword>\` / \`god-nodes\`。`;
-          }
-        }
-      } catch {
-        note = 'gate-unbuilt';
-      }
+      const graphify = this.market.runtime.list(new Set()).find(item => item.manifest.id === 'graphify');
+      const summary = graphify
+        ? gateDirective(graphify.manifest, cli)
+        : `Graphify 知识图谱门禁已开启；跨模块探索或改动前优先调用 MCP 工具 \`get_repo_map\` / \`read_code_skeleton\` / \`get_file_impact\`，或运行 \`${cli} plugin run graphify query <keyword>\` / \`god-nodes\`。`;
+      const note = 'gate-ready';
       const compactText = `- [Graphify Gate] ${summary}`;
       if (params.caller !== 'desktop') {
         this.telemetry.record({
@@ -633,153 +623,27 @@ export class ShadowToolchainDaemon {
         const { status } = this.market.runtime.state(item.manifest.id, 0);
         return status !== 'disabled' && status !== 'circuit_open';
       });
-      const hasSplitDiagnostics = active.some(
-        (item) => item.manifest.id === 'frontend-lint' || item.manifest.id === 'frontend-typecheck',
-      );
-      const filtered = active.filter(
-        (item) => !(hasSplitDiagnostics && item.manifest.id === 'frontend-diagnostics'),
-      );
-      if (filtered.length === 0) {
+      if (active.length === 0) {
         return { enabled: false, activePlugins: [], compactText: '' };
       }
 
-      const dataSourceKeywords: Record<string, RegExp> = {
-        'lanhu-design': /蓝湖|lanhu|原型|设计稿|切图|接口文档|样式稿|ui稿|设计图/i,
-        [FEISHU_PLUGIN_ID]: /飞书|feishu|多维表格|bitable|任务单|需求单|需求表|排期|缺陷表|飞书任务/i,
-        dbhub: /数据库|dbhub|mysql|postgres|sqlite|mssql|sql|表结构|schema|字段|库表|查表/i,
-        context7: /context7|官方文档|第三方库|sdk|api文档|api用法|怎么用|迁移指南|migration|版本升级/i,
-        'sentry-observability': /sentry|报错|异常|堆栈|stacktrace|线上崩溃|告警|issue/i,
-      };
-      const isDataSource = (id: string) => Object.prototype.hasOwnProperty.call(dataSourceKeywords, id);
-
-      const cli = cliCommand();
-      const gateDirectives: Record<string, string> = {
-        codegraph:
-          `CodeGraph 用于符号调用与影响分析。先运行 \`${cli} plugin run codegraph status\`，需要时建图或同步，再用 callers / callees / impact 查询并核对源码。`,
-        graphify:
-          `Graphify 知识图谱门禁已开启；跨模块探索或改动前优先调用 MCP 工具 \`get_repo_map\` / \`read_code_skeleton\` / \`get_file_impact\`，或运行 \`${cli} plugin run graphify query <keyword>\` / \`god-nodes\`。`,
-        'quiteer-pilot':
-          `QuiAI Pilot 桌面验收门禁已开启；涉及 Electron / Windows GUI 界面验收时必须调用 \`qpilot\` / \`${cli} plugin run quiteer-pilot\`，禁止盲猜 UI 状态。`,
-        'web-electron-verify':
-          `Playwright 验收门禁已开启；Web / Electron 端到端与视觉回归验收必须运行 \`${cli} plugin run web-electron-verify\`。`,
-        'frontend-lint':
-          `Oxlint 代码检查门禁已开启；改动前端代码后必须经由 MCP \`trigger_lint\` / \`get_diagnostics\` 或 \`${cli} --fresh\` 校验零错误。`,
-        'frontend-typecheck':
-          `TypeScript / Vue 类型检查门禁已开启；改动代码后必须经由 MCP \`get_diagnostics\` 或 \`${cli} --fresh\` 确认零类型报错。`,
-        'frontend-diagnostics':
-          '前端诊断门禁已开启；改动代码后必须通过 MCP `get_diagnostics` / `trigger_lint` 校验零报错。',
-        context7:
-          `Context7 依赖文档门禁已命中；查询第三方库 API 必须优先走 \`${cli} plugin run context7\`，禁止凭旧记忆猜写法。`,
-        'lanhu-design':
-          `蓝湖设计稿门禁已命中；涉及页面样式、切图或接口文档时必须优先读取蓝湖数据源 (\`pull_source\` / \`${cli} sources pull lanhu\`)。`,
-        [FEISHU_PLUGIN_ID]:
-          '飞书多维表格与任务门禁已命中；涉及需求单、任务或表数据时必须先读取飞书数据源，禁止凭记忆编造字段。',
-        dbhub:
-          `DBHub 数据库门禁已命中；查表结构与只读 SQL 必须经由 \`${cli} plugin run dbhub\`，禁止手猜 Schema。`,
-        'flutter-dart':
-          `Flutter / Dart 诊断门禁已开启；改动 Dart 代码后必须经由 \`${cli} plugin run flutter-dart\` 校验。`,
-        'sentry-observability':
-          'Sentry 告警门禁已命中；排查线上报错前必须先拉取对应 Sentry Issue 堆栈上下文。',
-        'git-safety':
-          'Git 安全门禁已开启；高风险重构前必须通过 `create_snapshot` 创建安全快照并尊重文件互斥锁。',
-        'ai-harness':
-          'AI Harness 规则门禁已开启；跨端规则与 Hook 同步统一经由 Loom 管理。',
-      };
-
-      if (phase === 'user_prompt') {
-        const promptText = String(params.prompt ?? '').trim();
-        if (!promptText) {
-          return { enabled: false, activePlugins: [], compactText: '' };
-        }
-        const matched = filtered.filter((item) => {
-          const rx = dataSourceKeywords[item.manifest.id];
-          return Boolean(rx && rx.test(promptText));
-        });
-        if (matched.length === 0) {
-          return { enabled: false, activePlugins: [], compactText: '' };
-        }
-        const matchedIds = matched.map((item) => item.manifest.id);
-        const lines = [
-          `- [Loom 数据源门禁命中 · ${matchedIds.join(', ')}] 本轮提问命中已开启数据源，禁止凭旧记忆猜测：`,
-          ...matched.map((item) => `  · [${item.manifest.id}] ${gateDirectives[item.manifest.id]}`),
-        ];
-        const compactText = lines.join('\n');
-        const note = `keyword: ${matchedIds.join(', ')}`;
-        if (params.caller !== 'desktop') {
-          this.telemetry.record({
-            caller: params.caller ?? 'hook-cli',
-            tool: 'plugin_gate',
-            gate: { phase: 'user_prompt', pluginIds: matchedIds },
-            durationMs: Date.now() - t0,
-            note,
-          });
-        }
-        return { enabled: true, activePlugins: matchedIds, note, compactText };
-      }
-
-      // session_start phase: always inject engineering base gates; keep data-source plugins out of session_start
-      // except a 1-line fallback for Antigravity/Gemini which lacks UserPromptSubmit hooks.
-      const basePlugins = filtered.filter((item) => !isDataSource(item.manifest.id));
-      const dataPlugins = filtered.filter((item) => isDataSource(item.manifest.id));
-      const isNoPromptHookCaller = callerKey === 'antigravity' || callerKey === 'gemini';
-
-      if (basePlugins.length === 0 && !(isNoPromptHookCaller && dataPlugins.length > 0)) {
-        return { enabled: false, activePlugins: [], compactText: '' };
-      }
-
-      let graphifyMeta = '';
-      if (basePlugins.some((item) => item.manifest.id === 'graphify')) {
-        try {
-          const probe = await Promise.race([
-            this.market.command({ id: 'graphify', command: 'plugin_cli', args: ['status'] }, 'daemon'),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 900)),
-          ]);
-          const data = (probe && 'ok' in probe && probe.ok ? probe.result : null) as Record<string, unknown> | null;
-          if (data && typeof data === 'object') {
-            const stats = (data.stats ?? data) as Record<string, unknown>;
-            const nodes = stats.nodes ?? stats.nodeCount ?? data.nodes;
-            const communities = stats.communities ?? stats.communityCount ?? data.communities;
-            if (typeof nodes === 'number') {
-              graphifyMeta = `${nodes} nodes` + (typeof communities === 'number' ? ` · ${communities} clusters` : '');
-            }
-          }
-        } catch {
-          // Non-fatal
-        }
-      }
-      if (graphifyMeta) {
-        gateDirectives.graphify = `Graphify 知识图谱就绪 (${graphifyMeta})；跨模块架构探索必须先走 MCP \`get_repo_map\` / \`read_code_skeleton\` / \`get_file_impact\` 或 \`${cli} plugin run graphify query <keyword>\`。`;
-      }
-
-      const activeIds = basePlugins.map((item) => item.manifest.id);
-      const lines = [
-        `- [Loom 工程底座门禁 · 已开启 ${activeIds.length} 项] 以下插件为本次会话的强制工程与验收入口：`,
-        ...basePlugins.map((item) => {
-          const id = item.manifest.id;
-          const rule =
-            gateDirectives[id] ??
-            `${item.manifest.name || id} 插件门禁已开启；相关任务必须优先调用 \`${cli} plugin run ${id}\` 获取准确结果。`;
-          return `  · [${id}] ${rule}`;
-        }),
-      ];
-      if (isNoPromptHookCaller && dataPlugins.length > 0) {
-        lines.push(
-          `  · [按需数据源] 已开启 ${dataPlugins.map((d) => d.manifest.id).join(' / ')}；仅当用户明确问及对应设计稿、飞书、库表、文档或报错时再调用对应工具。`,
-        );
-      }
-
-      const compactText = lines.join('\n');
-      const note = `session: ${activeIds.length} gates (${activeIds.join(', ')})`;
-      if (params.caller !== 'desktop') {
+      // Injected text comes only from manifest.injection; the gate never starts plugin processes.
+      const gate = buildPluginGate(phase, active, {
+        callerKey,
+        prompt: typeof params.prompt === 'string' ? params.prompt : undefined,
+        cli: cliCommand(),
+      });
+      if (!gate.enabled) return gate;
+      if (params.caller !== 'desktop' && gate.note !== undefined) {
         this.telemetry.record({
           caller: params.caller ?? 'hook-cli',
           tool: 'plugin_gate',
-          gate: { phase: 'session_start', pluginIds: activeIds },
+          gate: { phase, pluginIds: gate.activePlugins },
           durationMs: Date.now() - t0,
-          note,
+          note: gate.note,
         });
       }
-      return { enabled: true, activePlugins: activeIds, note, compactText };
+      return gate;
     });
 
     this.ipcServer.register('get_project_context', (rawParams) => {
