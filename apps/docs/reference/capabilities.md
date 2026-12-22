@@ -23,11 +23,8 @@ shadow-check plugin list --project . --json
 | 内核 · 文件骨架 | `shadow-check skim src/app.ts` | `read_code_skeleton` | CLI 本机，MCP 在线。读指定文件 |
 | 内核 · 影响范围 | `shadow-check impact src/app.ts --json` | `get_file_impact` | 在线，读导出与引用关系，留意 `incomplete` |
 | 内核 · 桌面通信 | `shadow-check ipc-check --strict` | `check_ipc_bridge` | 在线，静态核对 Electron 或 Tauri 调用 |
-| 前端诊断 `frontend-diagnostics` | `shadow-check check src/app.ts --fresh --strict --json` | `get_diagnostics` | 在线，在影子目录检查。MCP 可传 `refreshLint: true`，严格验收使用 CLI |
 | 内核 · 调用记录 | `shadow-check telemetry --strict --json` | `get_telemetry` | 在线，查询工作区统计 |
 | 内核 · 发布清单 | `shadow-check release-notes HEAD~1` | `generate_release_notes` | 在线，读取 Git、已完成待办和归档，输出 Markdown |
-
-`shadow-check src/app.ts --fresh --strict` 与显式 `check` 等价。诊断在严格模式下默认以 `0` 表示通过，`1` 表示未能完成验证，`2` 表示有诊断错误。检查 `result.lintFailure` 和 `result.typecheckFreshness.status`。仅有 `ok: true` 不能说明代码无错。详见[诊断状态](/guide/state-machines)。
 
 ## 工作区待办
 
@@ -87,11 +84,11 @@ MCP 的 `add_todo` 与 `update_todo` 在 `ENOENT` 或 `ECONNREFUSED` 时可以�
 | 查我的未完成任务 | `shadow-check feishu-tasks list --mine --status open --json` | `quiteer-plugin-feishu-tables_list_feishu_tasks` | 只读。指定清单时用 `--tasklist <guid>` 替代 `--mine` |
 | 查详情与评论 | `shadow-check feishu-tasks show <task_guid> --json` | `quiteer-plugin-feishu-tables_get_feishu_task` | 只读 |
 | 记录接管 | `shadow-check feishu-tasks claim <task_guid> --comment "开始处理" --json` | `quiteer-plugin-feishu-tables_claim_feishu_task` | 调用 Git 安全创建快照，并向飞书写入含项目、分支和快照引用的评论 |
-| 回填进度 | `shadow-check feishu-tasks report <task_guid> --comment "已验收" --require-clean-check --json` | `quiteer-plugin-feishu-tables_report_feishu_task` | 严格诊断通过后写评论。额外指定 `--complete` 才请求完成任务 |
+| 回填进度 | `shadow-check feishu-tasks report <task_guid> --comment "已验收" --json` | `quiteer-plugin-feishu-tables_report_feishu_task` | 写评论。额外指定 `--complete` 才请求完成任务 |
 
 `shadow-check plugin quiteer-plugin-feishu-tables feishu-tasks list --mine --json` 也可使用，`shadow-daemon feishu-tasks` 接受对应参数。`shadow-check feishu-tasks settings --json` 在本机读取完成权限。`settings --allow-complete true` 会打开用户级「允许 Harness 标记完成」，默认关闭。
 
-评论写入成功但任务完成状态未确认时，检查 `error.commentId` 并核对飞书原记录。遇到 `FEISHU_TASK_SCOPE_REQUIRED` 时补授权，`FEISHU_TASK_COMPLETION_DISABLED` 表示本机未允许完成，`FEISHU_TASK_DIAGNOSTICS_FAILED` 表示严格检查未通过。
+评论写入成功但任务完成状态未确认时，检查 `error.commentId` 并核对飞书原记录。遇到 `FEISHU_TASK_SCOPE_REQUIRED` 时补授权，`FEISHU_TASK_COMPLETION_DISABLED` 表示本机未允许完成。
 
 ## 插件市场与运行态
 

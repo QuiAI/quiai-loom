@@ -16,8 +16,6 @@ on:
       - modules/toolchain/test/git-scan-regressions.test.ts
       - plugins/git-safety/**
       - plugins/port-radar/**
-      - modules/toolchain/test/frontend-diagnostics.test.ts
-      - modules/plugins/frontend-diagnostics/**
       - modules/toolchain/src/tools/lanhu-reader.ts
       - modules/toolchain/src/tools/lanhu-policy.ts
       - modules/toolchain/src/tools/lanhu-catalog.ts
@@ -50,7 +48,6 @@ jobs:
         run: >-
           node --import tsx --test
           modules/toolchain/test/ipc-e2e.test.ts
-          modules/toolchain/test/frontend-diagnostics.test.ts
           modules/toolchain/test/devops-plugins.test.ts
           modules/toolchain/test/git-scan-regressions.test.ts
           modules/toolchain/test/lanhu-design-plugin.test.ts
@@ -98,19 +95,3 @@ jobs:
           cp -R apps/desktop/src-tauri/resources/toolchain "$RUNNER_TEMP/sentry-runtime/toolchain"
           cp -R apps/desktop/src-tauri/resources/plugins/sentry-observability "$RUNNER_TEMP/sentry-runtime/plugins/"
           LOOM_TEST_PACKAGED_TOOLCHAIN="$RUNNER_TEMP/sentry-runtime/toolchain" npx --no-install tsx --test --test-name-pattern="Sentry lifecycle" modules/toolchain/test/sentry-observability.test.ts
-
-
-      - name: Load frontend diagnostics from the isolated plugin bundle
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          runtime="$RUNNER_TEMP/frontend-diagnostics-runtime"
-          mkdir -p "$runtime/plugins"
-          cp -R apps/desktop/src-tauri/resources/toolchain "$runtime/toolchain"
-          cp -R apps/desktop/src-tauri/resources/plugins/frontend-diagnostics "$runtime/plugins/"
-          node --input-type=module -e '
-            import assert from "node:assert/strict";
-            import { pathToFileURL } from "node:url";
-            const adapter = await import(pathToFileURL(process.argv[1]).href);
-            assert.equal(typeof adapter.FrontendDiagnostics, "function");
-          ' "$runtime/plugins/frontend-diagnostics/dist/index.js"

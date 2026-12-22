@@ -9,15 +9,12 @@ export const TOOLCHAIN_MODULE_MANIFEST: ShadowModuleManifest = {
   id: 'toolchain',
   name: 'AI 影子工具链',
   version: '0.5.0',
-  description: '零侵入 oxlint 快通道 + TS 7.1/@vue/content-mapper 热通道与统一诊断池',
+  description: '零侵入后台守护进程：项目上下文、资料源、待办与插件市场',
   ipcMethods: [
     'health',
-    'get_diagnostics',
-    'trigger_lint',
     'shutdown',
   ],
   mcpTools: [
-    'get_diagnostics',
     'get_daemon_status',
   ],
   hasUiPanel: true,
@@ -44,17 +41,12 @@ export class ToolchainModule implements ShadowModuleInstance {
 
   public getHealth(): ShadowModuleHealth {
     const h = this.daemon.getHealth();
-    const lintOk = h.engines.lint.status === 'ready' || h.engines.lint.status === 'running';
-    const tsFallback = h.engines.typecheck.status === 'fallback';
     return {
       moduleId: this.manifest.id,
-      status: tsFallback ? 'degraded' : lintOk ? 'running' : 'idle',
-      summary: `${h.summary.errorCount} errors, ${h.summary.warningCount} warnings`,
+      status: 'running',
+      summary: `Daemon uptime ${h.uptimeMs}ms`,
       updatedAt: new Date().toISOString(),
       metrics: {
-        errorCount: h.summary.errorCount,
-        warningCount: h.summary.warningCount,
-        totalFiles: h.summary.totalFiles,
         uptimeMs: h.uptimeMs,
       },
     };

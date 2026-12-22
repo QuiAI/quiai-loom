@@ -151,9 +151,6 @@ fn version_help_offline_and_removed_commands_work_without_a_daemon() {
             Some("WRITE_UNCONFIRMED")
         );
     }
-    let hook = run(&["source.ts", "--fresh"]);
-    assert!(hook.status.success());
-    assert!(String::from_utf8_lossy(&hook.stderr).contains("skipped diagnostics"));
     let text = run(&["impact", "source.ts"]);
     assert_eq!(text.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&text.stderr).contains("无法查询文件影响范围"));
@@ -399,7 +396,7 @@ fn forwarded_commands_reject_unknown_options_before_loading_the_runtime() {
 }
 
 #[test]
-fn implicit_check_and_invalid_argument_envelopes_survive_clap() {
+fn removed_check_verb_and_invalid_argument_envelopes_survive_clap() {
     let fixture = tempfile::tempdir().unwrap();
     let host = fixture.path().join("host");
     let project = fixture.path().join("project=fixture");
@@ -419,17 +416,12 @@ fn implicit_check_and_invalid_argument_envelopes_survive_clap() {
             .unwrap()
     };
     let selected = format!("--project={}", project.display());
-    let implicit = run(&["barefile", "--project", "not-selected", &selected, "--json"]);
-    let explicit = run(&["check", "barefile", &selected, "--json"]);
-    assert_eq!(implicit.status, explicit.status);
-    assert_eq!(implicit.stdout, explicit.stdout);
-    assert_eq!(implicit.stderr, explicit.stderr);
-    let payload = parse_json(std::str::from_utf8(&implicit.stdout).unwrap()).unwrap();
-    assert_eq!(payload.get("ok").and_then(|v| v.as_bool()), Some(false));
-    assert_eq!(
-        payload.get("status").and_then(|v| v.as_str()),
-        Some("error")
-    );
+    let removed = run(&["check", "barefile", &selected, "--json"]);
+    assert_eq!(removed.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&removed.stderr).contains("未知命令"));
+    let implicit = run(&["barefile", &selected, "--json"]);
+    assert_eq!(implicit.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&implicit.stderr).contains("未知命令"));
 
     let invalid = run(&["check", "--invalid-option=private-marker", "--json"]);
     assert_eq!(invalid.status.code(), Some(2));

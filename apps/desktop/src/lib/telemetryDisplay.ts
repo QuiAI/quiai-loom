@@ -1,7 +1,6 @@
 import type { TelemetryEventItem } from '@/bridge/monitor';
 
 export const PLUGIN_FALLBACK_NAMES: Record<string, string> = {
-  'frontend-diagnostics': '前端诊断',
   'lanhu-design': '蓝湖原型',
   'quiteer-plugin-feishu-tables': '飞书 CLI',
   'ai-harness': 'AI 接入',
@@ -72,8 +71,6 @@ export function formatEventTime(iso: string): string {
 }
 
 const TOOL_LABELS: Record<string, string> = {
-  get_diagnostics: '读取代码诊断',
-  trigger_lint: '增量 Lint 扫描',
   get_project_context: '项目技术栈速查',
   get_repo_map: '仓库目录与导出骨架',
   read_code_skeleton: '读取代码结构骨架',
@@ -122,7 +119,7 @@ export function toolDisplayName(tool: string): string {
 }
 
 const CORE_TOOLS = new Set([
-  'plugin_gate', 'graphify_gate', 'get_diagnostics', 'get_project_context', 'get_repo_map',
+  'plugin_gate', 'graphify_gate', 'get_project_context', 'get_repo_map',
   'read_code_skeleton', 'get_file_impact', 'check_ipc_bridge', 'config_hot_reload',
   'list_tasks', 'get_task_packet', 'list_sources', 'generate_release_notes', 'list_todos',
   'add_todo', 'update_todo', 'update_todo_status', 'delete_todo',
@@ -137,7 +134,6 @@ export function averageDuration(events: TelemetryEventItem[]): number | undefine
 export function eventOwner(ev: TelemetryEventItem): string {
   if (ev.pluginId) return ev.pluginId;
   if (ev.sourceMode === 'document' || ev.sourceMode === 'snapshot' || CORE_TOOLS.has(ev.tool)) return 'Loom 内置';
-  if (ev.tool === 'trigger_lint' && ev.status === 'blocked') return 'Loom 内置';
   return '归属未记录';
 }
 
@@ -181,9 +177,6 @@ export function eventResult(ev: TelemetryEventItem, pluginName: (id: string) => 
       generate_release_notes: note.replace(/^(\d+) files$/, '$1 个文件'),
     };
     parts.push(labels[ev.tool] ?? note);
-  }
-  if (ev.tool === 'get_diagnostics' && ev.errorCount != null && ev.warningCount != null) {
-    parts.push(`${ev.errorCount} 错误 · ${ev.warningCount} 警告`);
   }
   return parts.join(' · ') || '—';
 }

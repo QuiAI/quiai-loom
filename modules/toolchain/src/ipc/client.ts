@@ -2,13 +2,9 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import type {
   DaemonHealthResult,
-  GetDiagnosticsParams,
-  GetDiagnosticsResult,
   IpcMethod,
   IpcRequest,
   IpcResponse,
-  TriggerLintParams,
-  TriggerLintResult,
 } from '@quiai/loom-protocol';
 
 export class IpcMethodNotFound extends Error {}
@@ -30,7 +26,7 @@ export class IpcClient {
   }
 
   public async call<R = unknown, P = unknown>(method: IpcMethod, params?: P, timeoutMs = this.timeoutMs ??
-    (method === 'trigger_lint' ? 35_000 : method === 'get_file_impact' ? 20_000 : 2_000)): Promise<R> {
+    (method === 'get_file_impact' ? 20_000 : 2_000)): Promise<R> {
     const req: IpcRequest<P> = {
       id: crypto.randomUUID(),
       method,
@@ -102,14 +98,6 @@ export class IpcClient {
 
   public health(): Promise<DaemonHealthResult> {
     return this.call<DaemonHealthResult>('health');
-  }
-
-  public getDiagnostics(params?: GetDiagnosticsParams): Promise<GetDiagnosticsResult> {
-    return this.call<GetDiagnosticsResult, GetDiagnosticsParams>('get_diagnostics', params);
-  }
-
-  public triggerLint(params?: TriggerLintParams): Promise<TriggerLintResult> {
-    return this.call<TriggerLintResult, TriggerLintParams>('trigger_lint', params);
   }
 
   public shutdown(): Promise<{ stopping: boolean }> {

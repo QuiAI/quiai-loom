@@ -57,7 +57,7 @@ export const CURATED_SKILLS: CuratedSkillEntry[] = [
     author: 'QuiAI Loom',
     trustBadge: '内置原生',
     tokenFootprint: '极低',
-    description: '让 AI 通过 QuiAI Loom 了解项目结构，在改动后检查代码，并将诊断数据保存在项目之外。',
+    description: '让 AI 通过 QuiAI Loom 了解项目结构，按需查询项目上下文、图谱与安全快照，所有数据保存在项目之外。',
     repoUrl: 'https://github.com/QuiAI/quiai-loom',
     source: 'builtin:quiteer-shadow',
     installCommand: '内置直写用户全局 ~/.codex & ~/.gemini & ~/.claude skills',

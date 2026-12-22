@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 将 Rust shadow-check 二进制与 Node 工具链（shadow-daemon / shadow-mcp / oxlint）
+ * 将 Rust shadow-check 二进制与 Node 工具链（shadow-daemon / shadow-mcp）
  * 统一准备到 apps/desktop/src-tauri/binaries 与 resources/toolchain，
  * 供 Tauri 2 打包进桌面端安装包，实现核心能力随包内置、零额外安装。
  */
@@ -73,7 +73,7 @@ if (rustBin) {
   console.error('[prepare-sidecars] Missing shadow-check release binary; run `cargo build --release -p quiai-loom-check` first.');
 }
 
-// 2. 复制编译后的 toolchain dist（含 shadow-daemon / shadow-mcp）与核心运行时依赖（含 oxlint）
+// 2. 复制编译后的 toolchain dist（含 shadow-daemon / shadow-mcp）与核心运行时依赖
 const tcDist = path.join(rootDir, 'modules', 'toolchain', 'dist');
 const daemonEntry = path.join(tcDist, 'cli', 'daemon-cli.js');
 if (fs.existsSync(daemonEntry)) {
@@ -119,7 +119,7 @@ if (fs.existsSync(builtinPluginsSrc)) {
     if (!plugin.isDirectory()) continue;
     const from = path.join(builtinPluginsSrc, plugin.name);
     const to = path.join(builtinPluginsDst, plugin.name);
-    if (['ai-harness', 'frontend-diagnostics'].includes(plugin.name)) {
+    if (plugin.name === 'ai-harness') {
       if (!fs.existsSync(path.join(from, 'dist', 'index.js'))) {
         missingCritical = true;
         console.error(`[prepare-sidecars] Missing compiled ${plugin.name} plugin; run npm run build:ts.`);

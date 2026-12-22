@@ -24,9 +24,7 @@ test('personal service runs without a repository, exposes no project operations 
   const health = await daemon.start();
   const client = new IpcClient(health.socketPath, { timeoutMs: 12000 });
   assert.equal((await client.health()).scope, 'global');
-  assert.equal(health.engines.lint.active, false);
-  assert.equal(health.engines.typecheck.active, false);
-  for (const method of ['get_diagnostics', 'get_project_context', 'create_snapshot', 'list_sources', 'acquire_file_locks'] as const) {
+  for (const method of ['get_project_context', 'create_snapshot', 'list_sources', 'acquire_file_locks'] as const) {
     await assert.rejects(client.call(method), IpcMethodNotFound);
   }
   const list = await client.call<{ ok: boolean; result: { manifest: { id: string }; enabled: boolean }[] }>(

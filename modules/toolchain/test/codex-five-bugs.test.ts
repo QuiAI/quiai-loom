@@ -352,25 +352,6 @@ test('same-label safety snapshots keep independently readable contents', async t
   assert.equal(git('stash', 'list'), '');
 });
 
-test('watch filter keeps tracked source in build, target and coverage while pruning generated output', async t => {
-  const { createWatchFilter } = await import('../src/daemon/daemon.js');
-  const root = makeTempDir('loom-watch-output-');
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: root });
-  git('init', '-q');
-  fs.writeFileSync(path.join(root, '.gitignore'), 'packages/web/target/\n');
-  for (const name of ['build', 'coverage', 'target']) {
-    const dir = path.join(root, 'packages/web/src', name);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'test.ts'), '');
-  }
-  git('add', '.');
-  const ignored = createWatchFilter(root);
-  for (const name of ['build', 'coverage', 'target']) assert.equal(ignored('packages/web/src/' + name + '/test.ts'), false);
-  assert.equal(ignored('packages/web/target/generated.ts'), true);
-  assert.equal(ignored('packages/web/node_modules/vendor/file.ts'), true);
-});
-
 test('impact resolves each real TS or Vue import to one target in its project', t => {
   const root = makeTempDir('loom-impact-mixed-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

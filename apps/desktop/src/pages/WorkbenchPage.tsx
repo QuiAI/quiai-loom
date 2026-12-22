@@ -6,7 +6,6 @@ import {
   Power,
   Plus,
   RefreshCw,
-  Terminal,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { monitorBridge, type TelemetryEventItem } from '@/bridge/monitor';
@@ -20,7 +19,7 @@ import { computePluginRoi } from '@/lib/gateAudit';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function WorkbenchPage() {
-  const { todos, plugins, projectRoot, workspaceName, refreshAll, refreshTodos, refreshPlugins } = useAppStore();
+  const { todos, plugins, projectRoot, workspaceName, refreshTodos, refreshPlugins } = useAppStore();
   const [composeOpen, setComposeOpen] = useState(false);
   const [events, setEvents] = useState<TelemetryEventItem[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
@@ -52,18 +51,6 @@ export function WorkbenchPage() {
   useEffect(() => {
     void loadUsage();
   }, [loadUsage]);
-
-  const handleLint = async () => {
-    if (!projectRoot) return;
-    try {
-      await bridge.triggerLint(projectRoot);
-      toast.success('已触发增量诊断');
-      await refreshAll();
-      await loadUsage();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
-    }
-  };
 
   const handleCreateTodo = async (draft: TodoDraft) => {
     if (!projectRoot) throw new Error('请先选择工作区');
@@ -138,10 +125,6 @@ export function WorkbenchPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" disabled={!projectRoot} onClick={() => void handleLint()}>
-              <Terminal className="h-3.5 w-3.5" />
-              立即诊断
-            </Button>
             <Button variant="primary" size="sm" disabled={!projectRoot} onClick={() => setComposeOpen(true)}>
               <Plus className="h-3.5 w-3.5" />
               新建待办

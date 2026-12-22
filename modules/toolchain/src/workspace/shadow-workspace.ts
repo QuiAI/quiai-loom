@@ -28,10 +28,6 @@ export interface ShadowWorkspacePaths {
   rootDir: string;
   /** 翻译后的配置文件存放目录 */
   configDir: string;
-  /** 影子 .oxlintrc.json 路径 */
-  oxlintConfigPath: string;
-  /** 影子 tsconfig.shadow.json 路径 */
-  tsconfigShadowPath: string;
   /** 守护进程元数据与 PID 锁文件 */
   metadataPath: string;
   pidFilePath: string;
@@ -115,8 +111,6 @@ export class ShadowWorkspace {
       projectHash,
       rootDir,
       configDir: path.join(rootDir, 'config'),
-      oxlintConfigPath: path.join(rootDir, 'config', '.oxlintrc.json'),
-      tsconfigShadowPath: path.join(rootDir, 'config', 'tsconfig.shadow.json'),
       metadataPath: path.join(rootDir, 'metadata.json'),
       pidFilePath: path.join(rootDir, 'daemon.pid'),
       socketPath,

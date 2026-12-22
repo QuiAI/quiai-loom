@@ -7,7 +7,7 @@ export default defineConfig({
   lang: 'zh-CN',
   markdown: { codeCopyButtonTitle: '复制代码' },
   title: 'QuiAI Loom',
-  description: '按项目启用插件，让团队与 Agent 共享任务、诊断和排障证据。v0.5.0 桌面工作台、CLI 与 MCP 使用指南。',
+  description: '按项目启用插件，让团队与 Agent 共享任务、资料和排障证据。v0.5.0 桌面工作台、CLI 与 MCP 使用指南。',
   base,
   head: [['link', { rel: 'icon', type: 'image/svg+xml', href: base + 'logo.svg' }]],
   ignoreDeadLinks: false,
@@ -44,7 +44,6 @@ export default defineConfig({
           { text: 'Graphify', link: '/plugins/graphify' },
         ] },
         { text: '研发诊断与工具', items: [
-          { text: '前端项目诊断', link: '/guide/state-machines' },
           { text: 'Flutter / Dart', link: '/plugins/flutter-dart' },
           { text: 'DBHub', link: '/plugins/dbhub' },
           { text: 'Web / Electron 验证', link: '/plugins/web-electron-verify' },

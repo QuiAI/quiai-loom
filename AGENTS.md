@@ -4,7 +4,7 @@
 
 - 保证相同输入与工程状态得到唯一结果。失败时返回非零退出码、结构化错误码和 `incomplete: true`。
 - 只用标准 CLI / MCP / Hooks 接入，保持模型与 Harness 无关，禁止内置 AI 生成。
-- 保持宿主仓库零侵入，将影子状态、索引与诊断隔离在宿主工作树之外。
+- 保持宿主仓库零侵入，将影子状态、索引与缓存隔离在宿主工作树之外。
 - 保持 GUI 与 CLI 能力对等，让 Agent 可通过 CLI / MCP 完成每项核心操作。
 - 保持内核极简，只收高频、通用、确定性能力，通过稳定契约接入外部资料源。
 - 新需求、PR 或方案与任一红线冲突时，立即停止实现并向用户提出异议。完整定义以 [DESIGN.md](./DESIGN.md) 为准。
@@ -19,9 +19,9 @@
 
 ## 2. 仓库目录地图
 - `crates/shadow-core/`：纯 Rust `std` 零外部依赖核心（NDJSON IPC、JSON 解析、工作区路径哈希）。
-- `crates/shadow-check/`：纯 Rust 原生 CLI（诊断、`map`/`skim`、三段式 Hook `bootstrap`/`guard`/`--fresh`、v0.2.0 文件互斥锁、`admin_ops.rs` 全功能管理命令）。
+- `crates/shadow-check/`：纯 Rust 原生 CLI（`map`/`skim`、两段式 Hook `bootstrap`/`guard`、v0.2.0 文件互斥锁、`admin_ops.rs` 全功能管理命令）。
 - `packages/protocol/`：前后端与守护进程共享的 TypeScript IPC / MCP / 插件协议类型。
-- `modules/toolchain/`：常驻后台守护进程（`shadow-daemon`）、Oxlint/TS 热通道引擎、MCP Server（`dist/mcp/server.js`）、跨会话文件锁与分支重叠雷达。
+- `modules/toolchain/`：常驻后台守护进程（`shadow-daemon`）、MCP Server（`dist/mcp/server.js`）、插件市场、跨会话文件锁与分支重叠雷达。
 - `modules/plugins/feishu-tables/`：随包内置的飞书表格与 OAuth 扫码登录模块（`127.0.0.1:41928` 本地回调与自动续期）。
 - `apps/desktop/`：Tauri 2（`src-tauri/`）+ Vue 3 + VeanUI（`@vean/ui`）桌面工作台。
 - `apps/docs/`：VitePress 官方文档站。

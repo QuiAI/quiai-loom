@@ -4,13 +4,24 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import type { PluginRuntimeContext } from '@quiai/loom-protocol';
 import { PluginError } from '@quiai/loom-protocol';
 
-export async function invokePluginMcp(id: string, server: { command: string; args: string[] }, raw: unknown, ctx: PluginRuntimeContext) {
+export type PluginMcpToolsCache = Map<string, Record<string, unknown>>;
+
+function toolsCacheKey(id: string, server: { command: string; args: string[] }): string {
+  return id + '\0' + server.command + '\0' + JSON.stringify(server.args);
+}
+
+export async function invokePluginMcp(
+  id: string, server: { command: string; args: string[] }, raw: unknown, ctx: PluginRuntimeContext,
+  cache?: PluginMcpToolsCache,
+) {
   const call = CallToolRequestSchema.safeParse(raw);
   const list = ListToolsRequestSchema.safeParse(raw);
   const prefix = id + '_';
   if ((!call.success && !list.success) || (call.success && !call.data.params.name.startsWith(prefix))) {
     throw new PluginError('INVALID_PLUGIN_REQUEST', 'Invalid namespaced MCP request.');
   }
+  const key = toolsCacheKey(id, server);
+  if (list.success && cache?.has(key)) return structuredClone(cache.get(key)!);
   const client = new Client({ name: 'quiteer-loom', version: '1' });
   const transport = new StdioClientTransport({ ...server, cwd: ctx.cachePath, stderr: 'ignore',
     env: { TMPDIR: ctx.cachePath, TMP: ctx.cachePath, TEMP: ctx.cachePath, QUITEER_PLUGIN_CACHE_DIR: ctx.cachePath } });
@@ -30,7 +41,13 @@ export async function invokePluginMcp(id: string, server: { command: string; arg
       if (!/^[A-Za-z0-9_-]+$/.test(tool.name) || names.has(tool.name)) throw new Error('Invalid upstream tool name.');
       names.add(tool.name);
     }
-    return { ...result, tools: result.tools.map(tool => ({ ...tool, name: prefix + tool.name })) };
+    const response = { ...result, tools: result.tools.map(tool => ({ ...tool, name: prefix + tool.name })) };
+    if (list.success && cache) {
+      // Discovery is metadata-only and spawns a fresh stdio server each call; cache it for the daemon lifetime.
+      if (cache.size >= 64) cache.clear();
+      cache.set(key, structuredClone(response));
+    }
+    return response;
   } finally {
     ctx.signal.removeEventListener('abort', close);
     await transport.close();

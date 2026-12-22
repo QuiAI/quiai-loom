@@ -1,25 +1,6 @@
 import type { ActivePluginCall, ActivityEvent } from '@quiai/loom-protocol';
 import { invoke } from '@tauri-apps/api/core';
 
-export interface DiagnosticItem {
-  file?: string;
-  line?: number;
-  column?: number;
-  severity?: string;
-  rule?: string;
-  message: string;
-}
-
-export interface DiagnosticsResult {
-  errorCount?: number;
-  warningCount?: number;
-  diagnostics?: DiagnosticItem[];
-  engineStatus?: {
-    lint?: { name: string; active: boolean; status: string };
-    typecheck?: { name: string; active: boolean; status: string; hasVerifiedResult?: boolean };
-  };
-}
-
 export interface TelemetryEventItem extends Pick<ActivityEvent, 'pluginId' | 'gate' | 'sourceMode'> {
   id: string;
   timestamp: string;
@@ -176,30 +157,6 @@ function isTauri(): boolean {
 const syncedEvent = new Map<string, string>();
 
 export const monitorBridge = {
-  async queryDiagnostics(projectRoot: string): Promise<DiagnosticsResult> {
-    if (!isTauri() || !projectRoot) return { errorCount: 0, warningCount: 0, diagnostics: [] };
-    const parsed = JSON.parse(await invoke<string>('query_diagnostics', { projectRoot, files: [] }));
-    if (!parsed?.ok || !parsed?.result) throw new Error(parsed?.error?.message ?? '诊断查询失败');
-    // The daemon reports counts under `summary`; older builds used top-level fields.
-    const raw = parsed.result as DiagnosticsResult & {
-      summary?: { errorCount?: number; warningCount?: number };
-    };
-    const summary = raw.summary ?? {};
-    return {
-      errorCount: typeof raw.errorCount === 'number' ? raw.errorCount : Number(summary.errorCount) || 0,
-      warningCount: typeof raw.warningCount === 'number' ? raw.warningCount : Number(summary.warningCount) || 0,
-      diagnostics: Array.isArray(raw.diagnostics) ? raw.diagnostics : [],
-      engineStatus: raw.engineStatus,
-    };
-  },
-
-  async triggerLint(projectRoot: string): Promise<void> {
-    if (!isTauri() || !projectRoot) return;
-    const reply = JSON.parse(await invoke<string>('trigger_lint', { projectRoot, files: [] }));
-    if (!reply?.ok || !reply?.result) throw new Error(reply?.error?.message ?? '未收到 Lint 结果');
-    if (reply.result.lintFailure) throw new Error(String(reply.result.lintFailure));
-  },
-
   async dbQueryTelemetryHistory(projectRoot?: string, limit = 500): Promise<TelemetryEventItem[]> {
     if (!isTauri()) return [];
     try {

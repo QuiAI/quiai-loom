@@ -16,7 +16,7 @@ test('startup checks only enabled plugins and the market installs and rechecks w
   page.setDefaultTimeout(10000);
   await page.addInitScript(() => {
     const ids = ['context7', 'quiteer-pilot', 'quiteer-plugin-feishu-tables', 'dbhub', 'sentry-observability',
-      'graphify', 'codegraph', 'frontend-diagnostics', 'web-electron-verify'];
+      'graphify', 'codegraph', 'flutter-dart', 'web-electron-verify'];
     const installed = new Set();
     const ok = result => JSON.stringify({ ok: true, result });
     window.doctors = [];
@@ -38,14 +38,14 @@ test('startup checks only enabled plugins and the market installs and rechecks w
           await new Promise(resolve => { window.finishOldScan = resolve; });
           return fail(issue('backend'));
         }
-        if (id === 'frontend-diagnostics' && !window.retry) { window.retry = true; throw new Error('检查超时'); }
+        if (id === 'flutter-dart' && !window.retry) { window.retry = true; throw new Error('检查超时'); }
         if (id === 'sentry-observability') return fail({ ...issue('Token'), missingRequired: 'configuration' });
         if (id === 'dbhub') return fail(issue('dsn', '请填写连接串'));
         if (id === 'quiteer-plugin-feishu-tables') {
           return installed.has(id) ? fail(issue('credentials', '请扫码登录')) : fail(issue('lark-cli'));
         }
         if (id === 'graphify') return fail(issue('python'), issue('graphify'));
-        if (root === '/tmp/0' && id !== 'frontend-diagnostics' && !installed.has(id)) return fail(issue(id === 'context7' ? 'mcp' : 'qpilot-binary'));
+        if (root === '/tmp/0' && id !== 'flutter-dart' && !installed.has(id)) return fail(issue(id === 'context7' ? 'mcp' : 'qpilot-binary'));
         return { ok: true, result: { id, status: 'pass', checks: [{ key: 'ok', status: 'pass' }] } };
       }
       if (cmd === 'plugin_resources' && args.action === 'install') {

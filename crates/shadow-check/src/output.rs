@@ -70,29 +70,13 @@ pub(crate) fn plugin_disabled(id: &str, json_output: bool) -> ExitCode {
     ExitCode::from(1)
 }
 
-pub(crate) fn diagnostic_failure(json: bool, code: &str, message: &str) -> ExitCode {
-    if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "ok": false,
-                "status": "error",
-                "incomplete": true,
-                "code": code,
-                "message": message
-            })
-        );
-    }
-    eprintln!("[shadow-check] {message}");
-    ExitCode::FAILURE
-}
 
 pub(crate) fn handle_unreachable(strict: bool, err: &str) -> ExitCode {
     if strict {
         eprintln!("[shadow-check] Daemon unavailable: {}", err);
         ExitCode::from(1)
     } else {
-        eprintln!("[shadow-check] Daemon offline — skipped diagnostics (run `shadow-check daemon start` or open QuiAI Loom)");
+        eprintln!("[shadow-check] Daemon offline — command skipped (run `shadow-check daemon start` or open QuiAI Loom)");
         ExitCode::SUCCESS
     }
 }

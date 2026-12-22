@@ -26,15 +26,14 @@ function hooks(agent: string, binary: string): Fields {
   const command = (sub: string) => exe + ' ' + sub + ' --agent ' + agent + ' --loom-managed';
   if (agent === 'antigravity') {
     // Antigravity hooks use named top-level entries. SessionStart expects flat
-    // handlers, while PreToolUse/PostToolUse group handlers under a matcher.
+    // handlers, while PreToolUse groups handlers under a matcher.
     const edit = 'Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file|multi_replace_file_content|multi_edit|create_file|apply_patch';
-    const handler = (sub: string, timeout?: number) => ({
-      type: 'command', command: command(sub), ...(timeout ? { timeout } : {}),
+    const handler = (sub: string) => ({
+      type: 'command', command: command(sub),
     });
     return {
       SessionStart: handler('bootstrap'),
       PreToolUse: { matcher: 'Bash|run_command|' + edit, hooks: [handler('guard')] },
-      PostToolUse: { matcher: edit, hooks: [handler('--fresh', 60)] },
     };
   }
   const hook = (event: string, sub: string, matcher?: string) => ({
@@ -44,7 +43,6 @@ function hooks(agent: string, binary: string): Fields {
   const edit = agent === 'codex' ? 'apply_patch' : 'Edit|Write|MultiEdit';
   const shell = 'Bash';
   return { SessionStart: hook('SessionStart', 'bootstrap'), PreToolUse: hook('PreToolUse', 'guard', agent === 'codex' ? 'shell|exec_command|apply_patch' : shell + '|' + edit),
-    PostToolUse: hook('PostToolUse', '--fresh', edit),
     UserPromptSubmit: hook('UserPromptSubmit', 'source-prompt') };
 }
 function clientConfigs(includeMissing = false) {

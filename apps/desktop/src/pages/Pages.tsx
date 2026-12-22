@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, ExternalLink, Play, Plus, RefreshCw, Square, Terminal, Trash2 } from 'lucide-react';
+import { Check, ExternalLink, Play, Plus, RefreshCw, Square, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { bridge } from '@/bridge/tauri';
 import { SourceDialog } from '@/components/SourceDialog';
@@ -20,20 +20,9 @@ function requireCurrentWorkspace(root: string) {
 }
 
 export function WorkbenchPage() {
-  const { todos, plugins, diagnostics, projectRoot, refreshAll, refreshTodos } = useAppStore();
+  const { todos, plugins, projectRoot, refreshTodos } = useAppStore();
   const [composeOpen, setComposeOpen] = useState(false);
   const [composeRoot, setComposeRoot] = useState('');
-
-  const handleTriggerLint = async () => {
-    try {
-      requireCurrentWorkspace(projectRoot);
-      await bridge.triggerLint(projectRoot);
-      toast.success('已触发诊断检查');
-      await refreshAll();
-    } catch (err) {
-      toast.error(`触发诊断失败：${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
 
   const handleCreateTodo = async (payload: TodoDraft) => {
     requireCurrentWorkspace(composeRoot);
@@ -73,10 +62,6 @@ export function WorkbenchPage() {
           <p className="text-xs text-[var(--fg-muted)]">待办队列置顶 + 工具网格（100% 真实状态，empty ≠ error）</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" disabled={!projectRoot} onClick={() => void handleTriggerLint()}>
-            <Terminal className="h-3.5 w-3.5" />
-            <span>立即诊断</span>
-          </Button>
           <Button disabled={!projectRoot} onClick={() => { setComposeRoot(composeRoot || projectRoot); setComposeOpen(true); }}>
             <Plus className="h-3.5 w-3.5" />
             <span>新建待办</span>
@@ -127,24 +112,6 @@ export function WorkbenchPage() {
               </li>
             ))}
           </ul>
-        )}
-      </Card>
-
-      <Card className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-medium">诊断状态</h2>
-          {diagnostics.status === 'ready' && (
-            <Badge tone={diagnostics.data.errorCount > 0 ? 'danger' : 'ok'}>
-              错误 {diagnostics.data.errorCount} · 警告 {diagnostics.data.warningCount}
-            </Badge>
-          )}
-        </div>
-        {diagnostics.status === 'loading' && <StateBanner kind="loading" message="读取诊断..." />}
-        {diagnostics.status === 'error' && <StateBanner kind="error" message={`诊断读取失败：${diagnostics.error}`} />}
-        {diagnostics.status === 'ready' && (
-          <pre className="max-h-36 overflow-auto rounded bg-[var(--bg)] p-2.5 text-[11px] text-[var(--fg-muted)]">
-            {diagnostics.data.compactText || '本次响应未附诊断明细'}
-          </pre>
         )}
       </Card>
 

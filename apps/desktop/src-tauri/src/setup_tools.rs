@@ -202,7 +202,7 @@ pub fn write_agent_config_with_backup(
         .ok_or("AI 接入未返回写入回执".into())
 }
 
-/// 宿主项目环境体检（Preflight）：检测框架栈、ESLint 版本与 TS 7.1 / vue-tsc 就绪情况
+/// 宿主项目环境体检（Preflight）：检测框架与技术栈
 pub fn run_project_preflight(project_root: &str) -> String {
     let root = Path::new(project_root);
     let exists = !project_root.trim().is_empty() && root.exists();
@@ -211,65 +211,13 @@ pub fn run_project_preflight(project_root: &str) -> String {
     let has_vue = pkg_raw.contains("\"vue\"");
     let has_electron = pkg_raw.contains("\"electron\"") || pkg_raw.contains("electron-vite");
     let has_tauri = root.join("src-tauri").exists() || pkg_raw.contains("@tauri-apps");
-
-    let eslint_mode = if [
-        "eslint.config.mjs",
-        "eslint.config.js",
-        "eslint.config.ts",
-        "eslint.config.cjs",
-    ]
-    .iter()
-    .any(|f| root.join(f).exists())
-    {
-        "eslint-v9-flat"
-    } else if [
-        ".eslintrc.json",
-        ".eslintrc.js",
-        ".eslintrc.cjs",
-        ".eslintrc.yml",
-    ]
-    .iter()
-    .any(|f| root.join(f).exists())
-    {
-        "eslint-v8-legacy"
-    } else if root.join(".oxlintrc.json").exists() {
-        "oxlint-native"
-    } else {
-        "none"
-    };
-
-    let bin_dir = root.join("node_modules").join(".bin");
-    let has_oxlint = bin_dir.join("oxlint").exists() || bin_dir.join("oxlint.cmd").exists();
-    let has_ts7 = bin_dir.join("tsgo").exists()
-        || bin_dir.join("tsgo.cmd").exists()
-        || pkg_raw.contains("@vue/content-mapper");
-    let has_vue_tsc = bin_dir.join("vue-tsc").exists() || bin_dir.join("vue-tsc.cmd").exists();
     let has_tsconfig = ["tsconfig.json", "tsconfig.app.json", "tsconfig.web.json"]
         .iter()
         .any(|name| root.join(name).is_file());
 
-    let recommended_typecheck = if !has_tsconfig {
-        "未配置（未检测到 tsconfig）"
-    } else if has_ts7 {
-        "ts7 + @vue/content-mapper"
-    } else if has_vue_tsc {
-        "vue-tsc --watch (自动降级)"
-    } else {
-        "tsc --watch (基础模式)"
-    };
-
     format!(
-        r#"{{"exists":{},"hasVue":{},"hasElectron":{},"hasTauri":{},"hasTsconfig":{},"eslintMode":{},"hasLocalOxlint":{},"hasTs7Mapper":{},"hasVueTsc":{},"recommendedTypecheck":{}}}"#,
-        exists,
-        has_vue,
-        has_electron,
-        has_tauri,
-        has_tsconfig,
-        escape_json_string(eslint_mode),
-        has_oxlint,
-        has_ts7,
-        has_vue_tsc,
-        escape_json_string(recommended_typecheck)
+        r#"{{"exists":{},"hasVue":{},"hasElectron":{},"hasTauri":{},"hasTsconfig":{}}}"#,
+        exists, has_vue, has_electron, has_tauri, has_tsconfig
     )
 }
 

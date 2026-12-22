@@ -1,6 +1,6 @@
 # Loom 插件市场协议 v1
 
-QuiAI Loom 随包提供 **4 类、14 个市场插件**。CLI 与 Tauri 通过当前工作区的守护进程读取插件的启用状态、配置和调用记录。`@quiai/loom-protocol` 导出 `LoomPluginManifest`、`PluginCommands`、`PluginCommandResult` 和 `PluginRuntimeManager`。
+QuiAI Loom 随包提供 **4 类、13 个市场插件**。CLI 与 Tauri 通过当前工作区的守护进程读取插件的启用状态、配置和调用记录。`@quiai/loom-protocol` 导出 `LoomPluginManifest`、`PluginCommands`、`PluginCommandResult` 和 `PluginRuntimeManager`。
 
 ## 内置目录
 
@@ -14,7 +14,6 @@ QuiAI Loom 随包提供 **4 类、14 个市场插件**。CLI 与 Tauri 通过当
 | `ai-knowledge` | `codegraph` | CodeGraph CLI | `external-cli` | `drawer` |
 | `ai-knowledge` | `context7` | Context7 依赖文档 | `mcp-bridge` | `toggle` |
 | `ai-knowledge` | `graphify` | Graphify | `external-cli` | `drawer` |
-| `dev-diagnostics` | `frontend-diagnostics` | 前端项目诊断 | `in-process` | `drawer` |
 | `dev-diagnostics` | `flutter-dart` | Flutter / Dart 调试 | `mcp-bridge` | `drawer` |
 | `dev-diagnostics` | `dbhub` | DBHub | `mcp-bridge` | `drawer` |
 | `dev-diagnostics` | `quiteer-pilot` | QuiAI Pilot (qpilot) | `external-cli` | `drawer` |
@@ -23,7 +22,7 @@ QuiAI Loom 随包提供 **4 类、14 个市场插件**。CLI 与 Tauri 通过当
 | `dev-ops` | `git-safety` | Git 安全 | `in-process` | `toggle` |
 | `dev-ops` | `sentry-observability` | Sentry Observability | `external-cli` | `drawer` |
 
-桌面对应「协作与资料源」2 个、「AI 接入与知识」4 个、「研发诊断与工具」5 个、「研发运维与安全」3 个。`plugins/antigravity` 是 Antigravity 接入包，不计入市场。旧分类 `requirements` 映射到 `collaboration`，`code-intel` 和 `docs` 映射到 `ai-knowledge`，`security-ops` 映射到 `dev-ops`。`database`、`verify`、`diagnostics` 以及缺省或未识别的值都归入 `dev-diagnostics`。
+桌面对应「协作与资料源」2 个、「AI 接入与知识」4 个、「研发诊断与工具」4 个、「研发运维与安全」3 个。`plugins/antigravity` 是 Antigravity 接入包，不计入市场。旧分类 `requirements` 映射到 `collaboration`，`code-intel` 和 `docs` 映射到 `ai-knowledge`，`security-ops` 映射到 `dev-ops`。`database`、`verify`、`diagnostics` 以及缺省或未识别的值都归入 `dev-diagnostics`。
 
 **岗位预设**按已注册的插件 ID 组合。首次引导展示「通用办公 / 产品」「测试验收」「前端开发」「后端 / 全栈」，市场还提供第五组「跨端客户端」。若切换会停用已有插件，选择「覆盖」按预设调整，选择「仅追加」保留已有插件。启用状态以工作区实际结果为准。
 
@@ -39,7 +38,7 @@ QuiAI Loom 随包提供 **4 类、14 个市场插件**。CLI 与 Tauri 通过当
 
 清单可选声明 `scope`：取 `global` 的插件可在未选择工作区的全局服务中启用（Context7、DBHub、飞书、蓝湖、Flutter / Dart、Playwright 验收、QuiAI Pilot、端口雷达、Sentry）；省略或 `project` 的插件必须先选择工作区。全局服务与每个工作区各自保存显式开关与配置，互不继承；旧数据里的 `inheritEnabled` 字段被忽略，按其保存的 `enabled` 值生效。`loom plugin inherit` 命令与 Tauri `plugin_inherit` 已移除。
 
-桌面按已启用插件和导航配置决定实际入口。例如 `frontend-diagnostics` 在插件市场用配置抽屉，在顶栏提供「代码诊断」。`git-safety` 提供概览模块和「设置 → Git 安全」。清单中的 `capabilities` 可写字符串或 `{ kind, name }` 对象。仅声明能力不会注册可执行代码。外部插件如只提供描述且没有可用的 MCP 或 Skill，体检会说明适配器缺失，启用返回 `PLUGIN_RUNTIME_UNAVAILABLE`。更新清单后重启工作区守护进程。
+桌面按已启用插件和导航配置决定实际入口。例如 `context7` 在插件市场用配置抽屉；`git-safety` 提供概览模块和「设置 → Git 安全」。清单中的 `capabilities` 可写字符串或 `{ kind, name }` 对象。仅声明能力不会注册可执行代码。外部插件如只提供描述且没有可用的 MCP 或 Skill，体检会说明适配器缺失，启用返回 `PLUGIN_RUNTIME_UNAVAILABLE`。更新清单后重启工作区守护进程。
 
 ### 会话注入声明 `injection`
 
@@ -49,8 +48,6 @@ QuiAI Loom 随包提供 **4 类、14 个市场插件**。CLI 与 Tauri 通过当
 | `triggers` | 可选，1–32 个去重关键词，每个 ≤64 字符 | 声明后为按需数据源：仅在 `user_prompt` 命中关键词时注入；未声明则作为工程底座在 `session_start` 常驻 |
 
 门禁只按已启用插件的清单拼装文本，不启动插件进程、不探测 `doctor`。缺少 `injection` 的旧清单沿用通用提示。会话注入与插件执行解耦：注入始终保留，插件能力由 Harness / Agent 通过 MCP 或 CLI 显式调用。
-
-项目推荐检查根目录及三层以内的子项目清单，不安装依赖。前端诊断会根据 `package.json`、TypeScript、Oxlint 或 ESLint 配置判断初始启用状态，由单一 `frontend-diagnostics` 插件承载，声明 `lint`、`typecheck`、`fresh-diagnostics`；配置项 `lintEnabled` 和 `typecheckEnabled` 分别控制 Oxlint 与 TypeScript / Vue 检查。两项默认均为 `true`。
 
 适配器实现 `doctor(ctx)`，返回 `{ key, label, status, version?, detail?, installCmd? }[]`。`status` 取 `pass`、`warn` 或 `fail`。`installCmd` 供用户复制。检查项失败时返回 `PLUGIN_DOCTOR_FAILED` 和 `doctor.checks`，CLI 退出码为 1。尚未运行体检时列表摘要为 `null`。
 

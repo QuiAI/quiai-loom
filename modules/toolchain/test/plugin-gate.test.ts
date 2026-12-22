@@ -103,7 +103,7 @@ test('every bundled plugin manifest declares injection metadata', () => {
   for (const id of ['git-safety', 'port-radar', 'sentry-observability']) {
     manifests.push(parseLoomPluginManifest(JSON.parse(fs.readFileSync(path.join(repoPlugins, id, 'plugin.json'), 'utf8'))));
   }
-  assert.ok(manifests.length >= 14);
+  assert.ok(manifests.length >= 13);
   for (const manifest of manifests) {
     assert.ok(manifest.injection?.summary, manifest.id + ' must declare injection.summary');
   }

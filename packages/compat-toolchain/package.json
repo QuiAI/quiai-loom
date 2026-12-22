@@ -1,6 +1,6 @@
 {
   "name": "@shadow/module-toolchain",
-  "version": "0.5.9",
+  "version": "0.5.10",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,6 +11,6 @@
   "main": "./index.js",
   "types": "./index.d.ts",
   "dependencies": {
-    "@quiai/loom-toolchain": "0.5.9"
+    "@quiai/loom-toolchain": "0.5.10"
   }
 }

@@ -16,8 +16,6 @@ const KEY_PACKAGES = [
   'element-plus',
   'naive-ui',
   'ant-design-vue',
-  'oxlint',
-  '@vue/content-mapper',
 ];
 
 /**

@@ -9,7 +9,7 @@
   "runtimeMode": "in-process",
   "uiSurface": "toggle",
   "injection": {
-    "summary": "Git 安全门禁已开启；高风险重构前必须通过 `create_snapshot` 创建安全快照并尊重文件互斥锁。"
+    "summary": "Git 安全门禁已开启；高风险重构前必须通过 `create_snapshot` 创建安全快照（仅包含已跟踪文件，只有未跟踪改动时不会创建），并尊重文件互斥锁。"
   },
   "recommendedForStacks": [],
   "readonly": false,

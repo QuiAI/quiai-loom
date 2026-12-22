@@ -8,7 +8,6 @@ import { useAppStore } from '@/stores/useAppStore';
 
 function EventStatus({ event }: { event: TelemetryEventItem }) {
   if (event.status === 'blocked') return <Badge tone="warning">已阻止</Badge>;
-  if (event.status === 'loop-warning') return <Badge tone="warning">重复错误</Badge>;
   if (event.status === 'errors' || event.errorCount) {
     return <Badge tone="danger">{event.errorCount ? `错误 ${event.errorCount}` : '失败'}</Badge>;
   }

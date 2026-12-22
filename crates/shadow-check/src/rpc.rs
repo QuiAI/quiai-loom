@@ -27,44 +27,6 @@ pub(crate) fn hook_session_id() -> Option<String> {
         .find(|id| !id.is_empty())
 }
 
-pub(crate) fn build_trigger_lint_req(files: &[String], caller: &str) -> String {
-    let session = hook_session_id()
-        .map(|id| format!(r#","sessionId":{}"#, escape_json_string(&id)))
-        .unwrap_or_default();
-    format!(
-        r#"{{"id":{},"method":"trigger_lint","params":{{"files":{},"caller":{}{session}}}}}"#,
-        escape_json_string(&make_request_id("lint")),
-        encode_string_array(files),
-        escape_json_string(caller)
-    )
-}
-
-pub(crate) fn build_get_diagnostics_req(
-    files: &[String],
-    caller: &str,
-    fresh: bool,
-    lint_failure: Option<&str>,
-) -> String {
-    let id = escape_json_string(&make_request_id("diag"));
-    let caller = escape_json_string(caller);
-    let targets = if files.is_empty() {
-        String::new()
-    } else {
-        format!(r#","files":{}"#, encode_string_array(files))
-    };
-    let failure = if fresh && !files.is_empty() {
-        let value = lint_failure
-            .map(escape_json_string)
-            .unwrap_or_else(|| "null".into());
-        format!(r#","lintFailure":{value}"#)
-    } else {
-        String::new()
-    };
-    format!(
-        r#"{{"id":{id},"method":"get_diagnostics","params":{{"includeCompactText":true,"caller":{caller},"fresh":{fresh}{targets}{failure}}}}}"#
-    )
-}
-
 pub(crate) fn run_context_cmd(
     socket_path: &str,
     caller: &str,
@@ -231,36 +193,5 @@ mod tests {
                 ExitCode::SUCCESS
             );
         }
-    }
-
-    #[test]
-    fn builds_valid_get_diagnostics_ndjson() {
-        let req = build_get_diagnostics_req(&["src/App.vue".to_string()], "codex", false, None);
-        let parsed = parse_json(&req).expect("request must be valid json");
-        assert_eq!(
-            parsed.get("method").and_then(|m| m.as_str()),
-            Some("get_diagnostics")
-        );
-        assert_eq!(
-            parsed
-                .get("params")
-                .and_then(|p| p.get("fresh"))
-                .and_then(|v| v.as_bool()),
-            Some(false)
-        );
-    }
-
-    #[test]
-    fn builds_fresh_get_diagnostics_ndjson() {
-        let req = build_get_diagnostics_req(&[], "hook-cli", true, None);
-        let parsed = parse_json(&req).expect("request must be valid json");
-        assert_eq!(
-            parsed
-                .get("params")
-                .and_then(|p| p.get("fresh"))
-                .and_then(|v| v.as_bool()),
-            Some(true)
-        );
-        assert!(parsed.get("params").and_then(|p| p.get("files")).is_none());
     }
 }

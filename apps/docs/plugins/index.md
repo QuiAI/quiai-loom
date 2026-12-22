@@ -6,7 +6,7 @@ description: 对照 QuiAI Loom 内置工作区插件的用途、依赖、权限�
 
 打开左侧「插件市场」，从下方四类中挑选需要的插件，也可以从[岗位与预设](/guide/roles)开始。仓库里的 `plugins/antigravity` 是客户端接入包，不计入工作区插件。
 
-左侧进入「插件市场」时，**管理范围默认是全局**。飞书 CLI、蓝湖原型、Context7、DBHub、Flutter / Dart、Web / Electron 验证、QuiAI Pilot、Sentry 和端口雷达支持全局开关。AI 接入、前端项目诊断、Git 安全和代码图谱需要先选工作区。
+左侧进入「插件市场」时，**管理范围默认是全局**。飞书 CLI、蓝湖原型、Context7、DBHub、Flutter / Dart、Web / Electron 验证、QuiAI Pilot、Sentry 和端口雷达支持全局开关。AI 接入、Git 安全和代码图谱需要先选工作区。
 
 在「管理范围」中选择工作区和目录，再调整开关或应用岗位预设。底栏的当前工作区不会跟着切换。全局服务与每个工作区各自保存显式开关和配置，互不影响、互不继承；旧版的「跟随全局开关」已移除，已有开关按各自保存的值生效。切换开关不会复制或改写另一范围的连接、密钥与缓存。
 
@@ -14,7 +14,7 @@ description: 对照 QuiAI Loom 内置工作区插件的用途、依赖、权限�
 
 - **工作台**　先选当前仓库，从「已启用工具」进入插件。要修改其他仓库的开关，请回到「插件市场」核对管理范围。
 - **独立页面**　飞书和蓝湖可分别从「插件」打开或固定到侧栏。Sentry 和 DBHub 点「进入数据页」，分别查询异常事件和数据库结构。首次查询前先配置凭据并完成体检。
-- **插件详情**　Context7、代码图谱、前端项目诊断、Flutter / Dart、DBHub、Web / Electron 验证、QuiAI Pilot、端口雷达和 Git 安全在详情中查看配置与可用操作。需要 Agent 调用时，按下方各插件说明核对 CLI 或 MCP 入口。
+- **插件详情**　Context7、代码图谱、Flutter / Dart、DBHub、Web / Electron 验证、QuiAI Pilot、端口雷达和 Git 安全在详情中查看配置与可用操作。需要 Agent 调用时，按下方各插件说明核对 CLI 或 MCP 入口。
 - **监控**　打开「监控 → 服务与插件运行态」查看运行情况。工具无法使用时，先区分服务离线、插件停用和缺少凭据，再看[恢复步骤](/guide/plugin-recovery)。
 
 ## 分清三个状态
@@ -100,12 +100,6 @@ QuiAI Pilot 缺少可执行文件时，在启用后点击「一键安装 qpilot�
 - **最短验收**　`shadow-check plugin graphify build --json` 检查建图范围、节点数和边数。
 
 ## 研发诊断与工具
-
-### [前端项目诊断](/guide/state-machines) · `frontend-diagnostics`
-
-- **入口与依赖**　「插件市场 → 前端项目诊断」。需要 Oxlint 和可用的 TypeScript 或 Vue 类型检查器。
-- **权限与联网**　本地读取源码和项目配置，诊断缓存放在工作树外。正常检查无需联网。
-- **最短验收**　`shadow-check --fresh --strict --json` 核对项目诊断是否完整，再看错误数。
 
 ### [Flutter / Dart 调试](/plugins/flutter-dart) · `flutter-dart`
 

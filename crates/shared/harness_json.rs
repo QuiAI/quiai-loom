@@ -43,6 +43,17 @@ pub fn merge_hooks(old: &str, generated: &str) -> Result<String, String> {
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()
         .ok_or("hooks 应为对象")?;
+    // Remove retired Loom hooks (for example the removed PostToolUse check)
+    // before inserting the currently managed handlers.
+    let existing_events: Vec<String> = hooks.keys().cloned().collect();
+    for event in existing_events {
+        if let Some(rows) = hooks.get_mut(&event).and_then(Value::as_array_mut) {
+            strip_loom_rows(rows);
+            if rows.is_empty() {
+                hooks.remove(&event);
+            }
+        }
+    }
     let desired: Value = serde_json::from_str(generated).map_err(|e| e.to_string())?;
     for (event, rows) in desired["hooks"].as_object().ok_or("缺少生成的 hooks")? {
         let list = hooks
@@ -126,6 +137,19 @@ pub fn merge_agy_hooks(old: &str, generated: &str) -> Result<String, String> {
             }
         }
     }
+    let stale_events: Vec<String> = hooks
+        .keys()
+        .filter(|event| !incoming.contains_key(*event))
+        .cloned()
+        .collect();
+    for event in stale_events {
+        if let Some(rows) = hooks.get_mut(&event).and_then(Value::as_array_mut) {
+            strip_loom_rows(rows);
+            if rows.is_empty() {
+                hooks.remove(&event);
+            }
+        }
+    }
     Ok(serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())? + "\n")
 }
 
@@ -156,7 +180,7 @@ mod tests {
     #[test]
     fn antigravity_setup_migrates_legacy_hooks_and_preserves_named_entries() {
         let old = r#"{"hooks":{"PostToolUse":[{"matcher":"Edit","hooks":[{"command":"shadow-check --fresh --agent antigravity"},{"command":"custom"}]}]},"personal":{"Stop":[]}}"#;
-        let generated = r#"{"quiteer-loom":{"SessionStart":[{"type":"command","command":"shadow-check bootstrap --agent antigravity"}],"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"shadow-check guard --agent antigravity"}]}],"PostToolUse":[{"matcher":"edit_file","hooks":[{"type":"command","command":"shadow-check --fresh --agent antigravity"}]}]}}"#;
+        let generated = r#"{"quiteer-loom":{"SessionStart":[{"type":"command","command":"shadow-check bootstrap --agent antigravity"}],"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"shadow-check guard --agent antigravity"}]}]}}"#;
         let once = merge_agy_hooks(old, generated).unwrap();
         let doc: Value = serde_json::from_str(&once).unwrap();
         let legacy = &doc["hooks"]["PostToolUse"][0]["hooks"];

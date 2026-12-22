@@ -31,11 +31,6 @@ fn next_id(prefix: &str) -> String {
     format!("qs-{}-{}", prefix, nanos)
 }
 
-fn encode_string_array(items: &[String]) -> String {
-    let escaped: Vec<String> = items.iter().map(|s| escape_json_string(s)).collect();
-    format!("[{}]", escaped.join(","))
-}
-
 fn push_os_notification(app: &AppHandle, title: &str, body: &str) {
     let _ = app.notification().builder().title(title).body(body).show();
 }
@@ -166,7 +161,7 @@ async fn start_daemon(
         push_os_notification(
             &app,
             "QuiAI Loom 守护进程已启动",
-            "守护进程已启动，检查进度请查看诊断页。",
+            "守护进程已启动。",
         );
     }
     Ok(res)
@@ -197,42 +192,6 @@ async fn query_daemon_health(project_root: String) -> Result<String, String> {
     })
     .await
     .map_err(|e| format!("IPC 异步任务失败: {}", e))?
-}
-
-#[tauri::command]
-async fn query_diagnostics(project_root: String, files: Vec<String>) -> Result<String, String> {
-    let id = escape_json_string(&next_id("diag"));
-    let req = if files.is_empty() {
-        format!(
-            r#"{{"id":{},"method":"get_diagnostics","params":{{"includeCompactText":true,"caller":"desktop"}}}}"#,
-            id
-        )
-    } else {
-        format!(
-            r#"{{"id":{},"method":"get_diagnostics","params":{{"files":{},"includeCompactText":true,"caller":"desktop"}}}}"#,
-            id,
-            encode_string_array(&files)
-        )
-    };
-    ipc_call_with_timeout(project_root, req, 15_000).await
-}
-
-#[tauri::command]
-async fn trigger_lint(project_root: String, files: Vec<String>) -> Result<String, String> {
-    let id = escape_json_string(&next_id("lint"));
-    let req = if files.is_empty() {
-        format!(
-            r#"{{"id":{},"method":"trigger_lint","params":{{"caller":"desktop"}}}}"#,
-            id
-        )
-    } else {
-        format!(
-            r#"{{"id":{},"method":"trigger_lint","params":{{"files":{},"caller":"desktop"}}}}"#,
-            id,
-            encode_string_array(&files)
-        )
-    };
-    ipc_call_with_timeout(project_root, req, 60_000).await
 }
 
 #[tauri::command]
@@ -1305,8 +1264,6 @@ pub fn run() {
             start_daemon,
             stop_daemon,
             query_daemon_health,
-            query_diagnostics,
-            trigger_lint,
             query_telemetry,
             detect_installed_agents,
             detect_runtime_prereqs,

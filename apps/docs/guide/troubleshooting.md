@@ -41,14 +41,10 @@ shadow-check status --project . --json
 
 插件开关只保存当前范围的启停状态，不会改写客户端配置。客户端没变化时，显式运行 `shadow-check harness sync --project .`。若同步失败，对照 `shadow-check plugin list --project . --json` 与 `shadow-check harness status --project .` 确认开关和受管范围，排除同名手写配置冲突后重试。重载客户端核对 `tools/list` 和 `get_daemon_status`。[管理受管配置](./harness-startup)
 
-## 刚改了类型，为什么没有新错误
-
-确认 `frontend-diagnostics` 已启用，运行 `shadow-check src/app.ts --project . --fresh --strict --json`，替换为实际文件。若见 `not_covered`，核对项目根、tsconfig 的 include/exclude 和项目引用；若见 `checker_unavailable` 或 `checker_exited`，查看项目诊断页的引擎错误，确认项目依赖与编译器可用。超时代表本轮证据不足，保留文件名、标准错误和状态后再重试。[诊断状态和退出码](./state-machines)
-
 ## 飞书已登录仍然拉不到表
 
 先确认客户端当前项目的 `shadow-check sources` 有对应别名，再运行 `shadow-check feishu status`。用同一账号直接在飞书中打开表格，检查表格及目标数据表的权限。若原问题是「拿到旧需求」，记录远端一条已知修改，重新拉取后核对该字段和本轮版本。登录认证、文档授权和归档时间都可能单独影响结果。
 
 ## 提交可复现的问题
 
-写明安装包文件名、版本、系统与架构、选中的项目目录、实际命令及退出码。附脱敏后的 stderr、期望值和实际值，例如「修改了 A 文件，但 B 文件的这次检查仍返回上一轮 TS2322」。不要附登录凭据或业务表格原文。[GitHub Issues](https://github.com/QuiAI/quiai-loom/issues)
+写明安装包文件名、版本、系统与架构、选中的项目目录、实际命令及退出码。附脱敏后的 stderr、期望值和实际值，例如「`shadow-check impact` 返回的引用文件缺少刚新增的导入」。不要附登录凭据或业务表格原文。[GitHub Issues](https://github.com/QuiAI/quiai-loom/issues)

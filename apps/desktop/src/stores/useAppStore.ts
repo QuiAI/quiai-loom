@@ -6,7 +6,6 @@ import { bridge } from '@/bridge/tauri';
 import type {
   AsyncState,
   DaemonHealth,
-  DiagnosticsSummary,
   FeishuTaskItem,
   PortItem,
   SourceItem,
@@ -39,7 +38,6 @@ interface AppState {
   todos: AsyncState<TodoItem[]>;
   sources: AsyncState<SourceItem[]>;
   feishuTasks: AsyncState<FeishuTaskItem[]>;
-  diagnostics: AsyncState<DiagnosticsSummary>;
   telemetry: AsyncState<Record<string, unknown>>;
   plugins: AsyncState<MarketplacePlugin[]>;
   ports: AsyncState<PortItem[]>;
@@ -114,7 +112,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   todos: { status: 'idle' },
   sources: { status: 'idle' },
   feishuTasks: { status: 'idle' },
-  diagnostics: { status: 'idle' },
   telemetry: { status: 'idle' },
   plugins: { status: 'idle' },
   ports: { status: 'idle' },
@@ -283,7 +280,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         daemon: { status: 'empty', message: '未选择工作区' },
         sources: { status: 'empty', message: '请先在左侧选择工作区' },
-        diagnostics: { status: 'empty', message: '请先选择工作区' },
         telemetry: { status: 'empty', message: '请先选择工作区' },
         worktrees: { status: 'empty', message: '请先选择工作区' },
         plugins: { status: 'loading' },
@@ -299,7 +295,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     set({
       daemon: { status: 'loading' },
-      diagnostics: { status: 'loading' },
       telemetry: { status: 'loading' },
       plugins: { status: 'loading' },
       ports: { status: 'loading' },
@@ -308,8 +303,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const daemon = await ensureDaemonReady(root);
     if (get().projectRoot !== root || generation !== refreshGeneration) return;
     set({ daemon });
-    const [diagnostics, telemetry, ports, worktrees] = await Promise.all([
-      bridge.queryDiagnostics(root),
+    const [telemetry, ports, worktrees] = await Promise.all([
       bridge.queryTelemetry(root),
       bridge.scanPorts(root),
       bridge.listWorktrees(root),
@@ -318,7 +312,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().refreshSources(),
     ]);
     if (get().projectRoot === root && generation === refreshGeneration) {
-      set({ daemon, diagnostics, telemetry, ports, worktrees });
+      set({ daemon, telemetry, ports, worktrees });
     }
   },
 }));

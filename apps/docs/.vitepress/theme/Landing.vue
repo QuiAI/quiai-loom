@@ -20,8 +20,8 @@ const features = [
   },
   {
     label: 'DIAGNOSTICS', title: '代码与运行验证', icon: 'M2 4h20v16H2z M6 9l3 3-3 3 M12 15h5',
-    description: '在仓库外运行前端类型和 lint 检查，核对本轮覆盖范围。也可以读取 Flutter 会话异常或验证网页与桌面界面。',
-    links: [['前端诊断', 'guide/state-machines.html'], ['Flutter / Dart', 'plugins/flutter-dart.html'], ['Web / Electron', 'plugins/web-electron-verify.html']],
+    description: '读取 Flutter 会话异常，验证网页与桌面界面，也可以用 QuiAI Pilot 核对桌面端运行状态。',
+    links: [['Flutter / Dart', 'plugins/flutter-dart.html'], ['Web / Electron', 'plugins/web-electron-verify.html'], ['QuiAI Pilot', 'plugins/quiteer-pilot.html']],
   },
   {
     label: 'OBSERVABILITY', title: '故障排查', icon: 'M2 12h5l3-8 4 16 3-8h5',
@@ -159,7 +159,7 @@ function move(event: KeyboardEvent, i: number) {
               <span class="period">.</span>
             </h1>
             <h2>面向 AI Agent 的本地开发工作台</h2>
-            <p>在一个工作区管理多个仓库，从 14 个插件中按需选择。<br class="desktop"> 让 Agent 通过 CLI 和 MCP 读取待办、核对资料、检查代码。</p>
+            <p>在一个工作区管理多个仓库，从 13 个插件中按需选择。<br class="desktop"> 让 Agent 通过 CLI 和 MCP 读取待办、核对资料、梳理项目。</p>
             <div class="actions">
               <a class="primary" href="https://github.com/QuiAI/quiai-loom/releases/latest">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

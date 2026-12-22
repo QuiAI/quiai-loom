@@ -1,10 +1,10 @@
 # QuiAI Loom
 
-QuiAI Loom 是按项目启用插件的本地工作台。团队在桌面整理任务和资料，Agent 通过 CLI、MCP 或 Hooks 读取同一工作区的任务、诊断与排障证据。工作树零侵入，接入时无需改业务仓库的依赖或规则。不同机器上的工作区不会自动同步。
+QuiAI Loom 是按项目启用插件的本地工作台。团队在桌面整理任务和资料，Agent 通过 CLI、MCP 或 Hooks 读取同一工作区的任务、资料与排障证据。工作树零侵入，接入时无需改业务仓库的依赖或规则。不同机器上的工作区不会自动同步。
 
 [下载桌面版](https://github.com/QuiAI/quiai-loom/releases/latest) · [使用文档](https://quiai.github.io/quiai-loom/) · [按岗位上手](./apps/docs/guide/roles.md) · [反馈问题](https://github.com/QuiAI/quiai-loom/issues)
 
-本文面向 **v0.5.8**，正式安装包以 Releases 标签为准。使用 v0.3.9 时先看[迁移指南](./apps/docs/guide/migrate-040.md)。
+本文面向 **v0.5.10**，正式安装包以 Releases 标签为准。使用 v0.3.9 时先看[迁移指南](./apps/docs/guide/migrate-040.md)。
 
 ## 第一次使用
 
@@ -15,13 +15,13 @@ QuiAI Loom 是按项目启用插件的本地工作台。团队在桌面整理任
 
 ## 日常怎么用
 
-7 类岗位用法对应 5 组预设。首次引导提供前 4 组，「跨端客户端」可在插件市场选择。打开[插件目录](./apps/docs/plugins/index.md)核对以下 14 个官方插件的依赖、权限与验证步骤。
+7 类岗位用法对应 5 组预设。首次引导提供前 4 组，「跨端客户端」可在插件市场选择。打开[插件目录](./apps/docs/plugins/index.md)核对以下 13 个官方插件的依赖、权限与验证步骤。
 
 | 分类 | 插件与 ID | 可以核对的结果 |
 | --- | --- | --- |
 | 协作与资料源 | 飞书 CLI `quiteer-plugin-feishu-tables`、蓝湖原型 `lanhu-design` | 飞书任务、表格记录、任务包历史、原型页面与失败队列 |
 | AI 接入与知识 | AI 接入 `ai-harness`、CodeGraph CLI `codegraph`、Context7 `context7`、Graphify `graphify` | 客户端配置、调用与影响范围、库文档、项目知识图谱 |
-| 研发诊断与工具 | 前端项目诊断 `frontend-diagnostics`、Flutter / Dart `flutter-dart`、DBHub `dbhub`、QuiAI Pilot `quiteer-pilot`、Web / Electron 验证 `web-electron-verify` | 本轮错误与覆盖范围、分析结果、数据库结构、桌面与页面验证结果 |
+| 研发诊断与工具 | Flutter / Dart `flutter-dart`、DBHub `dbhub`、QuiAI Pilot `quiteer-pilot`、Web / Electron 验证 `web-electron-verify` | 分析结果、数据库结构、桌面与页面验证结果 |
 | 研发运维与安全 | Sentry `sentry-observability`、端口雷达 `port-radar`、Git 安全 `git-safety` | 只读事件证据、端口占用者、文件租约和 worktree 重叠 |
 
 在「插件市场 → 飞书 CLI」启用插件后，从「插件市场 → 飞书 CLI → 打开工具」管理安装、账号和飞书任务。已登记的链接都在「资料库」，按飞书资料、蓝湖原型、接口文档和其他分类。列表默认展示全部工作区，可单独筛选。[飞书使用指南](./apps/docs/guide/harness-workflow.md)

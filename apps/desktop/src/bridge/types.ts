@@ -79,11 +79,3 @@ export interface WorktreeItem {
   branch?: string;
   head?: string;
 }
-
-export interface DiagnosticsSummary {
-  ok: boolean;
-  compactText?: string;
-  errorCount: number;
-  warningCount: number;
-  raw?: unknown;
-}

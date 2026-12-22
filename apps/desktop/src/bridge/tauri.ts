@@ -2,7 +2,6 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import type {
   AsyncState,
   DaemonHealth,
-  DiagnosticsSummary,
   FeishuTaskItem,
   SourceItem,
   PluginItem,
@@ -299,33 +298,6 @@ export const bridge = {
     } catch (error) {
       return { status: 'error', error: errText(error) };
     }
-  },
-
-  async queryDiagnostics(projectRoot: string, files: string[] = []): Promise<AsyncState<DiagnosticsSummary>> {
-    try {
-      const res = await invokeResult('query_diagnostics', { projectRoot, files });
-      const summary = record(res.summary);
-      if (typeof res.lintFailure === 'string' || typeof res.code === 'string') {
-        throw new Error(String(res.lintFailure ?? res.code));
-      }
-      return {
-        status: 'ready',
-        data: {
-          ok: true,
-          compactText: typeof res.compactText === 'string' ? res.compactText : undefined,
-          errorCount: requiredCount(summary?.errorCount, '诊断'),
-          warningCount: requiredCount(summary?.warningCount, '诊断'),
-          raw: res,
-        },
-      };
-    } catch (err) {
-      return { status: 'error', error: errText(err) };
-    }
-  },
-
-  async triggerLint(projectRoot: string, files: string[] = []): Promise<void> {
-    const result = await invokeResult('trigger_lint', { projectRoot, files });
-    if (typeof result.lintFailure === 'string') throw new Error(result.lintFailure);
   },
 
   async queryTelemetry(projectRoot: string): Promise<AsyncState<Record<string, unknown>>> {

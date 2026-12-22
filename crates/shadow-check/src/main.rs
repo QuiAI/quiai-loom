@@ -8,7 +8,7 @@ mod repo_map;
 mod rpc;
 
 use cli::{parse_cli_args, print_agent_help, Subcommand};
-use commands::{check, forwarded, hooks_cmd, repo, setup, sources, todo, workspace};
+use commands::{forwarded, hooks_cmd, query, repo, setup, sources, todo, workspace};
 use output::argument_error;
 use shadow_core::workspace::resolve_workspace_endpoint;
 use std::{env, process::ExitCode};
@@ -34,7 +34,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Subcommand::Unknown(name) => {
-            eprintln!("未知命令 {}。使用 shadow-check --help 查看命令，或用 shadow-check check <file> 检查文件。", name);
+            eprintln!("未知命令 {}。使用 shadow-check --help 查看完整命令列表。", name);
             return ExitCode::from(1);
         }
         Subcommand::Harness => return forwarded::harness(),
@@ -81,8 +81,8 @@ fn main() -> ExitCode {
     let socket_path = &endpoint.socket_path;
     match opts.subcommand {
         Subcommand::Status => workspace::run_status_cmd(socket_path, opts.json_output),
-        Subcommand::Impact => check::impact(&opts, socket_path),
-        Subcommand::IpcCheck => check::ipc_check(&opts, socket_path),
+        Subcommand::Impact => query::impact(&opts, socket_path),
+        Subcommand::IpcCheck => query::ipc_check(&opts, socket_path),
         Subcommand::Snapshot => repo::snapshot(&opts, socket_path),
         Subcommand::Task => sources::task(&opts, socket_path),
         Subcommand::Sources => sources::sources(&opts, socket_path),
@@ -91,7 +91,9 @@ fn main() -> ExitCode {
         Subcommand::Context => {
             rpc::run_context_cmd(socket_path, &opts.caller, opts.json_output, opts.strict)
         }
-        // The legacy entry point falls back to check after all other dispatches.
-        _ => check::run(opts, socket_path),
+        _ => {
+            eprintln!("未知命令。使用 shadow-check --help 查看完整命令列表。");
+            ExitCode::from(1)
+        }
     }
 }

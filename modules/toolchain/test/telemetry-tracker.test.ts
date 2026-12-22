@@ -1,86 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { AgentCaller, UnifiedDiagnostic } from '@quiai/loom-protocol';
 import { TelemetryTracker } from '../src/telemetry/tracker.js';
 
-function diagnostic(file: string, message = 'Repeated type error'): UnifiedDiagnostic {
-  return { file, message, code: 'TS2322', line: 1, column: 1, severity: 'error', source: 'vue-tsc' };
-}
-
-function check(tracker: TelemetryTracker, diagnostics: UnifiedDiagnostic[], caller: AgentCaller = 'codex', files?: string[]) {
-  return tracker.record({ caller, tool: 'get_diagnostics', files, diagnostics, durationMs: 1,
-    errorCount: diagnostics.length, warningCount: 0 });
-}
-
-test('dependency declaration errors remain visible in telemetry without raising loop alerts', () => {
+test('records tool calls with caller, duration, status and files', () => {
   const tracker = new TelemetryTracker();
-  const dependencyErrors = [
-    diagnostic('node_modules/.pnpm/vue@3/node_modules/vue/index.d.ts'),
-    diagnostic('C:\\repo\\packages\\app\\NODE_MODULES\\vue\\index.d.ts'),
-    diagnostic('.pnpm/vue/index.d.ts'),
-    diagnostic('.yarn/cache/types/index.d.ts'),
-    diagnostic('packages/app/bower_components/types/index.d.ts'),
-  ];
-  for (let run = 0; run < 4; run++) {
-    assert.equal(check(tracker, dependencyErrors).status, 'errors');
-  }
-  const snapshot = tracker.getSnapshot(dependencyErrors.length);
-  assert.deepEqual(snapshot.loopAlerts, []);
-  assert.equal(snapshot.convergenceHistory.at(-1)?.errorCount, dependencyErrors.length);
-});
-
-test('a source error raises an alert on the third check, counting every check once per file', () => {
-  const tracker = new TelemetryTracker();
-  const one = diagnostic('src/node_modules_helpers/a.ts');
-  const two = diagnostic('src/b.ts');
-  const repeated = [one, { ...one, line: 9 }, two];
-  assert.equal(check(tracker, repeated).status, 'errors');
-  assert.equal(check(tracker, repeated).status, 'errors');
-  assert.deepEqual(tracker.getSnapshot(3).loopAlerts, []);
-  assert.equal(check(tracker, repeated).status, 'loop-warning');
-  check(tracker, [two], 'codex', [two.file]);
-
-  const [alert, ...others] = tracker.getSnapshot(3).loopAlerts;
-  assert.deepEqual(others, []);
-  assert.deepEqual(alert, {
-    file: two.file, code: two.code, message: two.message, repeatCount: 4,
-    lastCaller: 'codex', lastSeenAt: tracker.getSnapshot(3).recentEvents[0].timestamp, affectedFileCount: 2,
-  });
-
-  check(tracker, [], 'cursor', [two.file]);
-  assert.equal(tracker.getSnapshot(1).loopAlerts[0].affectedFileCount, 1);
-  check(tracker, []);
-  assert.deepEqual(tracker.getSnapshot(0).loopAlerts, []);
-});
-
-test('different callers and different messages sharing a code have independent streaks', () => {
-  const tracker = new TelemetryTracker();
-  const one = diagnostic('src/a.ts');
-  const two = diagnostic('src/a.ts', 'Different type error');
-  check(tracker, [one, two]);
-  check(tracker, [one, two]);
-  assert.equal(check(tracker, [one, two], 'cursor').status, 'errors');
-  assert.equal(check(tracker, [one, two]).status, 'loop-warning');
-  assert.deepEqual(tracker.getSnapshot(2).loopAlerts.map(alert => [alert.lastCaller, alert.message, alert.repeatCount]), [
-    ['codex', one.message, 3], ['codex', two.message, 3],
-  ]);
-  check(tracker, [one, two], 'cursor');
-  check(tracker, [one], 'cursor');
-  assert.equal(tracker.getSnapshot(2).loopAlerts.filter(alert => alert.lastCaller === 'cursor').length, 1);
-});
-
-test('diagnostic convergence is recorded without speculative token savings', () => {
-  const tracker = new TelemetryTracker();
-  const info = tracker.record({ tool: 'get_project_context', durationMs: 5, errorCount: 0, warningCount: 0 });
-  assert.ok(!('estimatedTokensSaved' in info));
-  assert.equal(tracker.getSnapshot(0).convergenceHistory.length, 0);
-  const page = tracker.record({ tool: 'get_diagnostics', durationMs: 1, errorCount: 4000, warningCount: 5000,
-    diagnostics: [diagnostic('a.ts')] });
-  assert.ok(!('estimatedTokensSaved' in page));
-  const incomplete = tracker.record({ tool: 'trigger_lint', durationMs: 1, errorCount: 0, warningCount: 0, failed: true });
-  assert.equal(incomplete.status, 'errors');
-  assert.ok(!('totalTokensSaved' in tracker.getSnapshot(0)));
-  assert.deepEqual(tracker.getSnapshot(0).convergenceHistory, [
-    { timestamp: page.timestamp, errorCount: 4000, warningCount: 5000 },
-  ]);
+  const ok = tracker.record({ caller: 'codex', tool: 'get_project_context', durationMs: 5 });
+  assert.equal(ok.status, 'ok');
+  assert.equal(ok.caller, 'codex');
+  const errors = tracker.record({ caller: 'cursor', tool: 'pull_source', durationMs: 12, errorCount: 2, files: ['a.ts'] });
+  assert.equal(errors.status, 'errors');
+  assert.deepEqual(errors.files, ['a.ts']);
+  const blocked = tracker.record({ tool: 'plugin_command', durationMs: 1, blocked: true });
+  assert.equal(blocked.status, 'blocked');
+  const snapshot = tracker.getSnapshot();
+  assert.equal(snapshot.totalCalls, 3);
+  assert.equal(snapshot.byCaller.codex, 1);
+  assert.equal(snapshot.byCaller.cursor, 1);
+  assert.equal(snapshot.byCaller.unknown, 1);
+  assert.equal(snapshot.recentEvents[0].tool, 'plugin_command');
+  assert.ok(!('estimatedTokensSaved' in snapshot));
 });

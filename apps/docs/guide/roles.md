@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | 通用办公 / 产品 | `general-product` | 飞书 CLI、蓝湖原型 |
 | 测试验收 | `qa-verify` | 飞书 CLI、蓝湖原型、Web / Electron 验证、端口雷达 |
-| 前端开发 | `frontend` | 前端项目诊断、端口雷达、Git 安全、AI 接入、Context7、蓝湖原型、Sentry |
-| 后端 / 全栈 | `backend-fullstack` | 前端项目诊断、DBHub、端口雷达、Git 安全、AI 接入、Context7、Sentry |
+| 前端开发 | `frontend` | 端口雷达、Git 安全、AI 接入、Context7、蓝湖原型、Sentry |
+| 后端 / 全栈 | `backend-fullstack` | DBHub、端口雷达、Git 安全、AI 接入、Context7、Sentry |
 | 跨端客户端 | `client-cross` | Flutter / Dart、Web / Electron 验证、端口雷达、Git 安全、AI 接入 |
 
 预设保留当前工作区的图谱选择。需要时可在[代码图谱](../plugins/#代码图谱)中选择 CodeGraph CLI 或 Graphify。外部账号授权、数据库连接和调试环境需要分别准备。[查看每个插件的依赖与权限](../plugins/)
@@ -20,7 +20,7 @@
 
 | 岗位 | 建议预设 | 做一次可读回的验收 |
 | --- | --- | --- |
-| 前端 | 前端开发 | 保存一个已纳入 TS 项目的文件，执行 `shadow-check src/app.ts --fresh --strict --json`。确认本轮覆盖，再对照「代码诊断」里的文件、行号和错误数。[诊断状态](./state-machines) |
+| 前端 | 前端开发 | 在项目根目录执行 `shadow-check map --focus src --budget 800`，核对目录摘要与入口文件，再用 `shadow-check impact <file> --json` 检查公共模块引用。[插件目录](../plugins/) |
 | 后端 | 后端 / 全栈 | 为测试库配置只读凭据，用 `shadow-check plugin dbhub schema --json` 读回已知表名，检查是否截断。[DBHub](../plugins/dbhub) |
 | 全栈 | 后端 / 全栈 | 在联调环境执行 `shadow-check ports list`，将前端和 API 的监听端口、PID 与「端口雷达」逐项对照。[端口雷达](../plugins/port-radar) |
 | 产品 | 通用办公 / 产品 | 选定已授权需求表，执行 `shadow-check pull requirements --strict`，对照原表的一条需求编号和最近修改的字段。[飞书 CLI](./harness-workflow) |

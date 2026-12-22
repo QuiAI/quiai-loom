@@ -1,9 +1,8 @@
 use clap::{CommandFactory, Parser};
-use std::{env, path::Path};
+use std::env;
 
 #[derive(clap::Subcommand, PartialEq, Eq)]
 pub(crate) enum Subcommand {
-    Check,
     Version,
     #[command(skip)]
     Unknown(String),
@@ -49,7 +48,6 @@ pub(crate) struct CliOptions {
     pub(crate) fresh_lint: bool,
     pub(crate) strict: bool,
     pub(crate) json_output: bool,
-    pub(crate) error_exit_code: u8,
     pub(crate) caller: String,
     pub(crate) focus: Vec<String>,
     pub(crate) budget: usize,
@@ -60,7 +58,6 @@ pub(crate) fn print_agent_help(command: Option<&str>) {
     let help = "shadow-check (QuiAI Loom Agent CLI)
 Usage:
   shadow-check --version | -V | version
-  shadow-check [check] [files...] [--fresh] [--strict] [--agent <name>] [--project <dir>] [--json]
   shadow-check context [--agent <name>] [--project <dir>] [--json]
   shadow-check status  [--project <dir>] [--json]
   shadow-check impact <file> [--agent <name>] [--project <dir>]
@@ -74,7 +71,7 @@ Usage:
   shadow-check map [--focus <dir>] [--budget <tokens>] [--depth <n>] [--project <dir>]
   shadow-check skim <file> [--project <dir>]
   shadow-check release-notes [base-ref] [--project <dir>]
-  shadow-check guard                     (PreToolUse Hook: redirect slow eslint/vue-tsc + enforce file locks)
+  shadow-check guard                     (PreToolUse Hook: enforce cross-session file locks)
   shadow-check harness [status|on|off|sync] [--project <dir>]
   shadow-check source-prompt (UserPromptSubmit Hook: read matching registered link)
   shadow-check bootstrap [--project <dir>] (SessionStart Hook: inject compact workspace sources & todos)
@@ -105,7 +102,6 @@ Usage:
   shadow-check telemetry [--project <dir>] [--json]
 
 Subcommands (designed for AI Coding Agents — ultra-compact plain-text output):
-  check    Query aggregated oxlint + TS 7.1/vue-tsc diagnostics (default; reads Hook JSON from stdin)
   context  Print host project stack, key dependency versions, path aliases, and scripts
   status    Print 1-line daemon & engine health summary
   impact    List exported symbols and all files importing <file>
@@ -148,7 +144,6 @@ Subcommands (designed for AI Coding Agents — ultra-compact plain-text output):
                 .strip_prefix("shadow-check ")
                 .and_then(|args| args.split_whitespace().next());
             if usage == Some(command)
-                || (command == "check" && usage == Some("[check]"))
                 || line.split_whitespace().next() == Some(command)
             {
                 println!("{}", line);
@@ -259,8 +254,6 @@ struct NativeArgs {
     budget: Vec<String>,
     #[arg(long)]
     depth: Vec<String>,
-    #[arg(long)]
-    exit_code: Vec<String>,
     #[arg(long)]
     json: bool,
     #[arg(short = 'h', long)]
@@ -426,23 +419,18 @@ fn parse_args(mut args: Vec<String>) -> Result<CliOptions, String> {
         }
     }
 
-    // Only argv[1] can be a command; options followed by a bare word are
-    // still an implicit check of that word, not a new subcommand.
     let (command, start) = match args.first().map(String::as_str) {
         Some("--version" | "-V") => (Subcommand::Version, 1),
         Some("--help" | "-h") => (Subcommand::Help, 1),
         Some(first) if !first.starts_with('-') => {
             match Verb::try_parse_from(["shadow-check", first]) {
                 Ok(verb) => (verb.command, 1),
-                Err(_) if !first.contains(['/', '\\', '.']) && !Path::new(first).exists() => {
-                    (Subcommand::Unknown(first.to_owned()), 1)
-                }
-                Err(_) => (Subcommand::Check, 0),
+                Err(_) => (Subcommand::Unknown(first.to_owned()), 1),
             }
         }
-        _ => (Subcommand::Check, 0),
+        _ => (Subcommand::Help, 0),
     };
-    let (mut subcommand, native) = if matches!(
+    let (subcommand, native) = if matches!(
         command,
         Subcommand::Harness | Subcommand::Workspaces | Subcommand::History | Subcommand::Feishu
     ) {
@@ -466,13 +454,7 @@ fn parse_args(mut args: Vec<String>) -> Result<CliOptions, String> {
                 .unwrap_or_else(|_| ".".to_owned())
         })
     });
-    let mut files = native.files;
-    if let Subcommand::Unknown(name) = &subcommand {
-        if Path::new(&project_root).join(name).is_file() {
-            files.insert(0, name.clone());
-            subcommand = Subcommand::Check;
-        }
-    }
+    let files = native.files;
 
     Ok(CliOptions {
         subcommand,
@@ -482,7 +464,6 @@ fn parse_args(mut args: Vec<String>) -> Result<CliOptions, String> {
         fresh_lint: native.fresh,
         strict: native.strict,
         json_output: native.json,
-        error_exit_code: last_valid(&native.exit_code, 2),
         caller: native
             .agent
             .unwrap_or_else(|| env::var("SHADOW_AGENT").unwrap_or_else(|_| "hook-cli".to_owned())),
@@ -518,8 +499,6 @@ mod tests {
             "one",
             "--depth",
             "4",
-            "--exit-code",
-            "7",
             "--depth",
             "-1",
             "--project",
@@ -552,15 +531,15 @@ mod tests {
         assert_eq!(opts.focus, ["one", "--as-value"]);
         assert_eq!(opts.max_depth, 4);
         assert_eq!(opts.budget, 85);
-        assert_eq!(opts.error_exit_code, 7);
         assert!(opts.json_output);
     }
 
     #[test]
     fn first_token_controls_dispatch_and_unknown_values_are_not_printed() {
         let opts = parse(&["--fresh", "status"]).unwrap();
-        assert!(opts.subcommand == Subcommand::Check);
+        assert!(opts.subcommand == Subcommand::Help);
         assert_eq!(opts.files, ["status"]);
+        assert!(parse(&["check"]).unwrap().subcommand == Subcommand::Unknown("check".into()));
         assert!(
             parse(&["plugin", "port-radar", "ports", "kill", "50"])
                 .unwrap()

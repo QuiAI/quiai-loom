@@ -32,7 +32,6 @@ const PLUGIN_ICON_MAP: Record<string, LucideIcon> = {
   'sentry-observability': Bug,
   codegraph: Network,
   graphify: GitBranch,
-  'frontend-diagnostics': CodeXml,
   'flutter-dart': Smartphone,
   dbhub: Database,
   'web-electron-verify': MonitorCheck,

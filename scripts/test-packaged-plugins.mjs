@@ -15,7 +15,7 @@ const project = path.join(home, 'sample project');
 const { PATH, SystemRoot, ComSpec, PATHEXT, HTTPS_PROXY, HTTP_PROXY, NO_PROXY } = process.env;
 const env = { PATH, SystemRoot, ComSpec, PATHEXT, HTTPS_PROXY, HTTP_PROXY, NO_PROXY, HOME: home, USERPROFILE: home,
   APPDATA: home, LOCALAPPDATA: home, SHADOW_TOOLCHAIN_CACHE_DIR: path.join(home, 'cache') };
-const expected = ['ai-harness', 'codegraph', 'context7', 'dbhub', 'flutter-dart', 'frontend-diagnostics',
+const expected = ['ai-harness', 'codegraph', 'context7', 'dbhub', 'flutter-dart',
   'git-safety', 'graphify', 'lanhu-design', 'port-radar', 'quiteer-pilot', 'quiteer-plugin-feishu-tables',
   'sentry-observability', 'web-electron-verify'];
 const run = (...args) => spawnSync(node, [cli, ...args], { cwd: project, env, encoding: 'utf8', timeout: 600_000 });

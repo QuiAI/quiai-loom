@@ -12,9 +12,6 @@ import { doctorFeishu, FEISHU_MANIFEST, FEISHU_PLUGIN_ID, runFeishuCommand } fro
 import { clientIdentity } from '../mcp/caller.js';
 import { runPluginProcess } from './process.js';
 import { AI_HARNESS_ID, AI_HARNESS_MANIFEST, loadAiHarness } from './ai-harness-adapter.js';
-import {
-  FRONTEND_DIAGNOSTICS_ID, FRONTEND_DIAGNOSTICS_MANIFEST, hasFrontendConfig, isFrontendConfig, loadFrontendDiagnostics,
-} from './frontend-diagnostics-adapter.js';
 import { devopsManifest, doctorGitSafety, doctorPortRadar, GIT_SAFETY_ID, PORT_RADAR_ID, loadGitSafety } from './devops-adapter.js';
 import { desktopData } from './desktop-data.js';
 import { LocalPluginStorage } from './storage.js';
@@ -68,7 +65,6 @@ function projectStacks(root: string, detectDbhubStacks?: typeof import('../../..
   for (let entry = pending.pop(); entry; entry = pending.pop()) {
     const children = fs.readdirSync(entry.dir, { withFileTypes: true });
     const files = new Set(children.filter((child) => child.isFile()).map((child) => child.name));
-    if ([...files].some(isFrontendConfig)) stacks.add(FRONTEND_DIAGNOSTICS_ID);
     if (files.has('Cargo.toml')) stacks.add('rust');
     if (files.has('pubspec.yaml')) stacks.add('dart');
     if (files.has('pubspec.yaml') && /^\s+sdk:\s+flutter\s*$/m.test(fs.readFileSync(path.join(entry.dir, 'pubspec.yaml'), 'utf8'))) {
@@ -140,10 +136,10 @@ export class PluginMarket {
   }
   private readonly cli = new Map<string, { entry: string; commands: string[] }>();
   private readonly servers = new Map<string, { command: string; args: string[] }>();
+  private readonly mcpToolsCache = new Map<string, Record<string, unknown>>();
   private readonly descriptorsOnly = new Set<string>();
 
   constructor(private readonly workspace: ShadowWorkspace, private readonly configRoot = path.join(os.homedir(), '.config', 'quiteer-loom'),
-    private readonly frontend?: { forceDefault?: boolean; doctor: () => PluginDoctorCheck[]; onEnable?: () => Promise<void> },
     onInvocation?: (event: PluginInvocation) => void) {
     this.storage = marketStorage(workspace, configRoot);
     this.runtime = new PluginRuntimeManager(this.storage, { onInvocation });
@@ -289,23 +285,6 @@ export class PluginMarket {
       this.reject(AI_HARNESS_ID, error);
     }
 
-    const defaultFrontend = frontend?.forceDefault || hasFrontendConfig(workspace.paths.projectRoot);
-    try {
-      const manifest = parseLoomPluginManifest(readManifest(fileURLToPath(FRONTEND_DIAGNOSTICS_MANIFEST)));
-      if (manifest.id !== FRONTEND_DIAGNOSTICS_ID) throw new Error('Built-in plugin ID mismatch.');
-      this.runtime.register(manifest, {
-        doctor: async () => {
-          await loadFrontendDiagnostics();
-          const all = frontend?.doctor() ?? [];
-          return all.length > 0
-            ? all
-            : [{ key: 'runtime', label: '前端诊断引擎', status: 'warn', detail: '当前未运行诊断会话。' }];
-        },
-      }, defaultFrontend);
-    } catch (error) {
-      this.reject(FRONTEND_DIAGNOSTICS_ID, error);
-    }
-
     const devopsPlugins = [
       { id: GIT_SAFETY_ID, doctor: (ctx: PluginRuntimeContext) => doctorGitSafety(workspace.paths.projectRoot, ctx.signal) },
       { id: PORT_RADAR_ID, doctor: (ctx: PluginRuntimeContext) => doctorPortRadar(ctx.signal) },
@@ -389,6 +368,7 @@ export class PluginMarket {
       try { current = this.runtime.enabled(id); } catch { /* Unknown when settings are unreadable. */ }
       return { ...pluginFailure(error), toggle: { workspaceUpdated: false, enabled: current, harnessSync: 'not_started' } };
     }
+    this.mcpToolsCache.clear();
     const enabled = result.enabled ?? null;
     // Toggling only commits the workspace switch. Harness config files are never
     // rewritten as a side effect; hosts pick up changes on an explicit harness sync.
@@ -398,7 +378,6 @@ export class PluginMarket {
     let doctor: PluginDoctorResult | undefined;
     if (enabled) {
       try {
-        if (id === FRONTEND_DIAGNOSTICS_ID) await this.frontend?.onEnable?.();
         doctor = await this.runtime.doctor(id);
       } catch (error) {
         if (error instanceof PluginDoctorError) doctor = error.doctor;
@@ -452,22 +431,6 @@ export class PluginMarket {
       if (refusal && error instanceof PluginError && error.code === 'PLUGIN_CALL_FAILED') throw refusal;
       throw error;
     }
-  }
-
-  frontendSettings() {
-    if (!this.runtime.has(FRONTEND_DIAGNOSTICS_ID)) return;
-    const { status } = this.runtime.state(FRONTEND_DIAGNOSTICS_ID, 0);
-    if (status === 'disabled' || status === 'circuit_open') return;
-    const { values } = this.storage.read(FRONTEND_DIAGNOSTICS_ID, true);
-    const lintEnabled = values.lintEnabled !== false;
-    const typecheckEnabled = values.typecheckEnabled !== false;
-    if (!lintEnabled && !typecheckEnabled) return;
-    return {
-      lintEnabled,
-      typecheckEnabled,
-      ownerPluginId: FRONTEND_DIAGNOSTICS_ID,
-      config: { lintEnabled, typecheckEnabled },
-    };
   }
 
   prepareLanhuCache(): void {
@@ -692,7 +655,7 @@ export class PluginMarket {
             : request?.method === 'tools/call' && typeof name === 'string' && name.startsWith(id + '_') &&
               /^[A-Za-z0-9_-]{1,128}$/.test(name) ? name : 'mcp';
           const result = await this.runtime.execute(id, tool, clientIdentity(caller) ?? 'mcp', async ctx => {
-            if (id !== 'flutter-dart') return invokePluginMcp(id, server, request, ctx);
+            if (id !== 'flutter-dart') return invokePluginMcp(id, server, request, ctx, this.mcpToolsCache);
             const sdk = await loadPluginModule<{
               dartCommand(projectRoot: string, values: PluginRuntimeContext['config']): string;
             }>(new URL('../../../plugins/flutter-dart/src/plugin.mjs', import.meta.url));
@@ -704,7 +667,7 @@ export class PluginMarket {
               }
               throw error;
             }
-            return invokePluginMcp(id, { ...server, command }, request, ctx);
+            return invokePluginMcp(id, { ...server, command }, request, ctx, this.mcpToolsCache);
           }, { countFailure: error => !(error instanceof PluginError && error.code === 'SDK_NOT_FOUND') });
           if (this.storage.global && request?.method === 'tools/list' && Array.isArray(result.tools)) {
             return { ok: true, result: { ...result, tools: result.tools.filter(tool => globalMcpReads.has(tool.name)) } };
@@ -797,18 +760,29 @@ export class PluginMarket {
               throw new PluginError('PLUGIN_CONFIG_INVALID', 'Invalid DBHub configuration value.');
             }
           }
-          return { ok: true, result: this.runtime.configSet(id, key, value, textValue === true) };
+          const configured = this.runtime.configSet(id, key, value, textValue === true);
+          this.mcpToolsCache.clear();
+          return { ok: true, result: configured };
         }
         case 'plugin_cache_clear': {
           const result = this.runtime.clearCache(id);
           if (id === LANHU_PLUGIN_ID) resetLanhuQueues(this.workspace.paths.rootDir);
+          this.mcpToolsCache.clear();
           return { ok: true, result };
         }
         case 'plugin_logs':
           if (tail !== undefined && typeof tail !== 'number') badRequest();
           return { ok: true, result: this.runtime.logs(id, tail) };
-        case 'plugin_restart': return { ok: true, result: await this.runtime.restart(id) };
-        case 'plugin_recover': return { ok: true, result: await this.runtime.recover(id) };
+        case 'plugin_restart': {
+          const restarted = await this.runtime.restart(id);
+          this.mcpToolsCache.clear();
+          return { ok: true, result: restarted };
+        }
+        case 'plugin_recover': {
+          const recovered = await this.runtime.recover(id);
+          this.mcpToolsCache.clear();
+          return { ok: true, result: recovered };
+        }
         default: badRequest();
       }
     } catch (error) {

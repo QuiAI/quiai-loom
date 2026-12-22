@@ -53,7 +53,25 @@ export function editConfig(format: Format, input: string, owned: Fields, desired
     else if (!same(current, desired.mcp)) text = set(text, ['mcpServers', name], desired.mcp);
     if (!conflicts.length) { if (desired.mcp) claims.mcp = desired.mcp; else delete claims.mcp; }
   } else if (format === 'hooks') {
-    for (const event of new Set([...Object.keys(owned), ...Object.keys(desired)])) {
+    const managedEvents = new Set([...Object.keys(owned), ...Object.keys(desired)]);
+    const existingHooks = json(text).hooks ?? {};
+    if (!object(existingHooks)) throw new Error('hooks 格式无效。');
+    // Drop hooks Loom installed in events it no longer owns (e.g. retired PostToolUse checks).
+    for (const event of Object.keys(existingHooks)) {
+      if (managedEvents.has(event)) continue;
+      const list = existingHooks[event];
+      if (!Array.isArray(list)) continue;
+      let changed = false;
+      const kept = list.flatMap(row => {
+        if (!object(row) || !Array.isArray(row.hooks) || !row.hooks.some(loomHook)) return [row];
+        changed = true;
+        const others = row.hooks.filter((hook: unknown) => !loomHook(hook));
+        return others.length ? [{ ...row, hooks: others }] : [];
+      });
+      if (!changed) continue;
+      text = kept.length ? set(text, ['hooks', event], kept) : set(text, ['hooks', event], undefined);
+    }
+    for (const event of managedEvents) {
       const hooks = json(text).hooks ?? {};
       if (!object(hooks)) throw new Error('hooks 格式无效。');
       const list = hooks[event] ?? [];
@@ -97,7 +115,20 @@ export function editConfig(format: Format, input: string, owned: Fields, desired
     if (existing !== undefined && !object(existing)) throw new Error(AGY_HOOK_NAME + ' Hook 格式无效。');
     const entry = object(existing) ? existing : (Object.keys(desired).length ? {} : undefined);
     if (entry) {
-      for (const event of new Set([...Object.keys(owned), ...Object.keys(desired)])) {
+      const managedEvents = new Set([...Object.keys(owned), ...Object.keys(desired)]);
+      for (const event of Object.keys(entry)) {
+        if (managedEvents.has(event)) continue;
+        const list = entry[event];
+        if (!Array.isArray(list)) continue;
+        const kept = list.flatMap(row => {
+          if (!object(row) || !Array.isArray(row.hooks)) return loomHook(row) ? [] : [row];
+          if (!row.hooks.some((hook: unknown) => loomHook(hook))) return [row];
+          const others = row.hooks.filter((hook: unknown) => !loomHook(hook));
+          return others.length ? [{ ...row, hooks: others }] : [];
+        });
+        if (kept.length) entry[event] = kept; else delete entry[event];
+      }
+      for (const event of managedEvents) {
         const list = entry[event] ?? [];
         if (!Array.isArray(list)) throw new Error(event + ' 格式无效。');
         const want = desired[event];

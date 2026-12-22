@@ -1,6 +1,6 @@
 [package]
 name = "quiai-loom-plugin-port-radar"
-version = "0.5.9"
+version = "0.5.10"
 edition = "2021"
 publish = false
 

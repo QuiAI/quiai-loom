@@ -121,8 +121,8 @@ test('exclusive graph engines, independent services, scoped library and live-onl
         return ok({ revision, activeCalls: calls });
       }
       if (cmd === 'query_telemetry') return ok({ recentEvents: [
-        { id: '1', timestamp: new Date().toISOString(), caller: 'codex', tool: 'trigger_lint', pluginId: 'frontend-diagnostics',
-          files: ['feishu.ts'], status: 'ok', estimatedTokensSaved: 99 },
+        { id: '1', timestamp: new Date().toISOString(), caller: 'codex', tool: 'create_snapshot', pluginId: 'git-safety',
+          files: ['feishu.ts'], status: 'ok' },
         { id: '2', timestamp: new Date().toISOString(), caller: 'codex', tool: 'list_sources', note: '0 sources' },
         { id: '3', timestamp: new Date().toISOString(), caller: 'codex', tool: 'plugin_gate',
           gate: { phase: 'session_start', pluginIds: ['one', 'two', 'three', 'four', 'five', 'git-safety'] } },
@@ -328,8 +328,8 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   await link('监控').click();
   const table = page.getByRole('table').filter({ hasText: '执行动作' });
   const row = text => table.getByRole('row').filter({ hasText: text });
-  await row('feishu.ts').getByText('frontend-diagnostics', { exact: true }).waitFor();
-  assert.match(await row('feishu.ts').innerText(), /增量 Lint 扫描/);
+  await row('feishu.ts').getByText('git-safety', { exact: true }).waitFor();
+  assert.match(await row('feishu.ts').innerText(), /创建 Git 安全快照/);
   assert.match(await row('列出 MCP 工具').innerText(), /MCP（客户端未知）/);
   assert.match(await row('0 个数据源').innerText(), /Loom 内置/);
   assert.match(await row('0 条未完成').innerText(), /读取工作区待办/);
@@ -349,7 +349,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   assert.equal(await flow.count(), 0);
   assert.equal(await page.locator('animateMotion').count(), 0);
   assert.equal(await page.locator('path[style*="running"]').count(), 0);
-  await page.evaluate(() => window.activity([{ caller: 'codex', pluginId: 'frontend-diagnostics', toolName: 'lint' }]));
+  await page.evaluate(() => window.activity([{ caller: 'codex', pluginId: 'git-safety', toolName: 'create_snapshot' }]));
   await page.getByText('1 个调用中').waitFor();
   await page.evaluate(() => window.activity(null));
   await page.getByText('实时状态不可用').waitFor();

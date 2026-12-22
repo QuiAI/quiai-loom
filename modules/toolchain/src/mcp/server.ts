@@ -178,65 +178,12 @@ export function createShadowMcpServer(
     }, callTask(feishuTaskMethods.claim));
     server.tool(feishuTaskTool(feishuTaskMethods.report), 'Post a Feishu progress or acceptance comment. Completion requires the local completion setting.', {
       task_guid: taskGuid, comment: z.string(), complete: z.boolean().optional(),
-      requireCleanCheck: z.boolean().optional().describe('Require a fresh strict diagnostic pass before any write.'),
     }, callTask(feishuTaskMethods.report));
   }
 
-  // 1. 核心诊断查询接口
-  server.tool(
-    'get_diagnostics',
-    'Query aggregated lint (oxlint) and typecheck (TS 7.1 / vue-tsc) diagnostics from QuiAI Loom in ultra-compact plain text.',
-    {
-      files: z.array(z.string()).optional().describe('Optional file paths to filter diagnostics.'),
-      severities: z.array(z.enum(['error', 'warning', 'info'])).optional(),
-      sources: z.array(z.enum(['oxlint', 'ts7', 'vue-tsc'])).optional(),
-      maxItems: z.number().int().min(1).max(500).optional(),
-      refreshLint: z.boolean().optional(),
-    },
-    async ({ files, severities, sources, maxItems, refreshLint }) => {
-      try {
-        const grouped = groupFilesByRoot(files);
-        const sections: string[] = [];
-        let hasError = false;
-        for (const [targetRoot, targetFiles] of grouped.entries()) {
-          const targetClient = getClientForRoot(targetRoot);
-          const lint = refreshLint
-            ? await targetClient.triggerLint({ files: targetFiles.length ? targetFiles : undefined, caller })
-            : undefined;
-          const res = await targetClient.getDiagnostics({
-            files: targetFiles.length ? targetFiles : undefined,
-            severities,
-            sources,
-            maxItems,
-            lintFailure: lint ? lint.lintFailure ?? null : undefined,
-            includeCompactText: true,
-            caller,
-          });
-          if (res.lintFailure || (res.typecheckFreshness && 'detail' in res.typecheckFreshness)) hasError = true;
-          if (grouped.size > 1) {
-            sections.push(`[${path.basename(targetRoot)}]\n${res.compactText}`);
-          } else {
-            sections.push(res.compactText);
-          }
-        }
-        return { isError: hasError, content: [{ type: 'text', text: sections.join('\n\n') }] };
-      } catch (err) {
-        return {
-          isError: true,
-          content: [
-            {
-              type: 'text',
-              text: `QuiAI Loom Daemon unreachable (${err instanceof Error ? err.message : String(err)}).`,
-            },
-          ],
-        };
-      }
-    },
-  );
-
   server.tool(
     'get_telemetry',
-    'Read the telemetry snapshot for the bound project, including aggregated diagnostic loop alerts.',
+    'Read the telemetry snapshot for the bound project, including recent tool calls and latency.',
     {},
     async () => {
       const snapshot = await client.call<TelemetrySnapshot>('get_telemetry', {});
@@ -579,7 +526,7 @@ export function createShadowMcpServer(
   // 3. 守护进程健康状态查询
   server.tool(
     'get_daemon_status',
-    'Inspect QuiAI Loom Daemon status, active engines, shadow workspace path, and diagnostic summary.',
+    'Inspect QuiAI Loom Daemon status, shadow workspace path, socket and uptime.',
     {},
     async () => {
       try {

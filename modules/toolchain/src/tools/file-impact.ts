@@ -1,20 +1,10 @@
-import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import type * as TS from 'typescript';
 import fs from 'node:fs';
 import path from 'node:path';
+import { listSourceFiles } from './source-files.js';
 
 const SOURCE_EXTS = new Set(['.ts', '.tsx', '.mts', '.cts', '.cjs', '.js', '.jsx', '.mjs', '.vue']);
-const SKIP_DIRS = new Set([
-  'node_modules',
-  '.git',
-  'dist',
-  'dist-electron',
-  'out',
-  'build',
-  'target',
-  '.cache',
-]);
 
 const require = createRequire(import.meta.url);
 const EXPORT_SYMBOL_RE =
@@ -29,42 +19,36 @@ export interface FileImpactResult {
   compactText: string;
 }
 
+interface CachedImports {
+  mtimeMs: number;
+  size: number;
+  imports: string[];
+}
+
+/** Parsed import specifiers keyed by absolute path and invalidated by mtime/size. */
+const importsCache = new Map<string, CachedImports>();
+const IMPORTS_CACHE_LIMIT = 16_384;
+
 function walkSourceFiles(rootDir: string): string[] {
-  const git = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard',
-    ...Array.from(SKIP_DIRS, dir => '--exclude=' + dir + '/'), '--', '.', ':(exclude,glob)**/node_modules/**'], {
-    cwd: rootDir, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024, timeout: 10_000,
-  });
-  if (git.status === 0) {
-    return [...new Set(git.stdout.split('\0'))]
-      .filter(file => SOURCE_EXTS.has(path.extname(file).toLowerCase()))
-      .map(file => path.join(rootDir, file))
-      .filter(file => fs.lstatSync(file, { throwIfNoEntry: false })?.isFile());
+  return listSourceFiles(rootDir, SOURCE_EXTS);
+}
+
+function cachedImports(ts: typeof TS, fileAbs: string): string[] {
+  const info = fs.lstatSync(fileAbs, { throwIfNoEntry: false });
+  if (!info?.isFile()) return [];
+  const cached = importsCache.get(fileAbs);
+  if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.imports;
+  let content: string;
+  try {
+    content = fs.readFileSync(fileAbs, 'utf8');
+  } catch {
+    return [];
   }
-  const gitMissing = git.error && 'code' in git.error && git.error.code === 'ENOENT';
-  if (!gitMissing && !git.stderr?.includes('not a git repository')) {
-    throw new Error('Git 无法列出项目文件，影响分析未完成。', { cause: git.error });
-  }
-  const out: string[] = [];
-  const stack = [rootDir];
-  while (stack.length > 0) {
-    const dir = stack.pop()!;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const ent of entries) {
-      if (ent.isDirectory()) {
-        if (!SKIP_DIRS.has(ent.name)) {
-          stack.push(path.join(dir, ent.name));
-        }
-      } else if (ent.isFile() && SOURCE_EXTS.has(path.extname(ent.name).toLowerCase())) {
-        out.push(path.join(dir, ent.name));
-      }
-    }
-  }
-  return out;
+  // Most files do not contribute imports; avoid building an AST for them.
+  const imports = /\b(?:import|export)\b/.test(content) ? collectImports(ts, fileAbs, content) : [];
+  if (importsCache.size >= IMPORTS_CACHE_LIMIT) importsCache.clear();
+  importsCache.set(fileAbs, { mtimeMs: info.mtimeMs, size: info.size, imports });
+  return imports;
 }
 
 function normalizePosix(projectRoot: string, absPath: string): string {
@@ -190,16 +174,8 @@ export function analyzeFileImpact(projectRoot: string, targetFile: string): File
   const resolve = projectResolver(absRoot, ts, unresolvedSet);
   for (const fileAbs of walkSourceFiles(absRoot)) {
     if (path.resolve(fileAbs) === absTarget) continue;
-    let content: string;
-    try {
-      content = fs.readFileSync(fileAbs, 'utf8');
-    } catch {
-      continue;
-    }
-
-    if (!/\b(?:import|export)\b/.test(content)) continue;
     let matched = false;
-    for (const spec of collectImports(ts, fileAbs, content)) {
+    for (const spec of cachedImports(ts, fileAbs)) {
       const resolved = resolve(fileAbs, spec);
       if (resolved && path.resolve(resolved) === absTarget) matched = true;
     }

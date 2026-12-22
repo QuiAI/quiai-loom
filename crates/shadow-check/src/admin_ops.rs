@@ -236,7 +236,7 @@ pub fn ensure_daemon_with_cache(project_root: &str, cache: Option<&str>) -> bool
 const GOLDEN_RULES_MD: &str = "# QuiAI Loom 全局协作协议
 - 查询项目链接：每次相关提问或追问都调用 pull_source 或 shadow-check pull，引用当次结果。拉取失败时说明原因，历史包仅供人工查档。
 - 查栈：开局优先跑 `shadow-check context`（或 MCP `get_project_context`），读目录/图谱用 MCP `get_repo_map`，读文件骨架用 `read_code_skeleton`，动公共模块前用 `get_file_impact`（或 `shadow-check map` / `skim` / `impact`）。
-- 工程门禁：改动后必须通过 MCP `trigger_lint` / `get_diagnostics`（或 `shadow-check --fresh`）校验；GUI 验收用 `qpilot`，Web/Electron 验收用 `shadow-check plugin run web-electron-verify`，不得跳过门禁。
+- 工程门禁：改动后按项目脚本自行验证；GUI 验收用 `qpilot`，Web/Electron 验收用 `shadow-check plugin run web-electron-verify`，不得跳过验收。
 - 防改崩与防覆盖：多文件重构前先 `create_snapshot`（或 `shadow-check snapshot`）；多会话并行时遵守 PreToolUse 跨会话文件互斥锁。
 - 零侵入：绝不修改宿主 `eslint`/`tsconfig` 迁就 AI，不起阻塞的 `dev` 服务抢端口。
 - 止损：同一文件同一错误连修 2 次未过，立刻暂停并汇报卡点，严禁原地打转。
@@ -366,7 +366,7 @@ pub fn run_setup(
         )
     };
 
-    let build_hooks_json = |agent_name: &str, matcher_edit: &str, matcher_pre: &str| -> String {
+    let build_hooks_json = |agent_name: &str, matcher_pre: &str| -> String {
         if agent_name == "antigravity" {
             let shell_project = format!("\"{}\"", project_root.replace('"', "\\\""));
             let command = |sub: &str| {
@@ -388,14 +388,6 @@ pub fn run_setup(
           {{ "type": "command", "command": {} }}
         ]
       }}
-    ],
-    "PostToolUse": [
-      {{
-        "matcher": {},
-        "hooks": [
-          {{ "type": "command", "command": {}, "timeout": 60 }}
-        ]
-      }}
     ]
   }}
 }}
@@ -403,8 +395,6 @@ pub fn run_setup(
                 command("bootstrap"),
                 escape_json_string(matcher_pre),
                 command("guard"),
-                escape_json_string(matcher_edit),
-                command("--fresh")
             );
         }
         let prompt_hook = if matches!(agent_name, "claude-code" | "codex") {
@@ -432,19 +422,11 @@ pub fn run_setup(
           {{ "type": "command", "command": "shadow-check guard --agent {}" }}
         ]
       }}
-    ],
-    "PostToolUse": [
-      {{
-        "matcher": "{}",
-        "hooks": [
-          {{ "type": "command", "command": "shadow-check --fresh --agent {}" }}
-        ]
-      }}
     ]
   }}
 }}
 "#,
-            agent_name, matcher_pre, agent_name, matcher_edit, agent_name
+            agent_name, matcher_pre, agent_name
         )
     };
 
@@ -516,7 +498,6 @@ pub fn run_setup(
                 }
                 let hooks = build_hooks_json(
                     "claude-code",
-                    "Edit|Write|MultiEdit",
                     "Bash|Edit|Write|MultiEdit",
                 );
                 let mcp = build_mcp_json("claude-code");
@@ -536,7 +517,6 @@ pub fn run_setup(
                 let hooks_p = home.join(".gemini/config/hooks.json");
                 let hooks_content = build_hooks_json(
                     "antigravity",
-                    "Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file|multi_replace_file_content|multi_edit|create_file|apply_patch",
                     "Bash|run_command|Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file|multi_replace_file_content|multi_edit|create_file|apply_patch",
                 );
                 plans.push(crate::config_merge::plan(&hooks_p, |old| {
@@ -564,7 +544,6 @@ args = [{}"--project", {}, "--agent", "codex"{}]
                 );
                 let hooks_content = build_hooks_json(
                     "codex",
-                    "apply_patch|Edit|Write|MultiEdit",
                     "shell|exec_command|apply_patch|Bash|Edit|Write|MultiEdit",
                 );
                 plans.extend([
@@ -602,7 +581,6 @@ args = [{}"--project", {}, "--agent", "codex"{}]
                 plans.push(crate::config_merge::plan(&hooks_p, |_| {
                     Ok(build_hooks_json(
                         "cursor",
-                        "Edit|Write|MultiEdit",
                         "Bash|Edit|Write|MultiEdit",
                     ))
                 })?);
@@ -1264,8 +1242,8 @@ mod tests {
             .unwrap();
         assert_eq!(Path::new(configured_script), script);
         assert!(!root.join(".claude/mcp.json").exists());
-        assert!(fs::read_to_string(settings)
-            .unwrap()
-            .contains("PostToolUse"));
+        let written = fs::read_to_string(settings).unwrap();
+        assert!(written.contains("SessionStart") && written.contains("PreToolUse"));
+        assert!(!written.contains("PostToolUse"));
     }
 }

@@ -1,7 +1,7 @@
 use crate::admin_ops;
 use crate::cli::{CliOptions, Subcommand};
 use crate::hooks::{
-    extract_files_from_hook_payload, is_antigravity_agent, is_redundant_lint_command,
+    extract_files_from_hook_payload, is_antigravity_agent,
     read_stdin_if_piped,
 };
 use crate::rpc::{encode_string_array, hook_session_id, make_request_id};
@@ -27,7 +27,6 @@ pub(crate) fn managed_hook_options(mut opts: CliOptions) -> Option<CliOptions> {
         let disabled = state.get("disabled").and_then(JsonValue::as_array);
         let group = match opts.subcommand {
             Subcommand::SourcePrompt => "plugins",
-            Subcommand::Check => "diagnostics",
             _ => "",
         };
         if disabled.is_some_and(|items| items.iter().any(|v| v.as_str() == Some(group))) {
@@ -216,12 +215,6 @@ fn deny_tool(antigravity: bool, reason: &str) -> ExitCode {
 pub(crate) fn guard(opts: &CliOptions) -> ExitCode {
     let stdin_buf = read_stdin_if_piped();
     let antigravity = is_antigravity_agent(&opts.caller);
-    if is_redundant_lint_command(&stdin_buf) {
-        return deny_tool(
-            antigravity,
-            "[QuiAI Loom Guard] Skip slow full lint/tsc; use `shadow-check --fresh` or MCP `get_diagnostics` instead.",
-        );
-    }
     // v0.2.0 跨会话文件互斥锁校验：若目标文件被其他活跃会话锁定，毫秒级硬拦截（退出码 2）
     let target_files = extract_files_from_hook_payload(&stdin_buf);
     if target_files.is_empty() {
@@ -313,7 +306,7 @@ pub(crate) fn bootstrap(opts: &CliOptions) -> ExitCode {
     let mut lines = vec![
             "[QuiAI Loom · Workspace Session Bound (0-intrusion)]".to_string(),
             "- Explore code: prefer `shadow-check map --focus <dir>` / `skim <file>` (or MCP get_repo_map / read_code_skeleton).".to_string(),
-            "- After edits: PostToolUse hook runs `shadow-check --fresh`; before QA handoff use `generate_release_notes`.".to_string(),
+            "- Before QA handoff use `generate_release_notes`; verify Electron/Tauri IPC with `shadow-check ipc-check`.".to_string(),
         ];
     if let Ok(raw) = send_ndjson_request(&ep.socket_path, &src_req) {
         if let Ok(v) = parse_json(&raw) {

@@ -15,11 +15,6 @@ export interface PreflightReport {
   hasElectron: boolean;
   hasTauri: boolean;
   hasTsconfig: boolean;
-  eslintMode: string;
-  hasLocalOxlint: boolean;
-  hasTs7Mapper: boolean;
-  hasVueTsc: boolean;
-  recommendedTypecheck: string;
 }
 
 export interface RuntimePrereqs {

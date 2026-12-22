@@ -20,7 +20,7 @@ export function MonitorHubPage({ defaultTab = 'usage' }: { defaultTab?: 'usage' 
         <TabsList>
           <TabsTrigger value="usage" className="gap-1.5">
             <Activity className="h-3.5 w-3.5" />
-            用量与诊断
+            用量与调用
           </TabsTrigger>
           <TabsTrigger value="history" className="gap-1.5">
             <History className="h-3.5 w-3.5" />

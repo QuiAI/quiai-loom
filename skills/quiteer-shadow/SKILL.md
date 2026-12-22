@@ -13,14 +13,13 @@ description: >-
 You are working inside a repository monitored by **QuiAI Loom**. Core law: **never guess from stale memory when an enabled Loom plugin provides an authoritative source of truth.**
 
 ## 1. 两层全插件门禁（`plugin_gate` — Mandatory）
-- **工程底座门禁（`SessionStart` 常驻）**：会话启动时 `shadow-check bootstrap` 注入 `[Loom 工程底座门禁]`，覆盖已开启的图谱、诊断、验收与安全快照插件。
+- **工程底座门禁（`SessionStart` 常驻）**：会话启动时 `shadow-check bootstrap` 注入 `[Loom 工程底座门禁]`，覆盖已开启的图谱、验收与安全快照插件。
 - **数据源门禁（`UserPromptSubmit` 关键词精准触发）**：蓝湖、飞书、DBHub、Context7、Sentry 平时零注入不干扰主对话；只有提问命中对应关键词时，才瞬时注入 `[Loom 数据源门禁命中]`。
 - 凡是门禁中列出的插件，均为本次会话的**强制权威入口**；必须优先调用其 CLI / MCP 工具，禁止绕过或凭旧记忆编造接口、表结构、架构或界面状态。
 - 常用单职责插件路由：
   - **代码图谱 (`graphify`)**：跨模块架构探索先跑 `shadow-check plugin run graphify query <keyword>` 或 `god-nodes`。
   - **桌面 GUI 验收 (`quiteer-pilot`)**：Electron / Windows 桌面界面改动后，必须调用 `qpilot` / `shadow-check plugin run quiteer-pilot` 实测验收，禁止盲猜 UI 状态。
   - **Web / Electron 回归 (`web-electron-verify`)**：端到端与视觉回归验收运行 `shadow-check plugin run web-electron-verify`。
-  - **代码与类型诊断 (`frontend-diagnostics`)**：改完 `.ts`/`.tsx`/`.js`/`.vue` 后直接走 `shadow-check <files...> --fresh`（或 MCP `get_diagnostics`），不要跑慢速全量 `eslint` / `vue-tsc` / `tsc --noEmit`。
   - **依赖文档 (`context7`)**：查第三方库 API 必须走 `shadow-check plugin run context7`，禁止凭旧记忆写过期参数。
   - **数据库 (`dbhub`)**：查表结构与只读 SQL 走 `shadow-check plugin run dbhub`，禁止手猜 Schema。
   - **跨端诊断 (`flutter-dart`)**：Dart / Flutter 改动经由 `shadow-check plugin run flutter-dart` 校验。
@@ -43,13 +42,12 @@ You are working inside a repository monitored by **QuiAI Loom**. Core law: **nev
 - 修复并确认 0 报错后，若用户要求同步状态或备注，凭任务包中的 `record_id` 调用 `report_back_source(query, recordId, status, note)` 回写。
 
 ## 4. 工作区人类待办（Passive & Active）
-- **被动提醒**：当 `shadow-check` 或 `get_diagnostics` 附带 `[Workspace Todos: N pending]` 时，完成当前任务后简要询问用户是否顺手处理待办（调用 `list_todos` / `shadow-check todo` 展示）。
+- **被动提醒**：完成当前任务后若还需确认待办，可调用 `list_todos` / `shadow-check todo` 展示并询问用户是否顺手处理。
 - **主动查询**：当用户问「还有什么没做 / 忘了什么 / 下一步做什么」时，立即调用 `list_todos` / `shadow-check todo`，完成后用 `update_todo_status` 标记为 `done`。
 - 待办若附带 `[img: <本地路径>]`，可直接读取截图辅助定位。
 
-## 5. 零侵入铁律与三段式 Hook
+## 5. 零侵入铁律与两段式 Hook
 - **绝不污染宿主仓库**：严禁为 AI 工具修改宿主项目的 lint/tsconfig 配置，严禁启动阻塞式 `dev` 服务抢占人类端口；同一文件同一错误码连续失败两次立即停手查根因。
 - **开局绑定 (`SessionStart`)**：`shadow-check bootstrap` 自动注入工程底座门禁、工作区别名与未完成待办。
 - **关键词触发 (`UserPromptSubmit`)**：`shadow-check source-prompt` 仅在提问命中已开启数据源关键词时瞬时注入对应数据源门禁，未命中零噪音。
-- **防绕路拦截 (`PreToolUse`)**：`shadow-check guard` 拦截慢速全量 `eslint`/`vue-tsc`/`tsc --noEmit` 并引导改走 `shadow-check --fresh`。
-- **改后质检 (`PostToolUse`)**：改完代码自动触发增量诊断，0 错静默放行；提测前可调用 `generate_release_notes` 生成 QA 回归清单。
+- **写入护栏 (`PreToolUse`)**：`shadow-check guard` 检查跨会话文件互斥锁，目标文件被其他活跃会话锁定时阻止覆盖；提测前可调用 `generate_release_notes` 生成 QA 回归清单。

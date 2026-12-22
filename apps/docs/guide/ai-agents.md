@@ -71,6 +71,5 @@ shadow-check todo --project . --strict --json
 | `SessionStart` | `bootstrap` 探测或启动 daemon，读取已登记的来源和待办摘要 |
 | `UserPromptSubmit` | `source-prompt` 读取匹配的登记链接，适用于 Codex 和 Claude Code |
 | `PreToolUse` | `guard` 对匹配的写入检查文件租约，发现冲突时阻止编辑 |
-| `PostToolUse` | `--fresh` 对匹配的编辑请求增量诊断 |
 
-实际触发取决于客户端支持的事件、工具名和信任设置。MCP 可以独立调用。需要验收代码时，请按[诊断状态](/guide/state-machines)检查结果。需要确认本次问答读到的来源时，见[登记链接读取规则](/guide/harness-startup#harness-每次读取登记链接)。
+实际触发取决于客户端支持的事件、工具名和信任设置。MCP 可以独立调用。需要确认本次问答读到的来源时，见[登记链接读取规则](/guide/harness-startup#harness-每次读取登记链接)。

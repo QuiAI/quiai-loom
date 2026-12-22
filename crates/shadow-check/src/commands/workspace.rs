@@ -107,38 +107,8 @@ pub(crate) fn run_status_cmd(socket_path: &str, json_output: bool) -> ExitCode {
         if let Some(r) = v.get("result") {
             let pid = r.get("pid").and_then(|x| x.as_u64()).unwrap_or(0);
             let hash = r.get("projectHash").and_then(|x| x.as_str()).unwrap_or("-");
-            let errs = r
-                .get("summary")
-                .and_then(|s| s.get("errorCount"))
-                .and_then(|n| n.as_u64())
-                .unwrap_or(0);
-            let warns = r
-                .get("summary")
-                .and_then(|s| s.get("warningCount"))
-                .and_then(|n| n.as_u64())
-                .unwrap_or(0);
-            let lint_st = r
-                .get("engines")
-                .and_then(|e| e.get("lint"))
-                .and_then(|l| l.get("status"))
-                .and_then(|s| s.as_str())
-                .unwrap_or("unknown");
-            let ts_name = r
-                .get("engines")
-                .and_then(|e| e.get("typecheck"))
-                .and_then(|t| t.get("name"))
-                .and_then(|s| s.as_str())
-                .unwrap_or("ts7");
-            let ts_st = r
-                .get("engines")
-                .and_then(|e| e.get("typecheck"))
-                .and_then(|t| t.get("status"))
-                .and_then(|s| s.as_str())
-                .unwrap_or("unknown");
-            println!(
-                "OK pid={} hash={} lint=oxlint({}) typecheck={}({}) errors={} warnings={}",
-                pid, hash, lint_st, ts_name, ts_st, errs, warns
-            );
+            let uptime = r.get("uptimeMs").and_then(|x| x.as_u64()).unwrap_or(0);
+            println!("OK pid={} hash={} uptimeMs={}", pid, hash, uptime);
             return ExitCode::SUCCESS;
         }
     }

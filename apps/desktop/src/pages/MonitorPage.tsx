@@ -1,10 +1,9 @@
 import type { ActivePluginCall } from '@quiai/loom-protocol';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, LockOpen, Play, Radio, RefreshCw, Search, ShieldCheck, Square } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, LockOpen, Play, Radio, RefreshCw, ShieldCheck, Square } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   monitorBridge,
-  type DiagnosticsResult,
   type FileLockEntry,
   type TelemetryEventItem,
   type TelemetrySnapshot,
@@ -15,7 +14,6 @@ import { MechanicalCharts } from '@/components/MechanicalCharts';
 import { QpilotEventsCard } from '@/components/QpilotEventsCard';
 import { MechanicalLoomRig } from '@/components/MechanicalLoomRig';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { computeGateCompliance } from '@/lib/gateAudit';
 import {
   averageDuration,
@@ -70,18 +68,14 @@ function WorkspaceMonitor() {
 
   const [snapshot, setSnapshot] = useState<TelemetrySnapshot | null>(null);
   const [historyEvents, setHistoryEvents] = useState<TelemetryEventItem[]>([]);
-  const [diag, setDiag] = useState<DiagnosticsResult | null>(null);
   const [locks, setLocks] = useState<FileLockEntry[]>([]);
   const [loading, setLoading] = useState(false);
-  const [linting, setLinting] = useState(false);
   const activeCalls = usePluginActivity(projectRoot, daemon.status === 'ready');
 
   // Interactive Rig <-> Bottom Table filters
   const [selectedCaller, setSelectedCaller] = useState<string | null>(null);
   const [selectedPlugin, setSelectedPlugin] = useState<string | null>(null);
   const [timeFilter, setTimeFilter] = useState<'all' | 'hour' | 'today' | 'week'>('all');
-  const [tableTab, setTableTab] = useState<'telemetry' | 'diagnostics'>('telemetry');
-  const [diagQuery, setDiagQuery] = useState('');
   const [page, setPage] = useState(1);
 
   const loadAll = useCallback(
@@ -89,15 +83,13 @@ function WorkspaceMonitor() {
       if (!projectRoot) return;
       if (!silent) setLoading(true);
       try {
-        const [live, hist, d, lks] = await Promise.allSettled([
+        const [live, hist, lks] = await Promise.allSettled([
           monitorBridge.queryTelemetry(projectRoot),
           monitorBridge.dbQueryTelemetryHistory(projectRoot, 500),
-          monitorBridge.queryDiagnostics(projectRoot),
           monitorBridge.queryFileLocks(projectRoot),
         ]);
         if (live.status === 'fulfilled') setSnapshot(live.value);
         if (hist.status === 'fulfilled') setHistoryEvents(hist.value);
-        if (d.status === 'fulfilled') setDiag(d.value);
         if (lks.status === 'fulfilled') setLocks(lks.value);
       } finally {
         if (!silent) setLoading(false);
@@ -149,13 +141,6 @@ function WorkspaceMonitor() {
     setPage(1);
   }, [selectedCaller, selectedPlugin, timeFilter]);
 
-  const filteredDiagnostics = useMemo(() => {
-    const items = diag?.diagnostics ?? [];
-    const q = diagQuery.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter((d) => `${d.file ?? ''} ${d.rule ?? ''} ${d.message}`.toLowerCase().includes(q));
-  }, [diag, diagQuery]);
-
   const handleDaemon = async (start: boolean) => {
     if (!projectRoot) return;
     try {
@@ -166,20 +151,6 @@ function WorkspaceMonitor() {
       await loadAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleLint = async () => {
-    if (!projectRoot) return;
-    setLinting(true);
-    try {
-      await monitorBridge.triggerLint(projectRoot);
-      toast.success('增量诊断已完成');
-      await loadAll();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLinting(false);
     }
   };
 
@@ -216,10 +187,6 @@ function WorkspaceMonitor() {
           <Button variant="outline" size="sm" onClick={() => void handleDaemon(daemon.status !== 'ready')}>
             {daemon.status === 'ready' ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
             {daemon.status === 'ready' ? '停止 Daemon' : '启动 Daemon'}
-          </Button>
-          <Button variant="primary" size="sm" disabled={linting} onClick={() => void handleLint()}>
-            <Play className="h-3.5 w-3.5" />
-            {linting ? '诊断中…' : '立即增量诊断'}
           </Button>
           <Button variant="outline" size="icon" disabled={loading} onClick={() => void loadAll(false)} title="刷新">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -330,113 +297,55 @@ function WorkspaceMonitor() {
       {/* Tier 2: Precision Mechanical Charts */}
       <MechanicalCharts events={mergedEvents} plugins={pluginList} />
 
-      {/* Tier 3 (Bottom): Raw Traceable Telemetry & Diagnostics Tables */}
+      {/* Tier 3 (Bottom): Raw Traceable Telemetry Table */}
       <Card className="space-y-3 p-4">
-        <Tabs value={tableTab} onValueChange={(v) => setTableTab(v as 'telemetry' | 'diagnostics')}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <TabsList>
-              <TabsTrigger value="telemetry">调用明细表 ({filteredEvents.length})</TabsTrigger>
-              <TabsTrigger value="diagnostics">
-                代码诊断明细 ({diag?.errorCount ?? 0} 错 / {diag?.warningCount ?? 0} 警)
-              </TabsTrigger>
-            </TabsList>
-
-            {tableTab === 'telemetry' ? (
-              <div className="flex flex-wrap items-center gap-2">
-                {(selectedCaller || selectedPlugin) && (
-                  <Badge tone="ok">
-                    已锁定：{selectedCaller ? callerDisplayName(selectedCaller) : selectedPlugin}
-                  </Badge>
-                )}
-                <select
-                  value={timeFilter}
-                  onChange={(e) => setTimeFilter(e.target.value as 'all' | 'hour' | 'today' | 'week')}
-                  className="h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs"
-                >
-                  <option value="all">全部时间</option>
-                  <option value="hour">最近 1 小时</option>
-                  <option value="today">今天</option>
-                  <option value="week">最近 7 天</option>
-                </select>
-              </div>
-            ) : (
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                <input
-                  value={diagQuery}
-                  onChange={(e) => setDiagQuery(e.target.value)}
-                  placeholder="过滤文件路径或报错…"
-                  className="h-8 w-52 rounded-md border border-[var(--border)] bg-[var(--bg)] pl-8 pr-2 text-xs"
-                />
-              </div>
-            )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-medium">调用明细表</span>
+            <Badge tone="neutral">{filteredEvents.length} 条</Badge>
           </div>
-
-          <TabsContent value="telemetry" className="mt-3 space-y-2.5">
-            {visibleRows.length === 0 ? (
-              <StateBanner kind="empty" message="当前筛选条件下暂无调用记录" />
-            ) : (
-              <TelemetryTable events={visibleRows} />
+          <div className="flex flex-wrap items-center gap-2">
+            {(selectedCaller || selectedPlugin) && (
+              <Badge tone="ok">
+                已锁定：{selectedCaller ? callerDisplayName(selectedCaller) : selectedPlugin}
+              </Badge>
             )}
+            <select
+              value={timeFilter}
+              onChange={(e) => setTimeFilter(e.target.value as 'all' | 'hour' | 'today' | 'week')}
+              className="h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs"
+            >
+              <option value="all">全部时间</option>
+              <option value="hour">最近 1 小时</option>
+              <option value="today">今天</option>
+              <option value="week">最近 7 天</option>
+            </select>
+          </div>
+        </div>
 
-            {totalPages > 1 && (
-              <div className="flex items-center justify-between pt-1 text-xs text-[var(--fg-muted)]">
-                <span>
-                  第 {page} / {totalPages} 页
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-                    上一页
-                  </Button>
-                  <Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>
-                    下一页
-                  </Button>
-                </div>
+        <div className="space-y-2.5">
+          {visibleRows.length === 0 ? (
+            <StateBanner kind="empty" message="当前筛选条件下暂无调用记录" />
+          ) : (
+            <TelemetryTable events={visibleRows} />
+          )}
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between pt-1 text-xs text-[var(--fg-muted)]">
+              <span>
+                第 {page} / {totalPages} 页
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+                  上一页
+                </Button>
+                <Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>
+                  下一页
+                </Button>
               </div>
-            )}
-          </TabsContent>
-
-          <TabsContent value="diagnostics" className="mt-3">
-            {filteredDiagnostics.length === 0 ? (
-              <StateBanner kind="empty" message={diag ? '当前没有匹配的诊断问题' : '点击右上角「立即增量诊断」扫描项目代码'} />
-            ) : (
-              <div className="max-h-80 overflow-auto rounded-lg border border-[var(--border)]">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-[var(--border)] bg-[var(--surface)] text-[11px] text-[var(--fg-muted)]">
-                      <th className="whitespace-nowrap px-3 py-2 font-medium">级别</th>
-                      <th className="px-3 py-2 font-medium">文件位置</th>
-                      <th className="px-3 py-2 font-medium">问题描述</th>
-                      <th className="whitespace-nowrap px-3 py-2 font-medium">规则</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredDiagnostics.slice(0, 60).map((d, idx) => (
-                      <tr
-                        key={`${d.file ?? ''}-${d.line ?? 0}-${idx}`}
-                        className="border-b border-[var(--border)]/60 last:border-0 hover:bg-[var(--surface)]"
-                      >
-                        <td className="whitespace-nowrap px-3 py-2">
-                          <Badge tone={d.severity === 'error' ? 'danger' : 'warning'}>
-                            {d.severity === 'error' ? '错误' : '警告'}
-                          </Badge>
-                        </td>
-                        <td className="max-w-[260px] truncate px-3 py-2 font-mono text-[11px]" title={d.file}>
-                          {d.file || '—'}
-                          {d.line ? `:${d.line}` : ''}
-                        </td>
-                        <td className="px-3 py-2 text-[var(--fg)]">{d.message}</td>
-                        <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-[var(--fg-muted)]">
-                          {d.rule || '—'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </TabsContent>
-        </Tabs>
+            </div>
+          )}
+        </div>
       </Card>
     </div>
   );

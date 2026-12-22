@@ -41,7 +41,7 @@ shadow-check harness status
 | WorkBuddy | `~/.workbuddy/mcp.json` | 自动合并用户级 MCP 服务，不写编辑 Hooks。固定项目可用 `shadow-check setup workbuddy --project .` |
 | DeepSeek Harness | `~/.dsh/cordis.patch.yml`，可用 `DSH_HOME` 改目录 | 通过 Cordis 提供 `loom` MCP，无上述编辑 Hooks。固定项目可用 [DSH 项目配置](/guide/deepseek) |
 
-Hooks 是否真正运行还取决于客户端的事件支持与信任设置。`SessionStart`、`PreToolUse`、`PostToolUse` 对应的动作见[事件对照](/guide/ai-agents#hooks-在哪一步工作)。
+Hooks 是否真正运行还取决于客户端的事件支持与信任设置。`SessionStart`、`PreToolUse` 对应的动作见[事件对照](/guide/ai-agents#hooks-在哪一步工作)。
 
 ## 谁可以改客户端配置
 

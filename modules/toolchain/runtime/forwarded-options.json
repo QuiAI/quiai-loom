@@ -20,7 +20,7 @@
     "inline": ["--project="]
   },
   "setup": {
-    "flags": ["--no-rules", "--no-lint", "--no-typecheck"],
+    "flags": ["--no-rules"],
     "values": ["--project", "--cache-dir"],
     "inline": ["--disable=", "--external-mcp="]
   }

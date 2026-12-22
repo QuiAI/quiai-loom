@@ -266,8 +266,6 @@ export function HarnessPage() {
                   .filter(Boolean)
                   .join(' / ') || '通用项目'}
               </div>
-              <div>Lint 模式：{preflight.eslintMode || '未配置'}</div>
-              <div>推荐类型检查：{preflight.recommendedTypecheck || '默认'}</div>
             </div>
           )}
         </Card>

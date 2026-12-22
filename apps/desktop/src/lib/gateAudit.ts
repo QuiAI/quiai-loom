@@ -26,7 +26,6 @@ const DATA_SOURCE_IDS = new Set([
 /** Core check/verify engineering gates that should fire during active coding sessions. */
 const ACTIVE_CHECK_GATES = new Set([
   'graphify',
-  'frontend-diagnostics',
   'flutter-dart',
   'quiteer-pilot',
   'web-electron-verify',

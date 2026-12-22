@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import type { AgentCaller, FeishuTaskComment, FeishuTaskDetail, FeishuTaskListOptions, FeishuTaskOperation, FeishuTaskResult, FeishuTaskSummary, GetDiagnosticsResult, TriggerLintResult } from '@quiai/loom-protocol';
+import type { AgentCaller, FeishuTaskComment, FeishuTaskDetail, FeishuTaskListOptions, FeishuTaskOperation, FeishuTaskResult, FeishuTaskSummary } from '@quiai/loom-protocol';
 import { z } from 'zod';
 import { loadGitSafety } from '../plugins/devops-adapter.js';
 import { resolvePluginDir } from './sources-registry.js';
@@ -21,7 +21,7 @@ const feishuTaskInputs = {
     .refine(value => !(value.mine && value.tasklist), '请在 --mine 和 --tasklist 中选择一项。'),
   show: z.object({ task_guid: guidSchema }),
   claim: z.object({ task_guid: guidSchema, comment: comment.optional() }),
-  report: z.object({ task_guid: guidSchema, comment, complete: z.boolean().optional(), requireCleanCheck: z.boolean().optional() }),
+  report: z.object({ task_guid: guidSchema, comment, complete: z.boolean().optional() }),
 };
 
 type RawTask = FeishuTaskDetail['task'] & {
@@ -227,24 +227,9 @@ export async function taskSettings(allowComplete?: boolean): Promise<{ allowComp
   }
 }
 
-export async function requireCleanFeishuCheck(
-  lint: () => Promise<TriggerLintResult>,
-  diagnose: (lintFailure: string | null) => Promise<GetDiagnosticsResult>,
-): Promise<void> {
-  const scan = await lint();
-  const result = await diagnose(scan.lintFailure ?? null);
-  const freshness = result.typecheckFreshness?.status;
-  if (!scan.scannedFiles.length || scan.lintFailure || result.lintFailure || result.summary.errorCount !== 0
-    || (freshness !== 'complete' && freshness !== 'not_applicable')) {
-    const detail = result.compactText.trim();
-    throw new TaskFailure('FEISHU_TASK_DIAGNOSTICS_FAILED', '严格诊断未通过，飞书任务未回填。' + (detail ? '\n' + detail : ''));
-  }
-}
-
 interface OperationContext {
   projectRoot: string;
   caller?: AgentCaller;
-  requireCleanCheck: () => Promise<void>;
   createSnapshot?: Awaited<ReturnType<typeof loadGitSafety>>['createGitSafetySnapshot'];
   openApi?: () => Promise<FeishuTaskApi>;
   completionAllowed?: () => Promise<boolean>;
@@ -288,7 +273,6 @@ export async function runFeishuTask(operation: FeishuTaskOperation, raw: unknown
     }
     const report = feishuTaskInputs.report.parse(input);
     if (report.complete) await assertCompletionAllowed();
-    if (report.requireCleanCheck) await context.requireCleanCheck();
     const api = await openApi();
     if (report.complete) {
       await api.get(report.task_guid);

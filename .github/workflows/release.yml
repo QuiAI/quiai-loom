@@ -95,15 +95,6 @@ jobs:
         with:
           name: cli-${{ matrix.target }}
           path: dist-cli/shadow-check-*
-      - name: Load packaged macOS oxlint binding for the installer architecture
-        if: runner.os == 'macOS'
-        env:
-          TAURI_TARGET_TRIPLE: ${{ matrix.target }}
-        run: |
-          node <<'NODE'
-          const arch = { 'aarch64-apple-darwin': 'arm64', 'x86_64-apple-darwin': 'x64' }[process.env.TAURI_TARGET_TRIPLE];
-          require('./apps/desktop/src-tauri/resources/toolchain/node_modules/@oxlint/binding-darwin-' + arch);
-          NODE
       - name: Check embedded updater key
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -169,7 +160,7 @@ jobs:
           releaseName: 'QuiAI Loom v__VERSION__'
           releaseBody: |
             ## QuiAI Loom v__VERSION__
-            - **桌面端安装包**：直接下载下方对应平台的 `.dmg`（macOS ARM64/Intel）、`.msi`/`.exe`（Windows）或 `.AppImage`/`.deb`（Linux），已随包内置 `shadow-check`、守护进程、`oxlint` 与飞书扫码模块。
+            - **桌面端安装包**：直接下载下方对应平台的 `.dmg`（macOS ARM64/Intel）、`.msi`/`.exe`（Windows）或 `.AppImage`/`.deb`（Linux），已随包内置 `shadow-check`、守护进程与飞书扫码模块。
             - ${{ needs.version.outputs.macos_note }}
             - **一键安装 CLI**：
               - macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/QuiAI/quiai-loom/main/scripts/install-cli.sh | bash`

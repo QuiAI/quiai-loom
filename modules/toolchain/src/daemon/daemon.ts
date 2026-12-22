@@ -1,27 +1,18 @@
 import lockfile from 'proper-lockfile';
 import fs from 'node:fs';
 import os from 'node:os';
-import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
   AgentCaller,
   IpcMethod,
   DaemonHealthResult,
-  GetDiagnosticsParams,
-  GetDiagnosticsResult,
-  TriggerLintParams,
-  TriggerLintResult,
-  TypecheckFreshness,
 } from '@quiai/loom-protocol';
 import { inspectProjectContext } from '../context/project-context.js';
 import { feishuTaskMethods, PluginError, type FeishuTaskOperation, type FeishuTaskResult } from '@quiai/loom-protocol';
-import { formatDiagnosticsCompact } from '../diagnostics/formatter.js';
-import { DiagnosticsStore } from '../diagnostics/store.js';
 import { IpcServer } from '../ipc/server.js';
 import { FEISHU_PLUGIN_ID, openWorkspaceFeishuTaskRequest } from '../plugins/feishu-adapter.js';
 import { PluginMarket, pluginFailure } from '../plugins/market.js';
-import { FRONTEND_DIAGNOSTICS_ID, isFrontendConfig, isFrontendDiagnosticPluginId, loadFrontendDiagnostics } from '../plugins/frontend-diagnostics-adapter.js';
 import { buildPluginGate, gateDirective } from '../plugins/gate.js';
 import { TelemetryTracker } from '../telemetry/tracker.js';
 import { analyzeFileImpact } from '../tools/file-impact.js';
@@ -53,12 +44,6 @@ function cliCommand(): string {
 export interface DaemonOptions {
   projectRoot: string;
   cacheBaseDir?: string;
-  enableLint?: boolean;
-  enableTypecheck?: boolean;
-  enableWatcher?: boolean;
-  oxlintBinary?: string;
-  ts7Binary?: string;
-  vueTscBinary?: string;
 }
 
 // Only personal resources and tools belong to the global service.
@@ -68,87 +53,23 @@ const GLOBAL_METHODS = new Set<IpcMethod>([
   'list_all_todos', 'list_todos', 'add_todo', 'add_todo_once', 'update_todo', 'update_todo_status', 'delete_todo',
 ]);
 
-const DIAGNOSTICS_LIFECYCLE_COMMANDS = new Set([
-  'plugin_enable', 'plugin_disable', 'plugin_config_set', 'plugin_cache_clear', 'plugin_restart', 'plugin_recover',
-]);
-
-const IGNORED_DIRS = new Set([
-  'node_modules',
-  '.git',
-  '.cache',
-  '.turbo',
-  '.nuxt',
-  '.next',
-  '.output',
-  '.vite',
-  '.venv',
-  'venv',
-  '__pycache__',
-  'graphify-out',
-]);
-
-const OUTPUT_DIR_NAMES = new Set(['dist', 'dist-electron', 'out', 'build', 'target', 'coverage']);
-
-// Only ask Git at ambiguous directory boundaries, never once per changed source file.
-export function createWatchFilter(projectRoot: string): (relative: string) => boolean {
-  const ignoredOutputs = new Map<string, boolean>();
-  return relative => {
-    const parts = relative.split(/[/\\]/);
-    for (let i = 0; i < parts.length; i++) {
-      const name = parts[i];
-      if (IGNORED_DIRS.has(name) || /^\.(?:venv|screenshots|eb-tmp|electron-signing|idea|vscode|agents|claude|codex|mastergo|workbuddy)/i.test(name)) return true;
-      if (!OUTPUT_DIR_NAMES.has(name)) continue;
-      const dir = parts.slice(0, i + 1).join('/');
-      let ignored = ignoredOutputs.get(dir);
-      if (ignored === undefined) {
-        const excluded = spawnSync('git', ['check-ignore', '-q', '--', dir + '/'], { cwd: projectRoot, stdio: 'ignore' });
-        // Git can ignore a directory containing force-added source. A tracked descendant wins.
-        const tracked = spawnSync('git', ['--literal-pathspecs', 'ls-files', '--error-unmatch', '--', dir], { cwd: projectRoot, stdio: 'ignore' });
-        ignored = tracked.status !== 0 && (excluded.status !== 1 || !parts.slice(0, i).includes('src'));
-        ignoredOutputs.set(dir, ignored);
-      }
-      if (ignored) return true;
-    }
-    return false;
-  };
-}
-
-/**
- * QuiAI Loom 后台守护进程主控制器：
- * 编排影子工作区、双引擎监听、内存诊断池、AI 托管可观测遥测与 IPC 服务。
- */
 export class ShadowToolchainDaemon {
   public readonly workspace: ShadowWorkspace;
-  public readonly store: DiagnosticsStore;
   public readonly telemetry: TelemetryTracker;
   private unlock?: () => Promise<void>;
   private readonly options: DaemonOptions;
   private readonly ipcServer: IpcServer;
   private pluginMarket?: PluginMarket;
-  private frontendDiagnostics?: InstanceType<Awaited<ReturnType<typeof loadFrontendDiagnostics>>['FrontendDiagnostics']>;
-  private frontendError?: string;
-  private frontendQueue = Promise.resolve();
   private readonly promptSources = new Map<string, string>();
-  private watcherClose: (() => Promise<void>) | null = null;
-  private configReloadTimer: NodeJS.Timeout | null = null;
   private startedAt = 0;
   private running = false;
   private readonly globalService: boolean;
   private readonly lanhuScheduler: ReturnType<typeof createLanhuScheduler>;
 
   private get market(): PluginMarket {
-    return this.pluginMarket ??= new PluginMarket(this.workspace, undefined, {
-      forceDefault: this.options.enableLint === true || this.options.enableTypecheck === true ||
-        Boolean(this.options.oxlintBinary || this.options.ts7Binary || this.options.vueTscBinary),
-      onEnable: () => this.restartFrontendDiagnostics(),
-      doctor: () => this.frontendDiagnostics?.doctor() ?? [{
-        key: 'runtime', label: 'Frontend diagnostics', status: this.frontendError && this.frontendError !== 'Frontend diagnostics circuit is open.' ? 'fail' : 'warn',
-        detail: this.frontendError ?? 'Frontend diagnostics are disabled for this workspace.',
-      }],
-    }, ({ pluginId, toolName, caller, durationMs, status }) => {
+    return this.pluginMarket ??= new PluginMarket(this.workspace, undefined, ({ pluginId, toolName, caller, durationMs, status }) => {
       // Enriched IPC events below already include file paths, source aliases or snapshot labels.
       if (caller === 'desktop' || caller === 'daemon' || caller === 'runtime') return;
-      if (pluginId === FRONTEND_DIAGNOSTICS_ID && toolName === 'lint') return;
       if (status === 'success' && ['create_snapshot', 'pull_source', 'report_back_source'].includes(toolName)) return;
       if (status === 'success' && caller === 'ipc' && toolName === 'acquire_file_locks') return;
       const agent = ['cli', 'mcp', 'hook-cli', 'codex', 'antigravity', 'cursor', 'claude-code', 'deepseek', 'workbuddy']
@@ -165,10 +86,9 @@ export class ShadowToolchainDaemon {
     this.workspace = new ShadowWorkspace(options.projectRoot, options.cacheBaseDir);
     this.globalService = isGlobalServiceRoot(this.workspace.paths.projectRoot);
     this.lanhuScheduler = createLanhuScheduler(this.workspace, this.globalService, () => this.market);
-    this.store = new DiagnosticsStore(this.workspace.paths.projectRoot);
     this.telemetry = new TelemetryTracker();
     const actions: Record<string, string> = { create_snapshot: '创建 Git 快照',
-      trigger_lint: '执行增量检查', manage_task_version: '管理任务包版本', acquire_file_locks: '申请文件锁',
+      manage_task_version: '管理任务包版本', acquire_file_locks: '申请文件锁',
       release_file_locks: '释放文件锁' };
     const ctx = projectContext(this.workspace.paths.projectRoot, options.cacheBaseDir);
     this.ipcServer = new IpcServer(this.workspace.paths.socketPath, (method, raw, run) => {
@@ -200,18 +120,10 @@ export class ShadowToolchainDaemon {
     this.startedAt = Date.now();
     this.workspace.ensureInitialized();
 
-    await this.startFrontendDiagnostics();
-    try {
-      await this.ipcServer.start();
-    } catch (error) {
-      this.frontendDiagnostics?.stop();
-      throw error;
-    }
+    await this.ipcServer.start();
     this.running = true;
     this.lanhuScheduler.setActive(this.globalService || process.env.QUITEER_DESKTOP_MANAGED !== '1');
     this.workspace.writePid(process.pid);
-
-    await this.syncFrontendWatcher();
 
     return this.getHealth();
   }
@@ -221,114 +133,12 @@ export class ShadowToolchainDaemon {
     this.running = false;
     this.lanhuScheduler.setActive(false);
 
-    if (this.configReloadTimer) {
-      clearTimeout(this.configReloadTimer);
-      this.configReloadTimer = null;
-    }
-    if (this.watcherClose) {
-      await this.watcherClose();
-      this.watcherClose = null;
-    }
-
     this.pluginMarket?.runtime.abortActive();
     await closeDocumentLogins(this.workspace);
-    await this.frontendQueue;
-    this.frontendDiagnostics?.stop();
-    this.frontendDiagnostics = undefined;
     await this.ipcServer.stop();
     this.workspace.clearPid();
     await this.unlock?.();
     this.unlock = undefined;
-  }
-
-  private async restartFrontendDiagnostics(): Promise<void> {
-    this.frontendDiagnostics?.stop();
-    this.frontendDiagnostics = undefined;
-    if (this.running) await this.startFrontendDiagnostics();
-    await this.syncFrontendWatcher();
-  }
-
-  private async startFrontendDiagnostics(): Promise<void> {
-    this.frontendError = undefined;
-    if (this.globalService || (this.options.enableLint === false && this.options.enableTypecheck === false)) return;
-    try {
-      const settings = this.market.frontendSettings();
-      if (!settings) return;
-      await this.market.runtime.execute(settings.ownerPluginId, 'start', 'daemon', async ctx => {
-        const { FrontendDiagnostics, createDiagnosticsWorkspace } = await loadFrontendDiagnostics();
-        ctx.signal.throwIfAborted();
-        const workspace = createDiagnosticsWorkspace(this.workspace.paths.projectRoot, ctx.cachePath);
-        const engine = new FrontendDiagnostics(workspace, this.store, {
-          ...this.options,
-          enableLint: this.options.enableLint !== false && settings.config.lintEnabled !== false,
-          enableTypecheck: this.options.enableTypecheck !== false && settings.config.typecheckEnabled !== false,
-        });
-        this.frontendDiagnostics = engine;
-        ctx.signal.addEventListener('abort', () => engine.stop(), { once: true });
-        await engine.start();
-      });
-    } catch (error) {
-      this.frontendDiagnostics?.stop();
-      this.frontendDiagnostics = undefined;
-      this.frontendError = error instanceof Error ? error.message : String(error);
-    }
-  }
-
-  private async stopIneligibleFrontend(): Promise<void> {
-    if (!this.frontendDiagnostics) return;
-    if (!this.market.frontendSettings()) {
-      this.frontendDiagnostics.stop();
-      this.frontendDiagnostics = undefined;
-      await this.syncFrontendWatcher();
-    }
-  }
-
-  private async runFrontendLint(params: TriggerLintParams): Promise<TriggerLintResult> {
-    const engine = this.frontendDiagnostics;
-    let result: TriggerLintResult | undefined;
-    let incomplete: PluginError | undefined;
-    if (engine) {
-      try {
-        return await this.market.runtime.execute(FRONTEND_DIAGNOSTICS_ID, 'lint', params.caller ?? 'cli', async ctx => {
-          const abort = () => engine.stop();
-          ctx.signal.addEventListener('abort', abort, { once: true });
-          try {
-            const { unavailable, ...report } = await engine.lintFiles(params.files);
-            result = report;
-            if (report.lintFailure) {
-              const error = new PluginError('PLUGIN_CALL_FAILED', report.lintFailure);
-              if (unavailable) incomplete = error;
-              throw error;
-            }
-            return result;
-          } finally {
-            ctx.signal.removeEventListener('abort', abort);
-          }
-        }, { countFailure: error => error !== incomplete });
-      } catch (error) {
-        await this.stopIneligibleFrontend();
-        return result ?? { scannedFiles: [], durationMs: 0, lintFailure: error instanceof Error ? error.message : String(error) };
-      }
-    }
-    return { scannedFiles: [], durationMs: 0, lintFailure: this.diagnosticStates().lint.detail ?? 'Oxlint is unavailable' };
-  }
-
-  private queueFrontend<T>(operation: () => Promise<T>): Promise<T> {
-    const task = this.frontendQueue.then(operation);
-    this.frontendQueue = task.then(() => undefined, () => undefined);
-    return task;
-  }
-
-  private diagnosticStates(): DaemonHealthResult['engines'] {
-    const fallback = (name: string) => {
-      let detail = this.frontendError ?? 'Frontend diagnostics plugin is disabled or unavailable';
-      if (!this.frontendError && this.market.runtime.has(FRONTEND_DIAGNOSTICS_ID)
-        && this.market.runtime.state(FRONTEND_DIAGNOSTICS_ID, 0).status === 'circuit_open') {
-        detail = 'Frontend diagnostics circuit is open.';
-      }
-      return { name, active: false, status: this.frontendError ? 'error' as const : 'disabled' as const, detail };
-    };
-    return this.frontendDiagnostics?.states() ?? { lint: fallback('oxlint'), typecheck: fallback('ts7') };
   }
 
   public getHealth(): DaemonHealthResult {
@@ -343,8 +153,6 @@ export class ShadowToolchainDaemon {
       shadowDir: this.workspace.paths.rootDir,
       socketPath: this.workspace.paths.socketPath,
       uptimeMs: this.startedAt > 0 ? Date.now() - this.startedAt : 0,
-      engines: this.diagnosticStates(),
-      summary: this.store.summarize(),
     };
   }
 
@@ -369,188 +177,19 @@ export class ShadowToolchainDaemon {
     }
     this.ipcServer.register('plugin_command', async (raw) => {
       try {
-        const { id, command } = (raw ?? {}) as { id?: string; command?: string };
-        if (command === 'desktop_data') return this.market.desktopData(id, (raw as { input: unknown }).input);
-        if (!isFrontendDiagnosticPluginId(id) || !DIAGNOSTICS_LIFECYCLE_COMMANDS.has(command ?? '')) {
-          const result = await this.market.command(raw);
-          await this.stopIneligibleFrontend();
-          return result;
-        }
-        return await this.queueFrontend(async () => {
-          if (command === 'plugin_cache_clear') {
-            this.frontendDiagnostics?.stop();
-            this.frontendDiagnostics = undefined;
-          }
-          const result = await this.market.command(raw);
-          // The enable hook already restarted the engines before inspecting them.
-          const restarted = result.toggle?.workspaceUpdated && result.toggle.enabled;
-          if (!restarted && (result.ok || result.toggle?.workspaceUpdated || command === 'plugin_cache_clear')) {
-            await this.restartFrontendDiagnostics();
-          }
-          if (result.ok && this.frontendError) {
-            const failure = pluginFailure(new PluginError('PLUGIN_RUNTIME_UNAVAILABLE', this.frontendError));
-            return { ...failure, toggle: result.toggle };
-          }
-          return result;
-        });
+        const { command } = (raw ?? {}) as { command?: string };
+        if (command === 'desktop_data') return this.market.desktopData((raw as { id?: string }).id, (raw as { input: unknown }).input);
+        return await this.market.command(raw);
       } catch (error) {
         return pluginFailure(error);
       }
     });
     this.ipcServer.register('feishu_table_command', (raw) => this.market.feishuTable(raw));
 
-    const getDiagnostics = async (rawParams: unknown) => {
-      const t0 = Date.now();
-      const params = (rawParams ?? {}) as GetDiagnosticsParams;
-      const engines = this.diagnosticStates();
-      const requestedTypecheck = !params.sources?.length || params.sources.some(source => source === 'ts7' || source === 'vue-tsc');
-      const unavailableTypecheck = {
-        status: 'checker_unavailable' as const,
-        detail: engines.typecheck.detail ?? 'TypeScript checking is not enabled',
-      };
-      const checksLint = (!params.files?.length || params.files.some(file => /\.(?:[cm]?[jt]s|[jt]sx|vue)$/i.test(file)))
-        && (!params.sources?.length || params.sources.includes('oxlint'));
-      let remaining = params.freshTimeoutMs;
-      if (params.fresh && checksLint && !params.files?.length && !params.lintFailure && this.options.enableLint !== false) {
-        remaining = await this.frontendDiagnostics?.waitForInitialLint(remaining);
-      }
-      const checked: TypecheckFreshness | undefined = params.fresh
-        ? await this.frontendDiagnostics?.getFreshness(params.files, remaining) ?? unavailableTypecheck
-        : requestedTypecheck && this.options.enableTypecheck !== false &&
-            (!this.frontendDiagnostics || ['disabled', 'error', 'running'].includes(engines.typecheck.status))
-          ? await this.frontendDiagnostics?.getFreshness(params.files, 0) ?? unavailableTypecheck
-          : undefined;
-      let lintFailure = params.lintFailure;
-      if (lintFailure == null && checksLint && this.options.enableLint !== false) {
-        if (this.frontendDiagnostics && (params.fresh || ['disabled', 'error'].includes(engines.lint.status))) {
-          lintFailure = this.frontendDiagnostics.getLintFailure(params.files);
-        } else if (!this.frontendDiagnostics) {
-          lintFailure = engines.lint.detail;
-        }
-      }
-      const matched = this.store.query({
-        files: params.files,
-        severities: params.severities,
-        sources: params.sources,
-        maxItems: 0,
-      });
-      const allMatched = lintFailure ? matched.filter(d => d.source !== 'oxlint') : matched;
-      const typecheckFreshness = checked && 'detail' in checked && !checked.diagnosticsCurrent
-        ? {
-            ...checked,
-            lintErrorCount: allMatched.filter((d) =>
-              d.severity === 'error' && d.source === 'oxlint',
-            ).length,
-          }
-        : checked;
-      const maxItems = params.maxItems ?? 100;
-      const sliced = maxItems > 0 ? allMatched.slice(0, maxItems) : allMatched;
-      const summary = this.store.summarize(allMatched);
-      let compactText =
-        params.includeCompactText === false
-          ? ''
-          : formatDiagnosticsCompact(sliced, {
-              totalBeforeTruncation: allMatched.length,
-            });
-
-      const incompleteTypecheck = typecheckFreshness && 'detail' in typecheckFreshness;
-      const code = lintFailure ? 'LINT_INCOMPLETE' : incompleteTypecheck ? 'TYPECHECK_INCOMPLETE' : undefined;
-      if (incompleteTypecheck && params.includeCompactText !== false) {
-        const message = `Typecheck incomplete (${typecheckFreshness.status}): ${typecheckFreshness.detail}`;
-        compactText = compactText === 'OK: 0 diagnostics' ? message : `${compactText}\n${message}`;
-      }
-
-      if (lintFailure && params.includeCompactText !== false) {
-        const message = `Lint incomplete: ${lintFailure}`;
-        compactText = compactText === 'OK: 0 diagnostics' ? message : `${compactText}\n${message}`;
-      }
-
-      // 被动提醒机制：仅在当前 0 错误（Agent 空闲可收尾）且存在工作区待办时，附带 1 行极简提示
-      if (params.includeCompactText !== false && params.caller !== 'desktop' && !lintFailure && summary.errorCount === 0 &&
-          (!typecheckFreshness || !('detail' in typecheckFreshness))) {
-        try {
-          const pendingTodos = listWorkspaceTodos(this.workspace, 'pending');
-          if (pendingTodos.length > 0) {
-            compactText += `\n[Workspace Todos: ${pendingTodos.length} pending — run \`shadow-check todo\` and ask the user if they want to handle them next]`;
-          }
-        } catch (error) {
-          compactText += `\n[Workspace Todos: ${String(error)}]`;
-        }
-      }
-
-      // 非桌面端轮询时记入 AI 调用轨迹，确保驾驶舱真实反映 Agent 使用情况
-      if (params.caller !== 'desktop') {
-        // Presentation filters cannot establish that a previously seen error was fixed.
-        const observed = params.sources || params.severities
-          ? this.store.query({ files: params.files, maxItems: 0 })
-          : allMatched;
-        const counts = this.store.summarize(observed);
-        this.telemetry.record({
-          caller: params.caller ?? 'hook-cli',
-          tool: 'get_diagnostics',
-          files: params.files,
-          diagnosticFiles: params.files?.map(file => this.store.normalizeFilePath(file)),
-          durationMs: Date.now() - t0,
-          diagnostics: lintFailure || (checked && 'detail' in checked && !checked.diagnosticsCurrent)
-            ? undefined : observed,
-          errorCount: counts.errorCount,
-          warningCount: counts.warningCount,
-          failed: Boolean(code),
-        });
-      }
-
-      const result: GetDiagnosticsResult = {
-        ...(code ? { incomplete: true, code } : {}),
-        summary,
-        diagnostics: sliced,
-        compactText,
-        ...(lintFailure ? { lintFailure } : {}),
-        ...(typecheckFreshness ? { typecheckFreshness } : {}),
-        engineStatus: this.diagnosticStates(),
-      };
-      return result;
-    };
-    this.ipcServer.register('get_diagnostics', getDiagnostics);
-
-    const triggerLint = async (rawParams: unknown) => {
-      const params = (rawParams ?? {}) as TriggerLintParams;
-      const t0 = Date.now();
-      let attempted = false;
-      const res: TriggerLintResult = this.options.enableLint === false
-        ? { scannedFiles: [], durationMs: 0 }
-        : await this.queueFrontend(() => {
-            attempted = Boolean(this.frontendDiagnostics);
-            return this.runFrontendLint(params);
-          });
-      if (params.caller !== 'desktop') {
-        if (params.sessionId && res.scannedFiles.length > 0 && this.market.gitSafetyEnabled()) {
-          const sessionId = params.sessionId;
-          const caller = params.caller ?? 'hook-cli';
-          await this.market.runGitSafety('acquire_file_locks', caller, (git, ctx) =>
-            git.acquireFileLocks(this.lockWorkspace(ctx.cachePath), { sessionId, caller, files: res.scannedFiles }));
-        }
-        this.telemetry.record({
-          caller: params.caller ?? 'hook-cli',
-          tool: 'trigger_lint',
-          files: res.scannedFiles,
-          pluginId: attempted ? FRONTEND_DIAGNOSTICS_ID : undefined,
-          durationMs: Date.now() - t0,
-          blocked: !attempted,
-          note: attempted ? undefined : '未启动代码检查',
-          failed: Boolean(res.lintFailure),
-        });
-      }
-      return res;
-    };
-    this.ipcServer.register('trigger_lint', triggerLint);
-
     for (const [operation, method] of Object.entries(feishuTaskMethods)) {
       this.ipcServer.register(method, async raw => {
-        const { runFeishuTask, requireCleanFeishuCheck, FeishuTaskApi, feishuTaskFailure } = await import('../tools/feishu-tasks.js');
+        const { runFeishuTask, FeishuTaskApi, feishuTaskFailure } = await import('../tools/feishu-tasks.js');
         const caller = (raw as { caller?: AgentCaller } | undefined)?.caller;
-        if (this.globalService && (raw as { requireCleanCheck?: boolean })?.requireCleanCheck) {
-          return feishuTaskFailure(new Error('代码验收需要指定工作区。'), 'FEISHU_TASK_INVALID_INPUT');
-        }
         let result: FeishuTaskResult | undefined;
         try {
           return await this.market.runtime.execute(FEISHU_PLUGIN_ID, method, caller ?? 'cli', async ctx => {
@@ -559,12 +198,8 @@ export class ShadowToolchainDaemon {
               projectRoot: this.workspace.paths.projectRoot, caller, openApi: async () => api, signal: ctx.signal,
               createSnapshot: (project, label) => this.market.runGitSafety('create_snapshot', caller ?? 'cli',
                 (git, ctx) => git.createGitSafetySnapshot(project, label, ctx.signal)),
-              requireCleanCheck: () => requireCleanFeishuCheck(
-                () => triggerLint({ caller }),
-                lintFailure => getDiagnostics({ fresh: true, freshTimeoutMs: 12_000, lintFailure, caller, maxItems: 10 }),
-              ),
             });
-            if (!result.ok && !['FEISHU_TASK_INVALID_INPUT', 'FEISHU_TASK_DIAGNOSTICS_FAILED',
+            if (!result.ok && !['FEISHU_TASK_INVALID_INPUT',
               'FEISHU_TASK_COMPLETION_DISABLED'].includes(result.error.code)) {
               throw new PluginError('PLUGIN_CALL_FAILED', 'Feishu task operation failed.');
             }
@@ -1066,23 +701,10 @@ export class ShadowToolchainDaemon {
     this.ipcServer.register('get_telemetry', async raw => {
       const params = raw as { activityOnly?: boolean; after?: number } | undefined;
       if (params?.activityOnly === true) return this.market.runtime.watchActivity(params.after);
-      const snapshot = (errors: number, complete: boolean) => ({
-        ...this.telemetry.getSnapshot(errors, complete),
+      return {
+        ...this.telemetry.getSnapshot(),
         activeCalls: this.pluginMarket?.runtime.activeCalls() ?? [],
-      });
-      // Polling the dashboard must not walk every compiler dependency when
-      // recorded errors already preclude acceptance. Explicit fresh reads still
-      // check the full program, as does every candidate zero-error result.
-      const errors = this.store.summarize().errorCount;
-      if (errors > 0) return snapshot(errors, false);
-      const frontend = this.frontendDiagnostics;
-      const freshness = await frontend?.getFreshness(undefined, 0);
-      const { typecheck, lint } = this.diagnosticStates();
-      const complete = frontend != null && frontend === this.frontendDiagnostics &&
-        freshness?.status === 'complete' && typecheck.hasVerifiedResult === true &&
-        (typecheck.status === 'ready' || typecheck.status === 'fallback') &&
-        (lint.status === 'disabled' || (lint.status === 'ready' && !frontend.getLintFailure()));
-      return snapshot(this.store.summarize().errorCount, complete);
+      };
     });
 
     this.ipcServer.register('shutdown', async () => {
@@ -1091,110 +713,5 @@ export class ShadowToolchainDaemon {
       });
       return { stopping: true };
     });
-  }
-
-  /**
-   * 统一文件与配置热监听：
-   * - 业务代码变动（.ts/.js/.vue）-> 触发快通道增量 oxlint（TS 由常驻 --watch 自动感知）
-   * - 宿主配置变动（eslint/tsconfig/package.json）-> 防抖热重载影子配置并同步重启对应引擎，上报驾驶舱
-   */
-  private handleFileEvent(filePath: string, removed = false): void {
-    const baseName = path.basename(filePath);
-    const isRootConfig = path.dirname(path.resolve(filePath)) === this.workspace.paths.projectRoot;
-
-    if (/^tsconfig.*\.json$/i.test(baseName) && this.frontendDiagnostics) {
-      void this.reloadShadowConfigs(baseName);
-      return;
-    }
-    if (isRootConfig && isFrontendConfig(baseName) && this.frontendDiagnostics) {
-      this.scheduleConfigReload(baseName);
-      return;
-    }
-
-    this.frontendDiagnostics?.handleFileChange(filePath, removed);
-  }
-
-  private scheduleConfigReload(changedConfig: string): void {
-    if (this.configReloadTimer) {
-      clearTimeout(this.configReloadTimer);
-    }
-    this.configReloadTimer = setTimeout(() => {
-      this.configReloadTimer = null;
-      void this.reloadShadowConfigs(changedConfig);
-    }, 250);
-  }
-
-  private async reloadShadowConfigs(changedConfig: string): Promise<void> {
-    const t0 = Date.now();
-    const actions = await this.queueFrontend(async () =>
-      this.running ? await this.frontendDiagnostics?.reloadConfig(changedConfig) ?? [] : [],
-    );
-
-    if (changedConfig === 'package.json') {
-      actions.push('project context refreshed');
-    }
-
-    this.telemetry.record({
-      caller: 'desktop',
-      tool: 'config_hot_reload',
-      files: [changedConfig],
-      durationMs: Date.now() - t0,
-      note: actions.join(' · ') || 'config updated',
-    });
-  }
-
-  private handleRemovedFile(file: string): void {
-    this.frontendDiagnostics?.removeFile(file);
-    this.store.removeFile(file);
-    this.handleFileEvent(file, true);
-  }
-
-  private async syncFrontendWatcher(): Promise<void> {
-    if (this.running && this.frontendDiagnostics && this.options.enableWatcher !== false) {
-      if (!this.watcherClose) await this.startFileWatcher();
-    } else if (this.watcherClose) {
-      const close = this.watcherClose;
-      this.watcherClose = null;
-      await close();
-    }
-  }
-
-  private async startFileWatcher(): Promise<void> {
-    const projectRoot = this.workspace.paths.projectRoot;
-    const isIgnoredWatchPath = createWatchFilter(projectRoot);
-    try {
-      const chokidar = await import('chokidar');
-      const watcher = chokidar.watch(projectRoot, {
-        ignoreInitial: true,
-        followSymlinks: false,
-        ignored: (targetPath: string) => isIgnoredWatchPath(path.relative(projectRoot, targetPath)),
-      });
-      watcher.on('add', (p: string) => this.handleFileEvent(p));
-      watcher.on('change', (p: string) => this.handleFileEvent(p));
-      watcher.on('unlink', (p: string) => this.handleRemovedFile(p));
-      this.watcherClose = async () => {
-        await watcher.close();
-      };
-      return;
-    } catch {
-      // fallback to native fs.watch
-    }
-
-    try {
-      const nativeWatcher = fs.watch(projectRoot, { recursive: true }, (_event, filename) => {
-        if (!filename || isIgnoredWatchPath(filename)) return;
-        const full = path.join(projectRoot, filename);
-        if (!fs.existsSync(full)) {
-          this.handleRemovedFile(full);
-        } else {
-          this.handleFileEvent(full);
-        }
-      });
-      this.watcherClose = async () => {
-        nativeWatcher.close();
-      };
-    } catch {
-      this.watcherClose = null;
-    }
   }
 }

@@ -1,4 +1,3 @@
-import type { DiagnosticSeverity, DiagnosticSource, DiagnosticSummary, UnifiedDiagnostic } from './diagnostic.js';
 import type { ActivePluginCall } from './plugin-market.js';
 
 /**
@@ -26,8 +25,6 @@ export type IpcMethod =
   | 'feishu_table_command'
   | FeishuTaskMethod
   | 'health'
-  | 'get_diagnostics'
-  | 'trigger_lint'
   | 'get_telemetry'
   | 'get_project_context'
   | 'get_file_impact'
@@ -85,76 +82,6 @@ export interface IpcResponse<R = unknown> {
   error?: IpcError;
 }
 
-export interface GetDiagnosticsParams {
-  /** Result of the preceding trigger_lint call. null means it succeeded. */
-  lintFailure?: string | null;
-  files?: string[];
-  severities?: DiagnosticSeverity[];
-  sources?: DiagnosticSource[];
-  maxItems?: number;
-  includeCompactText?: boolean;
-  caller?: AgentCaller;
-  /** When true, wait for the typecheck cycle that covers the just-saved/overwritten files. */
-  fresh?: boolean;
-  /** Optional timeout for `fresh` waits, in milliseconds. */
-  freshTimeoutMs?: number;
-}
-
-/** Freshness of the typecheck data, independent of the diagnostic counts. */
-export type TypecheckFreshness =
-  | { status: 'complete' | 'not_applicable' }
-  | {
-      status: 'not_covered' | 'timeout' | 'checker_exited' | 'checker_unavailable' | 'unverified';
-      detail: string;
-      files?: string[];
-      /** A fresh batch exists, but may not cover every requested file. */
-      diagnosticsCurrent?: boolean;
-      /** Lint errors that still apply when the typecheck data is incomplete. */
-      lintErrorCount?: number;
-    };
-
-export interface GetDiagnosticsResult {
-  /** Partial results must not be used as a successful check. */
-  incomplete?: true;
-  code?: 'LINT_INCOMPLETE' | 'TYPECHECK_INCOMPLETE';
-  /** Failure of the lint invocation associated with this request. */
-  lintFailure?: string;
-  summary: DiagnosticSummary;
-  diagnostics: UnifiedDiagnostic[];
-  compactText: string;
-  engineStatus: EngineHealthMap;
-  /** Present for fresh requests from daemons that report typecheck coverage. */
-  typecheckFreshness?: TypecheckFreshness;
-}
-
-export interface TriggerLintParams {
-  sessionId?: string;
-  files?: string[];
-  caller?: AgentCaller;
-}
-
-export interface TriggerLintResult {
-  /** Failure of the lint invocation associated with this request. */
-  lintFailure?: string;
-  scannedFiles: string[];
-  durationMs: number;
-}
-
-export interface EngineState {
-  /** Typecheck has a completed, parsed watch result for a nonempty program. */
-  hasVerifiedResult?: boolean;
-  name: string;
-  active: boolean;
-  status: 'idle' | 'running' | 'ready' | 'fallback' | 'error' | 'disabled';
-  lastUpdatedAt?: string;
-  detail?: string;
-}
-
-export interface EngineHealthMap {
-  lint: EngineState;
-  typecheck: EngineState;
-}
-
 export interface DaemonHealthResult {
   scope?: 'project' | 'global';
   ipcMethods?: IpcMethod[];
@@ -166,8 +93,6 @@ export interface DaemonHealthResult {
   shadowDir: string;
   socketPath: string;
   uptimeMs: number;
-  engines: EngineHealthMap;
-  summary: DiagnosticSummary;
 }
 
 export interface ActivityEvent {
@@ -183,25 +108,8 @@ export interface ActivityEvent {
   pluginId?: string;
   gate?: { phase: 'session_start' | 'user_prompt'; pluginIds: string[] };
   sourceMode?: 'document' | 'snapshot' | 'plugin';
-  status: 'ok' | 'errors' | 'loop-warning' | 'blocked';
+  status: 'ok' | 'errors' | 'blocked';
   note?: string;
-}
-
-export interface LoopAlert {
-  file: string;
-  code: string;
-  message: string;
-  repeatCount: number;
-  lastCaller: AgentCaller;
-  lastSeenAt: string;
-  /** Files whose streak reached the warning threshold for this caller, code and message. */
-  affectedFileCount?: number;
-}
-
-export interface ConvergencePoint {
-  timestamp: string;
-  errorCount: number;
-  warningCount: number;
 }
 
 export interface TelemetrySnapshot {
@@ -209,10 +117,7 @@ export interface TelemetrySnapshot {
   totalCalls: number;
   avgLatencyMs: number;
   byCaller: Record<string, number>;
-  convergenceHistory: ConvergencePoint[];
-  loopAlerts: LoopAlert[];
   recentEvents: ActivityEvent[];
-  acceptanceReady: boolean;
 }
 
 export interface ProjectContextSummary {

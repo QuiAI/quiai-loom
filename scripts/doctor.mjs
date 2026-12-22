@@ -41,14 +41,6 @@ check('Toolchain 编译产物', () => {
   return 'daemon-cli.js + mcp/server.js 就绪';
 });
 
-check('Oxlint 内置依赖', () => {
-  const oxlintDir = path.join(rootDir, 'node_modules/oxlint');
-  if (!fs.existsSync(oxlintDir)) {
-    throw new Error('未在 node_modules 找到 oxlint，请运行 npm install');
-  }
-  return 'node_modules/oxlint 已就绪';
-});
-
 check('Rust shadow-check 二进制与 map 子命令', () => {
   const ext = process.platform === 'win32' ? '.exe' : '';
   const candidates = [

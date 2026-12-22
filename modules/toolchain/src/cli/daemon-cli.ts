@@ -23,14 +23,12 @@ interface ParsedCliArgs {
   subArg?: string;
   projectRoot: string;
   cacheDir?: string;
-  noLint: boolean;
-  noTypecheck: boolean;
   disableFlag?: string;
   externalMcp?: string[];
 }
 
 function parseArgs(argv: string[]): ParsedCliArgs {
-  const implicitStart = !argv[0] || ['--project', '--cache-dir', '--no-lint', '--no-typecheck'].includes(argv[0]);
+  const implicitStart = !argv[0] || ['--project', '--cache-dir'].includes(argv[0]);
   const command = implicitStart ? 'start' : argv[0];
   if (!['start', 'stop', 'status', 'setup', 'ui', 'doctor', 'feishu'].includes(command)) {
     throw new Error(`未知的工作台命令：${command}`);
@@ -38,8 +36,6 @@ function parseArgs(argv: string[]): ParsedCliArgs {
   let subArg: string | undefined;
   let projectRoot = process.cwd();
   let cacheDir: string | undefined;
-  let noLint = false;
-  let noTypecheck = false;
   let disableFlag: string | undefined;
   let externalMcp: string[] | undefined;
 
@@ -49,10 +45,6 @@ function parseArgs(argv: string[]): ParsedCliArgs {
       projectRoot = argv[++i];
     } else if (arg === '--cache-dir' && argv[i + 1]) {
       cacheDir = argv[++i];
-    } else if (arg === '--no-lint') {
-      noLint = true;
-    } else if (arg === '--no-typecheck') {
-      noTypecheck = true;
     } else if (arg.startsWith('--disable=')) {
       disableFlag = arg;
     } else if (arg.startsWith('--external-mcp=')) {
@@ -62,7 +54,7 @@ function parseArgs(argv: string[]): ParsedCliArgs {
     }
   }
 
-  return { command: command as CliCommand, subArg, projectRoot, cacheDir, noLint, noTypecheck, disableFlag, externalMcp };
+  return { command: command as CliCommand, subArg, projectRoot, cacheDir, disableFlag, externalMcp };
 }
 
 async function runHeadlessSetup(projectRoot: string, target = 'all', disableFlag?: string, cacheDir?: string): Promise<void> {
@@ -129,21 +121,19 @@ async function runHeadlessSetup(projectRoot: string, target = 'all', disableFlag
     },
   });
 
-  const buildAgyHooks = (preMatcher: string, postMatcher: string) => {
+  const buildAgyHooks = (preMatcher: string) => {
     const project = '"' + projectRoot.replaceAll('"', '\\"') + '"';
     const command = (sub: string) => `shadow-check ${sub} --agent antigravity --project ${project}`;
     return {
       SessionStart: { type: 'command', command: command('bootstrap') },
       PreToolUse: { matcher: preMatcher, hooks: [{ type: 'command', command: command('guard') }] },
-      PostToolUse: { matcher: postMatcher, hooks: [{ type: 'command', command: command('--fresh'), timeout: 60 }] },
     };
   };
-  const buildHooksObj = (agent: string, preMatcher: string, postMatcher: string) => ({
+  const buildHooksObj = (agent: string, preMatcher: string) => ({
       hooks: {
         ...(['claude-code', 'codex'].includes(agent) ? { UserPromptSubmit: [{ hooks: [{ type: 'command', command: `shadow-check source-prompt --agent ${agent}`, timeout: 310 }] }] } : {}),
         SessionStart: [{ hooks: [{ type: 'command', command: `shadow-check bootstrap --agent ${agent}` }] }],
         PreToolUse: [{ matcher: preMatcher, hooks: [{ type: 'command', command: `shadow-check guard --agent ${agent}` }] }],
-        PostToolUse: [{ matcher: postMatcher, hooks: [{ type: 'command', command: `shadow-check --fresh --agent ${agent}` }] }],
       },
   });
 
@@ -174,7 +164,7 @@ async function runHeadlessSetup(projectRoot: string, target = 'all', disableFlag
       const p2 = claudeProfile;
       planMcpProfile(p2, 'claude-code');
       const beforeHooks = fs.existsSync(p1) ? fs.readFileSync(p1, 'utf8') : null;
-      const groups = buildHooksObj('claude-code', 'Bash|Edit|Write|MultiEdit', 'Edit|Write|MultiEdit').hooks;
+      const groups = buildHooksObj('claude-code', 'Bash|Edit|Write|MultiEdit').hooks;
       const desired = Object.fromEntries(Object.entries(groups).map(([event, rows]) => [event, rows[0]]));
       const hooks = editConfig('hooks', beforeHooks ?? '', desired, desired);
       if (hooks.conflicts.length) throw new Error('已有其他 Loom Hook：' + hooks.conflicts.join(', '));
@@ -192,7 +182,6 @@ async function runHeadlessSetup(projectRoot: string, target = 'all', disableFlag
         {},
         buildAgyHooks(
           'Bash|run_command|Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file|multi_replace_file_content|multi_edit|create_file|apply_patch',
-          'Edit|Write|MultiEdit|edit_file|write_file|replace_file_content|write_to_file|multi_replace_file_content|multi_edit|create_file|apply_patch',
         ),
       );
       if (hooks.conflicts.length) throw new Error('已有其他 Loom Hook：' + hooks.conflicts.join(', '));
@@ -221,7 +210,7 @@ async function runHeadlessSetup(projectRoot: string, target = 'all', disableFlag
         toml += `\n[mcp_servers.${name}]\ncommand = ${JSON.stringify(server.command)}\nargs = ${JSON.stringify(server.args)}\n`;
       }
       parseToml(toml);
-      const groups = buildHooksObj('codex', 'shell|exec_command|apply_patch|Bash|Edit|Write|MultiEdit', 'apply_patch|Edit|Write|MultiEdit').hooks;
+      const groups = buildHooksObj('codex', 'shell|exec_command|apply_patch|Bash|Edit|Write|MultiEdit').hooks;
       const desired = Object.fromEntries(Object.entries(groups).map(([event, entries]) => [event, entries[0]]));
       const hooks = editConfig('hooks', beforeHooks ?? '', desired, desired);
       if (hooks.conflicts.length) throw new Error('已有其他 Loom Hook：' + hooks.conflicts.join(', '));
@@ -236,7 +225,7 @@ async function runHeadlessSetup(projectRoot: string, target = 'all', disableFlag
       const p1 = path.join(home, '.cursor', 'mcp.json');
       const p2 = path.join(home, '.cursor', 'hooks.json');
       writeConfig(p1, JSON.stringify(buildMcpObj('cursor'), null, 2));
-      writeConfig(p2, JSON.stringify(buildHooksObj('cursor', 'Bash|Edit|Write|MultiEdit', 'Edit|Write|MultiEdit'), null, 2));
+      writeConfig(p2, JSON.stringify(buildHooksObj('cursor', 'Bash|Edit|Write|MultiEdit'), null, 2));
       written.push(p1, p2);
     }
   }
@@ -477,8 +466,6 @@ async function main(): Promise<void> {
   const daemon = new ShadowToolchainDaemon({
     projectRoot: args.projectRoot,
     cacheBaseDir: args.cacheDir,
-    enableLint: args.noLint ? false : undefined,
-    enableTypecheck: args.noTypecheck ? false : undefined,
   });
 
   // proper-lockfile keeps a killed owner's lease until its 10-second heartbeat expires.

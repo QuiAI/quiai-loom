@@ -88,7 +88,7 @@ test('documentation CLI copy, themes, diagrams and command tables fit desktop an
     await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes('sh /tmp/quiteer-install-cli.sh'));
     const text = await page.evaluate(() => navigator.clipboard.readText());
     assert.match(text,/sh \/tmp\/quiteer-install-cli.sh/);
-    for (const route of ['guide/architecture','guide/state-machines','guide/ai-agents','reference/capabilities']) {
+    for (const route of ['guide/architecture','guide/roles','guide/ai-agents','reference/capabilities']) {
       await page.goto(new URL(route+'.html',url).href);
       for (const dark of [false,true]) {
         await page.evaluate(d => document.documentElement.classList.toggle('dark',d),dark);

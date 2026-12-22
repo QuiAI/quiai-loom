@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { toast } from 'sonner';
-import { monitorBridge } from '@/bridge/monitor';
 import { PluginIcon } from '@/components/PluginIcon';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { marketEntries } from '@/lib/graphEngines';
@@ -44,7 +43,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       ...(serviceEnabled('lanhu', pluginList) ? [{ id: 'nav-lanhu', group: '页面', label: '蓝湖原型', hint: '/lanhu', run: () => navigate('/lanhu') }] : []),
       ...(serviceEnabled('feishu', pluginList) ? [{ id: 'nav-feishu', group: '页面', label: '飞书多维表格与任务', hint: '/feishu', run: () => navigate('/feishu') }] : []),
       { id: 'nav-harness', group: '页面', label: 'Harness 接管与规则同步', hint: '/harness', run: () => navigate('/harness') },
-      { id: 'nav-monitor', group: '页面', label: '监控 · 用量与代码诊断', hint: '/monitor', run: () => navigate('/monitor') },
+      { id: 'nav-monitor', group: '页面', label: '监控 · 用量与调用', hint: '/monitor', run: () => navigate('/monitor') },
       { id: 'nav-history', group: '页面', label: '操作历史与一键回滚', hint: '/history', run: () => navigate('/history') },
       { id: 'nav-devops', group: '页面', label: '运行运维 · 端口 / 快照', hint: '/devops', run: () => navigate('/devops') },
       { id: 'nav-settings', group: '页面', label: '设置 · 自检与更新', hint: '/settings', run: () => navigate('/settings') },
@@ -60,20 +59,6 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           toast.success('已刷新工作区数据');
         },
       },
-      ...(projectRoot
-        ? [
-            {
-              id: 'op-lint',
-              group: '快捷操作',
-              label: '立即触发增量 Lint 诊断',
-              run: async () => {
-                await monitorBridge.triggerLint(projectRoot);
-                toast.success('增量 Lint 执行完成');
-                navigate('/monitor');
-              },
-            },
-          ]
-        : []),
     ];
 
     const wsItems: PaletteAction[] = workspaces.map((w) => ({

@@ -7,11 +7,11 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { FeishuTaskResult, GetDiagnosticsResult } from '@quiai/loom-protocol';
+import type { FeishuTaskResult } from '@quiai/loom-protocol';
 import { createTaskRequest, taskApiError } from '../../plugins/feishu-tables/src/task-client.mjs';
 import { IpcServer } from '../src/ipc/server.js';
 import { createShadowMcpServer } from '../src/mcp/server.js';
-import { FeishuTaskApi, feishuTaskFailure, requireCleanFeishuCheck, runFeishuTask, type TaskRequest } from '../src/tools/feishu-tasks.js';
+import { FeishuTaskApi, feishuTaskFailure, runFeishuTask, type TaskRequest } from '../src/tools/feishu-tasks.js';
 import { ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
 
 const exec = promisify(execFile);
@@ -168,31 +168,6 @@ test('completion skips redundant PATCH, rechecks races and uses zero to reopen',
   assert.equal(patches, 2);
 });
 
-test('report rejects disabled completion and incomplete or failing strict diagnostics before remote writes', async () => {
-  const input = { task_guid: taskGuid, comment: '验收通过', complete: true, requireCleanCheck: true };
-  const diagnose = (status: 'complete' | 'timeout', errorCount: number) => ({
-    summary: { errorCount }, typecheckFreshness: { status }, compactText: 'fixture diagnostics',
-  }) as GetDiagnosticsResult;
-  const scan = async () => ({ scannedFiles: ['.'], durationMs: 1 });
-  let opens = 0;
-  const context = {
-    projectRoot: process.cwd(),
-    openApi: async () => { opens++; throw Error('unexpected remote request'); },
-    completionAllowed: async () => false,
-    requireCleanCheck: async () => { assert.fail('disabled guard should run first'); },
-  };
-  const disabled = await runFeishuTask('report', input, context);
-  assert.equal(!disabled.ok && disabled.error.code, 'FEISHU_TASK_COMPLETION_DISABLED');
-  for (const result of [diagnose('complete', 1), diagnose('timeout', 0)]) {
-    const attempt = await runFeishuTask('report', input, { ...context,
-      completionAllowed: async () => true,
-      requireCleanCheck: () => requireCleanFeishuCheck(scan, async () => result),
-    });
-    assert.equal(!attempt.ok && attempt.error.code, 'FEISHU_TASK_DIAGNOSTICS_FAILED');
-  }
-  assert.equal(opens, 0);
-});
-
 test('a completion failure returns the confirmed comment ID, while already completed tasks still receive the report', async () => {
   let state = '1';
   const requests: string[] = [];
@@ -202,7 +177,7 @@ test('a completion failure returns the confirmed comment ID, while already compl
     return (route === 'comments' ? { comment } : { task: { ...task, completed_at: state } }) as T;
   });
   const context = { projectRoot: process.cwd(), completionAllowed: async () => true, openApi: async () => api,
-    requireCleanCheck: async () => {} };
+    };
   const input = { task_guid: taskGuid, comment: 'Review', complete: true };
   const result = await runFeishuTask('report', input, context);
   assert.deepEqual(result, { ok: true, data: { task_guid: taskGuid, commentId: comment.id, completion: 'already_completed' } });
@@ -227,7 +202,7 @@ test('claim comments identify the current Git project, branch and Loom snapshot'
     return { comment } as T;
   });
   const result = await runFeishuTask('claim', { task_guid: taskGuid, comment: '接管中' }, {
-    projectRoot: root, caller: 'codex', openApi: async () => api, requireCleanCheck: async () => {},
+    projectRoot: root, caller: 'codex', openApi: async () => api,
   });
   assert.equal(result.ok, true);
   assert.equal(content?.action, 'claim');
