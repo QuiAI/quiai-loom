@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { newTodoCreationKey } from '@/lib/utils';
 
 export type TodoDraft = {
   creationKey: string;
@@ -77,9 +78,7 @@ export function TodoComposerModal({
 
     if (!pending.current) {
       pending.current = {
-        creationKey: Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
-          b.toString(16).padStart(2, '0'),
-        ).join(''),
+        creationKey: newTodoCreationKey(),
         id: editingTodo?.id,
         expectedRevision: editingTodo?.revision,
         title: cleanTitle,

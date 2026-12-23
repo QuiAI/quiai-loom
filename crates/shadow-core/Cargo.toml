@@ -1,6 +1,6 @@
 [package]
 name = "quiai-loom-core"
-version = "0.5.10"
+version = "0.5.11"
 edition = "2021"
 description = "Shared Rust core shared by shadow-check CLI and QuiAI Loom Tauri desktop shell"
 

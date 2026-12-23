@@ -5,6 +5,7 @@ import { pluginsBridge } from '@/bridge/plugins';
 import { bridge } from '@/bridge/tauri';
 import type { AsyncState } from '@/bridge/types';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
+import { newTodoCreationKey } from '@/lib/utils';
 import { useAppStore } from '@/stores/useAppStore';
 
 interface SentryIssue {
@@ -168,9 +169,7 @@ export function SentryPage() {
       const cached = summaries[issue.id];
       const summary = cached?.status === 'ready' ? cached.data : await loadSummary(issue.id);
       if (!summary) return;
-      const creationKey = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
-        b.toString(16).padStart(2, '0'),
-      ).join('');
+      const creationKey = newTodoCreationKey();
       const note = [
         `Sentry #${issue.id}${issue.project ? ` · ${issue.project}` : ''}`,
         `环境 · ${summary.environment || '未标注'}`,

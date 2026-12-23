@@ -4,7 +4,7 @@ QuiAI Loom 是按项目启用插件的本地工作台。团队在桌面整理任
 
 [下载桌面版](https://github.com/QuiAI/quiai-loom/releases/latest) · [使用文档](https://quiai.github.io/quiai-loom/) · [按岗位上手](./apps/docs/guide/roles.md) · [反馈问题](https://github.com/QuiAI/quiai-loom/issues)
 
-本文面向 **v0.5.10**，正式安装包以 Releases 标签为准。使用 v0.3.9 时先看[迁移指南](./apps/docs/guide/migrate-040.md)。
+本文面向 **v0.5.11**，正式安装包以 Releases 标签为准。使用 v0.3.9 时先看[迁移指南](./apps/docs/guide/migrate-040.md)。
 
 ## 第一次使用
 

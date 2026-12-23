@@ -702,7 +702,9 @@ mod workspace_tests {
             .unwrap()
             .contains("\"path\":\"/\""));
         fs::write(root.join("tsconfig.app.json"), "{}").unwrap();
-        assert!(run_project_preflight(root.to_str().unwrap()).contains("tsc --watch"));
+        let ts_report = run_project_preflight(root.to_str().unwrap());
+        assert!(ts_report.contains("\"hasTsconfig\":true"));
+        assert!(!ts_report.contains("tsc --watch"));
         fs::remove_dir_all(root).unwrap();
     }
 

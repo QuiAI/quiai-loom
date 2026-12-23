@@ -31,6 +31,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { stableTodoCreationKey } from '@/lib/utils';
 import { useAppStore } from '@/stores/useAppStore';
 
 type StatusTab = 'open' | 'completed';
@@ -174,7 +175,7 @@ export function FeishuTasksPanel() {
       ].filter(Boolean);
       const note = parts.join('\n');
       await bridge.createTodo(projectRoot, {
-        creationKey: `feishu-task:${task.guid}`,
+        creationKey: await stableTodoCreationKey(`feishu-task:${task.guid}`),
         title: task.summary,
         note,
         contentHtml: `<p>${note.replace(/\n/g, '<br/>')}</p>`,

@@ -16,6 +16,7 @@ import { bridge } from '@/bridge/tauri';
 import type { TodoGroup, TodoItem } from '@/bridge/types';
 import { TodoComposerModal, type TodoDraft } from '@/components/TodoComposerModal';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
+import { newTodoCreationKey } from '@/lib/utils';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAppStore } from '@/stores/useAppStore';
 
@@ -32,6 +33,7 @@ export function TodosPage() {
 
   const [allTodos, setAllTodos] = useState<{ groups: TodoGroup[]; error?: string } | null>(null);
   const allRequest = useRef(0);
+  const quickKey = useRef<{ title: string; high: boolean; key: string } | null>(null);
 
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -105,24 +107,29 @@ export function TodosPage() {
 
   const handleQuickCreate = async () => {
     const clean = quickTitle.trim();
+    const high = quickHigh;
     if (!clean || !projectRoot || quickSaving) return;
     setQuickSaving(true);
     try {
-      const creationKey = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
-        b.toString(16).padStart(2, '0'),
-      ).join('');
+      const cached = quickKey.current;
+      const creationKey = cached && cached.title === clean && cached.high === high
+        ? cached.key
+        : newTodoCreationKey();
+      quickKey.current = { title: clean, high, key: creationKey };
       await bridge.createTodo(projectRoot, {
         creationKey,
         title: clean,
         note: '',
         contentHtml: '',
-        priority: quickHigh ? 'high' : 'normal',
+        priority: high ? 'high' : 'normal',
       });
+      quickKey.current = null;
       setQuickTitle('');
       setQuickHigh(false);
       toast.success('已速记到待办');
       await handleRefresh();
     } catch (err) {
+      // Keep the key so a retry is idempotent; editing the title generates a fresh one.
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
       setQuickSaving(false);
