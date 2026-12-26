@@ -175,7 +175,7 @@ fn inspect_health(raw: &str, project_hash: &str) -> Result<DaemonHealth, String>
             "lanhuCatalogActions",
             &["enqueue-refresh", "retry-failed", "schedule"],
         );
-    if global || project {
+    if (global || project) && health["todoScope"] == "global" {
         Ok(DaemonHealth::Ready)
     } else {
         Ok(DaemonHealth::Incompatible(pid))
@@ -622,6 +622,8 @@ mod tests {
             .push("plugin_command".into());
         assert!(require_compatible_health(&health.to_string(), "project").is_err());
         health["result"]["scope"] = "project".into();
+        assert!(require_compatible_health(&health.to_string(), "project").is_err());
+        health["result"]["todoScope"] = "global".into();
         assert_eq!(
             require_compatible_health(&health.to_string(), "project"),
             Ok(())
@@ -645,7 +647,7 @@ mod tests {
     #[test]
     fn shared_service_does_not_need_project_engines() {
         let response = serde_json::json!({"ok":true, "result":{"pid":7, "projectHash":"shared",
-            "scope":"global","lanhuCatalogActions":["schedule"],"ipcMethods":["global_sources","plugin_command","list_todos","list_all_todos"]}});
+            "scope":"global","todoScope":"global","lanhuCatalogActions":["schedule"],"ipcMethods":["global_sources","plugin_command","list_todos","list_all_todos"]}});
         assert_eq!(
             inspect_health(&response.to_string(), "shared"),
             Ok(DaemonHealth::Ready)

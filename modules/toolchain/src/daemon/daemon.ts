@@ -145,6 +145,7 @@ export class ShadowToolchainDaemon {
     return {
       pid: process.pid,
       runtimePath: fileURLToPath(import.meta.url),
+      todoScope: 'global',
       scope: this.globalService ? 'global' : 'project',
       ipcMethods: this.ipcServer.registeredMethods(),
       lanhuCatalogActions: this.globalService ? ['schedule'] : ['schedule', 'get', 'sync', 'select', 'pull', 'refresh', 'enqueue', 'enqueue-refresh', 'retry-failed', 'confirm-blank', 'cancel', 'page'],

@@ -33,9 +33,8 @@ const STATUS_TONE: Record<string, 'success' | 'danger' | 'warning' | 'neutral'> 
 };
 
 export function HistoryPage() {
-  const { projectRoot, plugins } = useAppStore();
+  const { plugins } = useAppStore();
   const [search, setSearch] = useState('');
-  const [scope, setScope] = useState<'all' | 'project'>('all');
   const [pluginFilter, setPluginFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(0);
@@ -60,7 +59,7 @@ export function HistoryPage() {
       try {
         const res = await historyBridge.request<HistoryListResult>({
           action: 'list',
-          project: scope === 'project' ? projectRoot : '',
+          project: '',
           pluginId: pluginFilter === 'all' ? undefined : pluginFilter,
           status: statusFilter === 'all' ? '' : statusFilter,
           search: search.trim(),
@@ -78,13 +77,13 @@ export function HistoryPage() {
         setLoading(false);
       }
     },
-    [projectRoot, page, pluginFilter, scope, search, statusFilter],
+    [page, pluginFilter, search, statusFilter],
   );
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(0), 160);
     return () => window.clearTimeout(timer);
-  }, [search, scope, pluginFilter, statusFilter, projectRoot]);
+  }, [search, pluginFilter, statusFilter]);
 
   const handleRequestRestore = async (row: OperationEntry) => {
     setActing(true);
@@ -145,7 +144,7 @@ export function HistoryPage() {
     try {
       const res = await historyBridge.request<{ path: string; count: number }>({
         action: 'export-file',
-        project: scope === 'project' ? projectRoot : '',
+        project: '',
         pluginId: pluginFilter === 'all' ? undefined : pluginFilter,
         status: statusFilter === 'all' ? '' : statusFilter,
         search: search.trim(),
@@ -190,14 +189,6 @@ export function HistoryPage() {
             className="h-8 w-full rounded-md border border-[var(--border)] bg-transparent pl-8 pr-2 text-xs"
           />
         </div>
-        <select
-          value={scope}
-          onChange={(e) => setScope(e.target.value as 'all' | 'project')}
-          className="h-8 rounded-md border border-[var(--border)] bg-transparent px-2 text-xs"
-        >
-          <option value="all">全部工作区</option>
-          {projectRoot && <option value="project">当前项目</option>}
-        </select>
         <select
           value={pluginFilter}
           onChange={(e) => setPluginFilter(e.target.value)}

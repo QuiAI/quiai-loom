@@ -602,10 +602,10 @@ export class PluginMarket {
       if (this.invalid.has(id)) throw new PluginError('INVALID_PLUGIN_MANIFEST', this.invalid.get(id)!);
       if (this.storage.global) {
         if (this.runtime.scope(id) !== 'global') {
-          throw new PluginError('PLUGIN_DISABLED', '此插件需要先选择工作区。');
+          throw new PluginError('PLUGIN_DISABLED', '此插件需要先配置插件目录。');
         }
         if (id === 'context7' && command === 'plugin_cli') {
-          throw new PluginError('INVALID_PLUGIN_REQUEST', '扫描项目依赖需要先选择工作区。');
+          throw new PluginError('INVALID_PLUGIN_REQUEST', '扫描项目依赖需要先配置插件目录。');
         }
       }
       if (id === LANHU_PLUGIN_ID && (command === 'plugin_doctor' || command === 'plugin_cache_clear'
@@ -647,7 +647,7 @@ export class PluginMarket {
           if (!server) badRequest();
           const request = (raw as { request?: { method?: string; params?: { name?: string } } }).request;
           if (this.storage.global && request?.method !== 'tools/list' && !globalMcpReads.has(request?.params?.name ?? '')) {
-            throw new PluginError('INVALID_PLUGIN_REQUEST', '此 MCP 操作需要先选择工作区。');
+            throw new PluginError('INVALID_PLUGIN_REQUEST', '此 MCP 操作需要先配置插件目录。');
           }
           const { invokePluginMcp } = await import('./mcp-bridge.js');
           const name = request?.params?.name;

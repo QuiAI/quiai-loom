@@ -127,7 +127,7 @@ export const sourcesBridge = {
     if (!isTauri() || !projectRoot) return [];
     const raw = await invoke<string>('query_sources', { projectRoot });
     const parsed = JSON.parse(raw);
-    if (!parsed?.ok || !Array.isArray(parsed.result?.sources)) throw new Error(parsed?.error?.message ?? '工作区资料源读取失败');
+    if (!parsed?.ok || !Array.isArray(parsed.result?.sources)) throw new Error(parsed?.error?.message ?? '项目目录资料源读取失败');
     return parsed.result.sources;
   },
 
@@ -145,7 +145,7 @@ export const sourcesBridge = {
     projectRoot: string,
     source: { alias: string; url: string; kind: Exclude<WorkspaceSourceKind, 'custom'>; label?: string; purpose?: string },
   ) {
-    if (!isTauri()) throw new Error('请在桌面端管理工作区资料源。');
+    if (!isTauri()) throw new Error('请在桌面端管理资料源。');
     const pluginId = {
       lanhu: 'quiteer-plugin-lanhu',
       'feishu-table': 'quiteer-plugin-feishu-tables',
@@ -153,6 +153,18 @@ export const sourcesBridge = {
       'api-doc': 'builtin-document',
       scenario: 'builtin-document',
     }[source.kind];
+    if (!projectRoot) {
+      const raw = await invoke<string>('global_sources', {
+        requestJson: JSON.stringify({ action: 'save', entry: {
+          source: { ...source, label: source.label || source.alias, pluginId, releaseVersion: 'unassigned' },
+          global: true, projects: [], groups: [], agentProjects: [], agentGroups: [],
+        } }),
+      });
+      const reply = JSON.parse(raw);
+      const entry = reply?.result?.entries?.[0];
+      if (!reply.ok || !entry?.id) throw new Error(reply.error?.message ?? '未收到资料源保存确认');
+      return String(entry.id);
+    }
     const raw = await invoke<string>('save_workspace_source', {
       projectRoot,
       sourceJson: JSON.stringify({
@@ -166,6 +178,14 @@ export const sourcesBridge = {
     }
   },
 
+  async removeGlobalSource({ id, revision }: LibrarySourceEntry) {
+    const raw = await invoke<string>('global_sources', {
+      requestJson: JSON.stringify({ action: 'remove', id, revision, confirmed: true }),
+    });
+    const reply = JSON.parse(raw);
+    if (!reply?.ok) throw new Error(reply?.error?.message ?? '未收到资料源移除确认');
+  },
+
   async removeSource(projectRoot: string, alias: string) {
     if (!isTauri()) throw new Error('请在桌面端移除资料源。');
     const raw = await invoke<string>('remove_workspace_source', { projectRoot, alias });
@@ -173,6 +193,16 @@ export const sourcesBridge = {
     if (!parsed?.ok || !Array.isArray(parsed.result) || parsed.result.some((item: WorkspaceSourceItem) => item.alias === alias)) {
       throw new Error(parsed?.error?.message ?? '未收到资料源移除确认');
     }
+  },
+
+  async inspectGlobalDocument(entry: LibrarySourceEntry, action: 'read' | 'refresh' | 'start' | 'finish' | 'forget') {
+    const raw = await invoke<string>('global_sources', {
+      requestJson: JSON.stringify({ action: 'inspect', id: entry.id, revision: entry.revision,
+        op: action === 'refresh' ? 'read' : action, confirmed: action === 'forget' }),
+    });
+    const response = JSON.parse(raw);
+    if (!response.ok || typeof response.result?.compactText !== 'string') throw new Error(response.error?.message ?? '未收到文档读取结果');
+    return response.result as { compactText: string };
   },
 
   async inspectDocument(

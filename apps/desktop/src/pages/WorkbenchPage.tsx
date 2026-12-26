@@ -1,3 +1,4 @@
+import { pluginDirectory } from '@/lib/pluginDirectories';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -19,26 +20,28 @@ import { computePluginRoi } from '@/lib/gateAudit';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function WorkbenchPage() {
-  const { todos, plugins, projectRoot, workspaceName, refreshTodos, refreshPlugins } = useAppStore();
+  const { todos, plugins, directories, refreshTodos, refreshPlugins } = useAppStore();
   const [composeOpen, setComposeOpen] = useState(false);
+  const roots = useMemo(() => [...new Set(Object.values(directories).filter(Boolean))], [directories]);
   const [events, setEvents] = useState<TelemetryEventItem[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const loadUsage = useCallback(async () => {
-    if (!projectRoot) {
+    if (!roots.length) {
       setEvents([]);
       return;
     }
     setLoadingEvents(true);
     try {
-      const [live, hist] = await Promise.allSettled([
-        monitorBridge.queryTelemetry(projectRoot),
-        monitorBridge.dbQueryTelemetryHistory(projectRoot, 500),
-      ]);
+      const batches = await Promise.allSettled(roots.flatMap(root => [
+        monitorBridge.queryTelemetry(root).then(report => report.events ?? []),
+        monitorBridge.dbQueryTelemetryHistory(root, 500),
+      ]));
       const byId = new Map<string, TelemetryEventItem>();
-      if (hist.status === 'fulfilled') for (const e of hist.value) if (e?.id) byId.set(e.id, e);
-      if (live.status === 'fulfilled') for (const e of live.value.events ?? []) if (e?.id) byId.set(e.id, e);
+      for (const batch of batches) {
+        if (batch.status === 'fulfilled') for (const event of batch.value) if (event.id) byId.set(event.id, event);
+      }
       const merged = Array.from(byId.values()).sort(
         (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0),
       );
@@ -46,15 +49,14 @@ export function WorkbenchPage() {
     } finally {
       setLoadingEvents(false);
     }
-  }, [projectRoot]);
+  }, [roots]);
 
   useEffect(() => {
     void loadUsage();
   }, [loadUsage]);
 
   const handleCreateTodo = async (draft: TodoDraft) => {
-    if (!projectRoot) throw new Error('请先选择工作区');
-    await bridge.createTodo(projectRoot, {
+    await bridge.createTodo({
       creationKey: draft.creationKey,
       title: draft.title,
       note: draft.note,
@@ -67,9 +69,8 @@ export function WorkbenchPage() {
   };
 
   const handleToggleTodo = async (id: string, done: boolean, revision?: number) => {
-    if (!projectRoot) return;
     try {
-      await bridge.toggleTodoStatus(projectRoot, id, !done, revision);
+      await bridge.toggleTodoStatus(id, !done, revision);
       await refreshTodos();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -77,10 +78,10 @@ export function WorkbenchPage() {
   };
 
   const handleDisablePlugin = async (id: string, name: string) => {
-    if (!projectRoot || togglingId) return;
+    if (togglingId) return;
     setTogglingId(id);
     try {
-      await pluginsBridge.setEnabled(projectRoot, id, false);
+      await pluginsBridge.setEnabled(pluginDirectory(directories, id), id, false);
       toast.success(`已关闭插件「${name}」（随时可在插件市场重新开启）`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -114,18 +115,11 @@ export function WorkbenchPage() {
         <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-[var(--neon-soft)] blur-2xl" />
         <div className="relative flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--neon-border)] bg-[var(--neon-soft)] px-2.5 py-0.5 font-mono text-[10px] font-medium text-[var(--ok-fg)]">
-              ACTIVE WORKSPACE
-            </div>
-            <h1 className="mt-2 text-xl font-semibold tracking-tight">
-              {workspaceName || 'QuiAI Loom 工作台'}
-            </h1>
-            <p className="mt-0.5 font-mono text-[11px] text-[var(--fg-muted)]">
-              {projectRoot || '请在左侧选择或添加本地工作区目录'}
-            </p>
+            <h1 className="text-xl font-semibold tracking-tight">工作台</h1>
+            <p className="mt-1 text-xs text-[var(--fg-muted)]">{enabledPlugins.length} 个插件已启用</p>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="primary" size="sm" disabled={!projectRoot} onClick={() => setComposeOpen(true)}>
+            <Button variant="primary" size="sm" onClick={() => setComposeOpen(true)}>
               <Plus className="h-3.5 w-3.5" />
               新建待办
             </Button>
@@ -133,12 +127,8 @@ export function WorkbenchPage() {
         </div>
       </header>
 
-      {!projectRoot && (
-        <StateBanner kind="empty" message="请先在左侧选择工作区，即可查看每个插件的真实产出与调用频率。" />
-      )}
-
       {/* Section 1: Per-Plugin Real Value, Work Done & 1-Click Disable for Idle Plugins */}
-      {projectRoot && (
+      {roots.length > 0 && (
         <Card className="space-y-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -160,7 +150,7 @@ export function WorkbenchPage() {
           </div>
 
           {pluginStats.length === 0 ? (
-            <StateBanner kind="empty" message="当前工作区暂无已启用插件" />
+            <StateBanner kind="empty" message="暂无已启用插件" />
           ) : (
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
               {pluginStats.map(({ plugin, calls14d, keywordHits14d, pct, relativeAge, topActions, tier }) => {
@@ -244,7 +234,7 @@ export function WorkbenchPage() {
       )}
 
       {/* Section 2: Recent Caller & Plugin Activity Feed */}
-      <PluginUsagePanel compact />
+      {roots.length > 0 && <PluginUsagePanel compact mergedEvents={events} loading={loadingEvents} load={loadUsage} />}
 
       {/* Section 3: Pending Todos Quick View */}
       <Card className="space-y-3 p-4">

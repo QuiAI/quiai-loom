@@ -60,7 +60,7 @@ function errText(err: unknown): string {
 }
 
 export function SentryPage() {
-  const { projectRoot, refreshTodos } = useAppStore();
+  const { refreshTodos } = useAppStore();
   const [settings, setSettings] = useState<AsyncState<SentrySettings>>({ status: 'idle' });
   const [status, setStatus] = useState('unresolved');
   const [period, setPeriod] = useState('7d');
@@ -161,10 +161,6 @@ export function SentryPage() {
   };
 
   const addIssueToTodo = async (issue: SentryIssue) => {
-    if (!projectRoot) {
-      toast.error('请先选择工作区后再转待办');
-      return;
-    }
     try {
       const cached = summaries[issue.id];
       const summary = cached?.status === 'ready' ? cached.data : await loadSummary(issue.id);
@@ -178,7 +174,7 @@ export function SentryPage() {
       ]
         .filter(Boolean)
         .join('\n');
-      await bridge.createTodo(projectRoot, {
+      await bridge.createTodo({
         creationKey,
         title: issue.title.trim().slice(0, 200) || `Sentry #${issue.id}`,
         note,

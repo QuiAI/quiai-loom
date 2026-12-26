@@ -83,6 +83,7 @@ export interface IpcResponse<R = unknown> {
 }
 
 export interface DaemonHealthResult {
+  todoScope?: 'global';
   scope?: 'project' | 'global';
   ipcMethods?: IpcMethod[];
   lanhuCatalogActions?: string[];

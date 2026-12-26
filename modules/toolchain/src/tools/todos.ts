@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
+import { importLegacyTodos } from './todo-import.js';
 import path from 'node:path';
-import { ShadowWorkspace, isGlobalServiceRoot } from '../workspace/shadow-workspace.js';
+import { ShadowWorkspace, globalServiceRoot, isGlobalServiceRoot } from '../workspace/shadow-workspace.js';
 import { projectContext, saveDocument } from '../../runtime/operation-history.mjs';
 
 export type TodoPriority = 'high' | 'normal';
@@ -25,11 +25,12 @@ export interface TodoAttachmentInput {
 }
 
 /**
- * 工作区人类待办实体（区别于 AI 模糊记忆，是因 Harness 调度正忙而暂存的显式任务）
- * 严格存放在 ~/.cache/shadow-toolchain/<project-hash>/todos.json，
+ * 全局人类待办实体（区别于 AI 模糊记忆，是因 Harness 调度正忙而暂存的显式任务）
+ * 严格存放在 ~/.cache/shadow-toolchain/<global-service-hash>/todos.json，
  * 粘贴的截图/图片按 SHA-256 去重存入同目录 assets-pool/，100% 零侵入宿主仓库。
  */
 export interface WorkspaceTodo {
+  legacyProjectHash?: string;
   id: string;
   revision?: number; // Existing v0.2.0 records start at revision zero.
   title: string;
@@ -48,52 +49,23 @@ interface CreateReceipt {
   todoId: string;
 }
 
-interface TodoStoreFile {
+export interface TodoStoreFile {
+  importedQueues?: string[];
   creates?: CreateReceipt[];
   nextSeq: number;
   items: WorkspaceTodo[];
 }
 
-function normalizeFsPath(p: string): string {
-  const resolved = path.resolve(p);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-}
-
-/**
- * 若当前目录属于某个多文件夹工作区（~/.config/quiteer-loom/workspaces.json），
- * 则统一映射到该工作区的主目录（path）存储待办，实现同一项目多子仓共享待办队列。
- */
 export function resolveTodoWorkspace(workspace: ShadowWorkspace): ShadowWorkspace {
-  if (isGlobalServiceRoot(workspace.paths.projectRoot)) return workspace;
-  try {
-    const regPath = path.join(os.homedir(), '.config', 'quiteer-loom', 'workspaces.json');
-    if (!fs.existsSync(regPath)) return workspace;
-    const raw = JSON.parse(fs.readFileSync(regPath, 'utf8')) as Array<{
-      path?: string;
-      folders?: string[];
-    }>;
-    if (!Array.isArray(raw)) throw new Error('工作区配置格式无效。');
-    const target = normalizeFsPath(workspace.paths.projectRoot);
-    for (const ws of raw) {
-      if (!ws?.path) continue;
-      const allFolders = Array.isArray(ws.folders) && ws.folders.length > 0 ? ws.folders : [ws.path];
-      if (allFolders.some((f) => typeof f === 'string' && normalizeFsPath(f) === target)) {
-        if (normalizeFsPath(ws.path) === target) return workspace;
-        return new ShadowWorkspace(ws.path, path.dirname(workspace.paths.rootDir));
-      }
-    }
-  } catch (cause) {
-    throw new Error('读取工作区配置失败，无法确定待办所属项目。', { cause });
-  }
-  return workspace;
+  return isGlobalServiceRoot(workspace.paths.projectRoot)
+    ? workspace
+    : new ShadowWorkspace(globalServiceRoot(), path.dirname(workspace.paths.rootDir));
 }
 
-function todosFilePath(workspace: ShadowWorkspace): string {
-  return path.join(resolveTodoWorkspace(workspace).paths.rootDir, 'todos.json');
-}
-
-function assetsPoolDir(workspace: ShadowWorkspace): string {
-  return path.join(resolveTodoWorkspace(workspace).paths.rootDir, 'assets-pool');
+function readTodoStore(workspace: ShadowWorkspace): TodoStoreFile {
+  const global = resolveTodoWorkspace(workspace);
+  importLegacyTodos(global, readTodoFile);
+  return readTodoFile(path.join(global.paths.rootDir, 'todos.json'));
 }
 
 function extFromMime(mimeType: string): string {
@@ -132,8 +104,7 @@ function maxTodoSeq(items: WorkspaceTodo[]): number {
  * 读取待办存储（兼容旧版纯数组 todos.json 与新版 { nextSeq, items } 格式），
  * 保证 nextSeq 单调递增、删除任务后永不回收旧编号。
  */
-function readTodoStore(workspace: ShadowWorkspace): TodoStoreFile {
-  const file = todosFilePath(workspace);
+function readTodoFile(file: string): TodoStoreFile {
   let raw: string;
   try {
     raw = fs.readFileSync(file, 'utf8');
@@ -160,9 +131,17 @@ function readTodoStore(workspace: ShadowWorkspace): TodoStoreFile {
       typeof r.todoId !== 'string' || !/^T-\d+$/.test(r.todoId)))) {
       throw new Error('待办提交记录无效');
     }
-    return { nextSeq, items, creates };
+    if (new Set(items.map(item => item.id)).size !== items.length ||
+        items.some(item => item.attachments != null && (!Array.isArray(item.attachments) ||
+          item.attachments.some((a: TodoAttachment) => !a || typeof a.id !== 'string')))) {
+      throw new Error('待办编号重复或附件格式无效');
+    }
+    const importedQueues = parsed.importedQueues;
+    if (importedQueues !== undefined && (!Array.isArray(importedQueues) ||
+        importedQueues.some(id => !/^[a-f0-9]{16}$/.test(id)))) throw new Error('待办迁移记录无效');
+    return { nextSeq, items, creates, importedQueues };
   } catch (error) {
-    throw new Error(`无法读取待办存储 ${file}，请恢复文件后重试。原文件已保留。(${String(error)})`);
+    throw new Error(`无法读取待办存储 ${file}，请恢复文件后重试。原文件已保留。(${String(error)})`, { cause: error });
   }
 }
 
@@ -181,8 +160,7 @@ function materializeTodoAttachments(
   inputs?: TodoAttachmentInput[],
 ): TodoAttachment[] {
   if (!inputs || inputs.length === 0) return [];
-  workspace.ensureInitialized();
-  const poolDir = assetsPoolDir(workspace);
+  const poolDir = path.join(resolveTodoWorkspace(workspace).paths.rootDir, 'assets-pool');
   fs.mkdirSync(poolDir, { recursive: true });
 
   const results: TodoAttachment[] = [];
@@ -351,10 +329,10 @@ export function deleteWorkspaceTodo(workspace: ShadowWorkspace, id: string): Wor
 
 export function formatTodosCompact(todos: WorkspaceTodo[]): string {
   if (todos.length === 0) {
-    return '[Workspace Todos: 0 items]';
+    return '[Global Todos: 0 items]';
   }
   const pendingCount = todos.filter((t) => t.status !== 'done').length;
-  const lines = [`[Workspace Todos: ${pendingCount} pending / ${todos.length} total]`];
+  const lines = [`[Global Todos: ${pendingCount} pending / ${todos.length} total]`];
   for (const t of todos) {
     const icon = t.status === 'done' ? 'x' : t.status === 'in-progress' ? '~' : ' ';
     const prio = t.priority === 'high' ? ' [P1]' : '';

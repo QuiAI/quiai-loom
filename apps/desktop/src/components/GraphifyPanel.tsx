@@ -59,7 +59,7 @@ export function GraphifyPanel({ projectRoot }: { projectRoot: string }) {
           <div>{result.nodes} 个节点 · {result.edges} 条关系 · {new Date(result.builtAt).toLocaleString()}</div>
           {result.diagnostics?.map((line, i) => <div key={i} className="break-all text-[var(--fg-muted)]">{line}</div>)}
         </div>
-      ) : <StateBanner kind="empty" message="当前工作区还没有图谱，请先构建图谱。" />)}
+      ) : <StateBanner kind="empty" message="当前项目目录还没有图谱，请先构建图谱。" />)}
     </Card>
   );
 }

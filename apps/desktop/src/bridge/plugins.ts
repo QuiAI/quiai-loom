@@ -29,6 +29,8 @@ export interface MarketplacePlugin {
   description?: string;
   enabled: boolean;
   recommended: boolean;
+  scope?: 'global' | 'project';
+  directoryError?: string;
   runtimeMode?: string;
   status?: string;
   circuitOpen?: boolean;
@@ -102,6 +104,7 @@ export const pluginsBridge = {
             description: typeof m.description === 'string' ? m.description : undefined,
             enabled: st.status !== 'disabled' && (r.enabled ?? true) === true,
             recommended: Boolean(r.recommended ?? false),
+            scope: m.scope === 'global' ? 'global' : 'project',
             runtimeMode: typeof m.runtimeMode === 'string' ? m.runtimeMode : undefined,
             circuitOpen: r.circuitOpen === true || st.status === 'circuit_open',
             doctorStatus: (r.doctor as PluginDoctorResult | null)?.status,

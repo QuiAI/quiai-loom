@@ -336,31 +336,42 @@ fn workspaces_registry_path() -> PathBuf {
         .join("workspaces.json")
 }
 
-/// 调起系统原生文件夹选择器，读取用户选中的工作区目录（不侵入宿主仓库）
+// Windows PowerShell 的 Write-Output 使用本机代码页。直接写 UTF-8 字节，不依赖控制台编码。
+#[cfg(windows)]
+const WRITE_SELECTED_PATH: &str = r#"
+    $bytes = [Text.Encoding]::UTF8.GetBytes($f.SelectedPath)
+    [Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)
+"#;
+
+/// 调起系统原生文件夹选择器，读取用户选中的插件目录（不侵入宿主仓库）
 pub fn pick_workspace_directory(initial_dir: Option<&str>) -> Result<String, String> {
     let _ = initial_dir;
     #[cfg(target_os = "macos")]
     let output = Command::new("osascript")
         .args([
             "-e",
-            "POSIX path of (choose folder with prompt \"选择 QuiAI Loom 托管工作区目录\")",
+            "POSIX path of (choose folder with prompt \"选择 QuiAI Loom 插件目录\")",
         ])
         .output()
         .map_err(|e| format!("无法打开 macOS 目录选择器: {}", e))?;
 
     #[cfg(target_os = "windows")]
     let output = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = '选择 QuiAI Loom 托管工作区目录'; if ($f.ShowDialog() -eq 'OK') { Write-Output $f.SelectedPath }",
-        ])
+        .args(["-NoProfile", "-Command"])
+        .arg(format!(
+            r#"
+            Add-Type -AssemblyName System.Windows.Forms
+            $f = New-Object System.Windows.Forms.FolderBrowserDialog
+            $f.Description = '选择 QuiAI Loom 插件目录'
+            if ($f.ShowDialog() -eq 'OK') {{ {WRITE_SELECTED_PATH} }}
+            "#
+        ))
         .output()
         .map_err(|e| format!("无法打开 Windows 目录选择器: {}", e))?;
 
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     let output = Command::new("zenity")
-        .args(["--file-selection", "--directory", "--title=选择工作区目录"])
+        .args(["--file-selection", "--directory", "--title=选择插件目录"])
         .arg(format!(
             "--filename={}/",
             initial_dir
@@ -372,7 +383,6 @@ pub fn pick_workspace_directory(initial_dir: Option<&str>) -> Result<String, Str
         .output()
         .map_err(|e| format!("无法打开目录选择器: {}", e))?;
 
-    let raw = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr);
         if output.status.code() == Some(1)
@@ -386,6 +396,8 @@ pub fn pick_workspace_directory(initial_dir: Option<&str>) -> Result<String, Str
             detail.trim()
         ));
     }
+    let raw = std::str::from_utf8(&output.stdout)
+        .map_err(|_| "目录选择器返回的路径不是有效的 UTF-8".to_string())?;
     let chosen = raw.trim_end_matches(['\r', '\n']);
     if chosen.is_empty() {
         return Ok(r#"{"cancelled":true}"#.to_string());
@@ -679,6 +691,34 @@ pub fn logout_feishu_session() -> Result<String, String> {
 #[cfg(test)]
 mod workspace_tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_picker_writes_utf8_even_with_legacy_console_encoding() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("示例 项目 🦦");
+        fs::create_dir(&dir).unwrap();
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-Command"])
+            .arg(format!(
+                r#"
+                [Console]::OutputEncoding = [Text.Encoding]::ASCII
+                $f = @{{ SelectedPath = $env:LOOM_TEST_DIRECTORY }}
+                {WRITE_SELECTED_PATH}
+                "#
+            ))
+            .env("LOOM_TEST_DIRECTORY", &dir)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let path = std::str::from_utf8(&output.stdout).unwrap();
+        assert_eq!(path, dir.to_str().unwrap());
+        assert!(validate_workspace_directory(path).is_ok());
+    }
 
     #[test]
     fn plain_js_preflight_and_full_directory_path() {

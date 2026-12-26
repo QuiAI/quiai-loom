@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Database, FolderGit2, FolderPlus, RefreshCw, ShieldCheck, SlidersHorizontal, XCircle } from 'lucide-react';
+import { CheckCircle2, Database, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { monitorBridge, type DbStats, type StartupSelfCheckResult } from '@/bridge/monitor';
 import { DesktopUpdaterCard } from '@/components/DesktopUpdaterCard';
-import { WorkspaceManagerDialog } from '@/components/WorkspaceManagerDialog';
 import { Badge, Button, Card } from '@/components/ui/primitives';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function SettingsPage() {
-  const { theme, toggleTheme, workspaces, workspaceName, addWorkspace } = useAppStore();
-  const [wsManagerOpen, setWsManagerOpen] = useState(false);
+  const { theme, toggleTheme } = useAppStore();
   const [selfCheck, setSelfCheck] = useState<StartupSelfCheckResult | null>(null);
   const [stats, setStats] = useState<DbStats | null>(null);
   const [settings, setSettings] = useState<Record<string, string>>({});
@@ -119,42 +117,6 @@ export function SettingsPage() {
         )}
       </Card>
 
-      <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <FolderGit2 className="h-4 w-4 text-[var(--neon)]" />
-            工作区与多仓注册表
-            <Badge tone="neutral">{workspaces.length} 个工作区</Badge>
-          </div>
-          <p className="text-xs text-[var(--fg-muted)]">
-            {workspaceName ? `当前工作区：${workspaceName}` : '尚未选择工作区'} · 支持增删、重命名及多仓成员目录挂载
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={async () => {
-              try {
-                const added = await addWorkspace();
-                if (added) toast.success(`已切换工作区：${added.name}`);
-              } catch (err) {
-                toast.error(err instanceof Error ? err.message : String(err));
-              }
-            }}
-          >
-            <FolderPlus className="h-3.5 w-3.5" />
-            添加工作区
-          </Button>
-          <Button variant="primary" size="sm" onClick={() => setWsManagerOpen(true)}>
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            管理工作区
-          </Button>
-        </div>
-      </Card>
-
-      <WorkspaceManagerDialog open={wsManagerOpen} onOpenChange={setWsManagerOpen} />
-
       {stats && (
         <Card className="space-y-2 p-4">
           <div className="flex items-center gap-2 text-sm font-semibold">
@@ -164,7 +126,6 @@ export function SettingsPage() {
           <div className="truncate font-mono text-[11px] text-[var(--fg-muted)]">{stats.path}</div>
           <div className="flex flex-wrap gap-2 text-xs">
             <Badge tone="neutral">大小 {(stats.sizeBytes / 1024).toFixed(1)} KB</Badge>
-            <Badge tone="neutral">工作区 {stats.workspacesCount}</Badge>
             <Badge tone="neutral">待办 {stats.todosCount}</Badge>
             <Badge tone="neutral">遥测 {stats.telemetryCount}</Badge>
             <Badge tone="neutral">日志 {stats.runtimeLogsCount}</Badge>

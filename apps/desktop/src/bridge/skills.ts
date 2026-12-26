@@ -217,7 +217,7 @@ export const skillsBridge = {
 
   async install(projectRoot: string, item: CuratedSkillEntry, scope: SkillScope) {
     if (scope === 'project' && !projectRoot) {
-      throw new Error('请先选择工作区后再安装项目级技能。');
+      throw new Error('请先在 AI 接管插件详情页配置目录后再安装项目级技能。');
     }
     ensureDesktop();
     const raw = await invoke<string>('install_curated_skill', {

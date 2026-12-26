@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Camera, GitBranch, Network, RefreshCw, Search, Skull } from 'lucide-react';
 import { toast } from 'sonner';
@@ -16,10 +17,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { useAppStore } from '@/stores/useAppStore';
+import { usePluginDirectory } from '@/stores/useAppStore';
 
 export function DevOpsPage() {
-  const { projectRoot } = useAppStore();
+  const projectRoot = usePluginDirectory('git-safety');
   const [ports, setPorts] = useState<ListeningPortEntry[]>([]);
   const [worktrees, setWorktrees] = useState<GitWorktreeEntry[]>([]);
   const [snapshots, setSnapshots] = useState<SafetySnapshotEntry[]>([]);
@@ -33,7 +34,7 @@ export function DevOpsPage() {
     setLoading(true);
     try {
       const [pList, wtList, snapList] = await Promise.all([
-        opsBridge.scanListeningPorts(projectRoot || undefined),
+        opsBridge.scanListeningPorts(),
         projectRoot ? opsBridge.listGitWorktrees(projectRoot) : Promise.resolve([]),
         projectRoot ? opsBridge.listSafetySnapshots(projectRoot) : Promise.resolve([]),
       ]);
@@ -72,7 +73,7 @@ export function DevOpsPage() {
     const entry = confirmKill;
     setBusy(`kill:${entry.pid}`);
     try {
-      await opsBridge.killProcess(entry.pid, projectRoot || undefined);
+      await opsBridge.killProcess(entry.pid);
       toast.success(`已结束 PID ${entry.pid}`);
       setConfirmKill(null);
       await loadAll();
@@ -85,7 +86,7 @@ export function DevOpsPage() {
 
   const handleCreateSnapshot = async () => {
     if (!projectRoot) {
-      toast.error('请先选择工作区');
+      toast.error('请先在插件详情页配置目录');
       return;
     }
     const label = snapshotLabel.trim() || `manual-${new Date().toISOString().slice(0, 16)}`;
@@ -181,7 +182,7 @@ export function DevOpsPage() {
             Git Worktree ({worktrees.length})
           </div>
           {!projectRoot ? (
-            <p className="text-xs text-[var(--fg-muted)]">选择工作区后查看 Worktree。</p>
+            <p className="text-xs text-[var(--fg-muted)]">请在<Link to="/tools/git-safety" className="underline"> Git 安全插件详情 </Link>配置目录后查看 Worktree。</p>
           ) : worktrees.length === 0 ? (
             <p className="text-xs text-[var(--fg-muted)]">当前仓库无额外 Worktree。</p>
           ) : (

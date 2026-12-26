@@ -9,6 +9,7 @@ export function beginOperation(ctx: HistoryContext, action: string, target: stri
 export function asHistoryCaller<T>(caller: string, run: () => T): T;
 export function traceOperation<T>(ctx: HistoryContext, action: string, target: string, run: () => T | Promise<T>): Promise<T>;
 export function readDocument(ctx: HistoryContext, kind: DocumentKind): unknown;
+export function migrateTodoDocument(ctx: HistoryContext, migrate: (file: string) => object | undefined): void;
 export function saveDocument<T>(ctx: HistoryContext, kind: DocumentKind, before: unknown, after: T, action: string, target?: string): T;
 export function atomicJson(file: string, data: unknown): void;
 export function retainArchive(ctx: HistoryContext, taskId: string, version: { version: number }): void;

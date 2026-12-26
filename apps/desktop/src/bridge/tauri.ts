@@ -7,7 +7,6 @@ import type {
   PluginItem,
   PortItem,
   TodoAttachmentItem,
-  TodoGroup,
   TodoItem,
   WorktreeItem,
 } from './types';
@@ -42,7 +41,7 @@ async function invokeResult(command: string, args: Record<string, unknown>): Pro
 }
 
 function requireProject(root: string): void {
-  if (!root) throw new Error('请先选择工作区。');
+  if (!root) throw new Error('请先在插件详情中配置目录。');
 }
 
 async function invokeListResult(command: string, args: Record<string, unknown>): Promise<unknown[]> {
@@ -138,9 +137,9 @@ export const bridge = {
     }
   },
 
-  async queryTodos(projectRoot: string): Promise<AsyncState<TodoItem[]>> {
+  async queryTodos(): Promise<AsyncState<TodoItem[]>> {
     try {
-      const raw = await invokeResult('query_todos', { projectRoot });
+      const raw = await invokeResult('query_todos', {});
       const list = unwrapArray(raw, ['todos']);
       if (!list) return { status: 'error', error: '待办返回结构无效' };
       if (list.length === 0) return { status: 'empty', message: '当前待办队列为空' };
@@ -154,7 +153,6 @@ export const bridge = {
   },
 
   async createTodo(
-    projectRoot: string,
     payload: {
       creationKey: string;
       title: string;
@@ -164,33 +162,13 @@ export const bridge = {
       priority: 'high' | 'normal';
     },
   ): Promise<void> {
-    requireProject(projectRoot);
     const { attachments, ...rest } = payload;
     const attachmentsJson = attachments && attachments.length > 0 ? JSON.stringify(attachments) : null;
-    const result = await invokeResult('create_todo', { projectRoot, ...rest, attachmentsJson });
+    const result = await invokeResult('create_todo', { ...rest, attachmentsJson });
     requiredString(result.id, '待办创建确认');
   },
 
-  async queryAllTodos(): Promise<{ groups: TodoGroup[]; error?: string }> {
-    const result = await invokeResult('query_all_todos', {});
-    if (!Array.isArray(result.groups)) throw new Error('跨工作区待办返回结构无效');
-    const groups: TodoGroup[] = result.groups.map((raw) => {
-      const g = record(raw);
-      if (!g || !Array.isArray(g.todos)) throw new Error('工作区待办返回结构无效');
-      return {
-        projectRoot: typeof g.projectRoot === 'string' ? g.projectRoot : '',
-        workspace: typeof g.workspace === 'string' ? g.workspace : '未命名工作区',
-        todos: g.todos.map(mapTodoItem),
-        error: typeof g.error === 'string' ? g.error : undefined,
-      };
-    });
-    const errors = groups.filter(g => g.error).map(g => `${g.workspace}：${g.error}`);
-    if (typeof result.error === 'string' && result.error) errors.unshift(result.error);
-    return { groups, error: errors.join('；') || (result.incomplete ? '部分工作区待办未能读取' : undefined) };
-  },
-
   async editTodo(
-    projectRoot: string,
     payload: {
       id: string;
       expectedRevision?: number;
@@ -202,13 +180,11 @@ export const bridge = {
       priority: 'high' | 'normal';
     },
   ): Promise<void> {
-    requireProject(projectRoot);
     const { attachments, keepAttachmentIds, ...rest } = payload;
     const attachmentsJson = attachments && attachments.length > 0 ? JSON.stringify(attachments) : null;
     const keepAttachmentIdsJson =
       keepAttachmentIds !== undefined ? JSON.stringify(keepAttachmentIds) : null;
     const result = await invokeResult('edit_todo', {
-      projectRoot,
       ...rest,
       attachmentsJson,
       keepAttachmentIdsJson,
@@ -217,17 +193,15 @@ export const bridge = {
   },
 
 
-  async toggleTodoStatus(projectRoot: string, id: string, done: boolean, revision?: number): Promise<void> {
-    requireProject(projectRoot);
+  async toggleTodoStatus(id: string, done: boolean, revision?: number): Promise<void> {
     if (revision === undefined) throw new Error('请刷新待办，取得当前修订号后再试。');
     const status = done ? 'done' : 'pending';
-    const result = await invokeResult('edit_todo', { projectRoot, id, expectedRevision: revision, status });
+    const result = await invokeResult('edit_todo', { id, expectedRevision: revision, status });
     if (result.id !== id || result.status !== status) throw new Error('未收到待办更新确认。');
   },
 
-  async removeTodo(projectRoot: string, id: string): Promise<void> {
-    requireProject(projectRoot);
-    const list = await invokeListResult('remove_todo', { projectRoot, id });
+  async removeTodo(id: string): Promise<void> {
+    const list = await invokeListResult('remove_todo', { id });
     if (list.some(item => record(item)?.id === id)) throw new Error('未收到待办移除确认。');
   },
 
@@ -235,7 +209,7 @@ export const bridge = {
     try {
       const res = await invokeResult('query_sources', { projectRoot });
       if (!Array.isArray(res.sources)) throw new Error('资料源返回结构无效');
-      if (!res.sources.length) return { status: 'empty', message: '尚未登记工作区资料源' };
+      if (!res.sources.length) return { status: 'empty', message: '尚未登记项目目录资料源' };
       return { status: 'ready', data: res.sources.map((row: unknown) => {
         const item = record(row);
         return {
@@ -377,6 +351,11 @@ export const bridge = {
     } catch (err) {
       return { status: 'error', error: errText(err) };
     }
+  },
+
+  async validateDirectory(path: string): Promise<string> {
+    const result = record(await invokeJson('validate_workspace_directory', { path }));
+    return requiredString(result?.path, '目录校验');
   },
 
   async pickWorkspaceDirectory(initialDir?: string): Promise<string | null> {

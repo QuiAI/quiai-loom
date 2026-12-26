@@ -1,3 +1,4 @@
+import { pluginDirectory } from '@/lib/pluginDirectories';
 import type { PluginDoctorCheck } from '@quiai/loom-protocol';
 import { Download, Loader2, RotateCcw } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -17,11 +18,11 @@ function installation(id: string, failed: readonly PluginDoctorCheck[]) {
   if (id === 'quiteer-plugin-feishu-tables' && failed.some(c => c.key === 'lark-cli')) return '飞书 CLI';
 }
 
-export function MarketDependencies({ root, entries }: { root: string; entries: Entry[] }) {
+export function MarketDependencies({ entries }: { entries: Entry[] }) {
   const health = usePluginHealth();
   const jobs = useRuntimeJobs();
   const [resources, setResources] = useState<Resource[]>();
-  const enabled = entries.filter(p => p.enabled && health.root === root);
+  const enabled = entries.filter(p => p.enabled);
   const pending = enabled.filter(p => health.byId[p.id]?.pending).length;
   const issues = enabled.flatMap(p => {
     const state: Health = health.byId[p.id] ?? {};
@@ -52,6 +53,7 @@ export function MarketDependencies({ root, entries }: { root: string; entries: E
       </div>
       <div className="divide-y divide-[var(--border)]">
         {issues.map(({ id, name, engineName, state, failed, tripped, job, tool }) => {
+          const root = pluginDirectory(health.roots, id);
           const title = engineName ?? name;
           const managed = !!runtimeComponents[id];
           const unsupported = tool && managed && resources && !resources.some(r => r.id === id && r.available);

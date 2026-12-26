@@ -4,10 +4,10 @@ import { toast } from 'sonner';
 import { harnessBridge, type DetectedAgent } from '@/bridge/harness';
 import type { AsyncState } from '@/bridge/types';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
-import { useAppStore } from '@/stores/useAppStore';
+import { usePluginDirectory, useAppStore } from '@/stores/useAppStore';
 
 export function HarnessPanel() {
-  const { projectRoot } = useAppStore();
+  const projectRoot = usePluginDirectory('ai-harness');
   const [agents, setAgents] = useState<AsyncState<DetectedAgent[]>>({ status: 'idle' });
   const [rules, setRules] = useState<AsyncState<string>>({ status: 'idle' });
   const [preflight, setPreflight] = useState<AsyncState<unknown>>({ status: 'idle' });
@@ -38,13 +38,13 @@ export function HarnessPanel() {
   const handleSync = async () => {
     if (!projectRoot || syncing.current) return;
     if (!window.confirm(`同步 ${projectRoot} 的 AI Harness 接入？这会更新 Loom 托管的客户端配置。`)) return;
-    if (useAppStore.getState().projectRoot !== projectRoot) return;
+    if (useAppStore.getState().directories['ai-harness'] !== projectRoot) return;
     syncing.current = true;
     setSyncBusy(true);
     try {
       await harnessBridge.syncHarness(projectRoot);
       toast.success('已同步 AI Harness 接入配置');
-      if (useAppStore.getState().projectRoot === projectRoot) await load();
+      if (useAppStore.getState().directories['ai-harness'] === projectRoot) await load();
     } catch (err) {
       toast.error(`同步失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -128,7 +128,7 @@ export function HarnessPanel() {
 
       <Card className="flex flex-col gap-2">
         <h2 className="text-sm font-medium">AI 客户端全局规则</h2>
-        {rules.status === 'loading' && <StateBanner kind="loading" message="读取工作区规则..." />}
+        {rules.status === 'loading' && <StateBanner kind="loading" message="读取项目规则..." />}
         {rules.status === 'empty' && <StateBanner kind="empty" message={rules.message ?? '无规则文件'} />}
         {rules.status === 'error' && <StateBanner kind="error" message={`读取规则失败：${rules.error}`} />}
         {rules.status === 'ready' && (

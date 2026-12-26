@@ -37,7 +37,7 @@ import { useAppStore } from '@/stores/useAppStore';
 type StatusTab = 'open' | 'completed';
 
 export function FeishuTasksPanel() {
-  const { projectRoot, refreshTodos } = useAppStore();
+  const { refreshTodos } = useAppStore();
   const [tasks, setTasks] = useState<FeishuTaskSummary[]>([]);
   const [tasklists, setTasklists] = useState<Array<{ guid: string; name: string }>>([]);
   const [selectedList, setSelectedList] = useState('');
@@ -161,10 +161,6 @@ export function FeishuTasksPanel() {
   };
 
   const handleImportTodo = async (task: FeishuTaskSummary) => {
-    if (!projectRoot) {
-      toast.error('请先选择工作区再导入待办');
-      return;
-    }
     try {
       const detail = detailsMap[task.guid];
       const parts = [
@@ -174,7 +170,7 @@ export function FeishuTasksPanel() {
         detail?.url || task.url ? `\n${detail?.url || task.url}` : '',
       ].filter(Boolean);
       const note = parts.join('\n');
-      await bridge.createTodo(projectRoot, {
+      await bridge.createTodo({
         creationKey: await stableTodoCreationKey(`feishu-task:${task.guid}`),
         title: task.summary,
         note,

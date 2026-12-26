@@ -1,3 +1,4 @@
+import { pluginDirectory } from '@/lib/pluginDirectories';
 import type { PluginDoctorCheck } from '@quiai/loom-protocol';
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
@@ -62,8 +63,8 @@ export async function installRuntime(id: string, onInstalled?: () => Promise<voi
     // The installer outlives its page. Recheck the current workspace even if
     // the user has already returned to the market or selected another project.
     const current = usePluginHealth.getState();
-    if (current.byId[id] && (!onInstalled || current.root !== root)) {
-      await recheckPlugin(current.root, id);
+    if (current.byId[id] && (!onInstalled || pluginDirectory(current.roots, id) !== root)) {
+      await recheckPlugin(pluginDirectory(current.roots, id), id);
     }
     useRuntimeJobs.setState({ [id]: { revision: job.revision + 1 } });
   } catch (error) {
@@ -95,7 +96,7 @@ export function PluginRuntimeSetup({ id, checking, onInstalled }: { id: string; 
           <Button variant="outline" size="sm" onClick={() => void pluginsBridge.resources('cancel', id)
             .catch(error => setCancelError(message(error)))}>取消安装</Button>
         ) : !unavailable && (
-          <Button size="sm" disabled={checking} onClick={() => { setCancelError(''); void installRuntime(id, onInstalled, usePluginHealth.getState().root); }}>
+          <Button size="sm" disabled={checking} onClick={() => { setCancelError(''); void installRuntime(id, onInstalled, pluginDirectory(usePluginHealth.getState().roots, id)); }}>
             <Download className="h-3.5 w-3.5" />
             {job.error ? '重试安装' : job.revision ? '重新检查并修复' : '一键安装运行环境'}
           </Button>
@@ -103,7 +104,7 @@ export function PluginRuntimeSetup({ id, checking, onInstalled }: { id: string; 
       </div>
       <p className="text-xs leading-relaxed text-[var(--fg-muted)]">
         将联网安装 {runtimeComponents[id]}。
-        同一用户的工作区共享组件，不修改项目或系统环境。安装后自动重新自检。
+        本机插件共享组件，不修改项目或系统环境。安装后自动重新自检。
       </p>
       {job.progress && <StateBanner kind="loading" message={job.progress} />}
       {(unavailable || job.error || cancelError) && <StateBanner kind="error" message={unavailable || job.error || cancelError} />}

@@ -26,19 +26,19 @@ shadow-check plugin list --project . --json
 | 内核 · 调用记录 | `shadow-check telemetry --strict --json` | `get_telemetry` | 在线，查询工作区统计 |
 | 内核 · 发布清单 | `shadow-check release-notes HEAD~1` | `generate_release_notes` | 在线，读取 Git、已完成待办和归档，输出 Markdown |
 
-## 工作区待办
+## 全局待办
 
-待办属于内核的工作区队列，和个人 AI 记忆、飞书任务分开。以下 CLI 都通过 daemon 访问工作区。
+桌面、CLI 和 MCP 共用本机用户的全局待办，与飞书任务和 AI 记忆分开。CLI 可加 `--global` 启动全局服务。
 
 | 意图 | CLI 示例 | MCP 工具 | 写入范围与例外 |
 | --- | --- | --- | --- |
-| 查看 | `shadow-check todo --strict --json` | `list_todos` | 读工作区待办。MCP 调用失败时可能回读磁盘 |
+| 查看 | `shadow-check todo --strict --json` | `list_todos` | 读全局待办。MCP 调用失败时可能回读磁盘 |
 | 添加 | `shadow-check todo add "核对标题"` | `add_todo` | 添加本地记录 |
 | 编辑 | — | `update_todo` | 修改标题、备注、优先级或状态 |
 | 完成 | `shadow-check todo done <编号>` | `update_todo_status` | 更新本地状态 |
 | 删除 | `shadow-check todo rm <编号>` | `delete_todo` | 删除本地记录，先确认编号 |
 
-MCP 的 `add_todo` 与 `update_todo` 在 `ENOENT` 或 `ECONNREFUSED` 时可以直接写工作区存储。`delete_todo` 和 `update_todo_status` 需要在线。验证接入时先用 `get_daemon_status` 对照项目根目录，参见[让 Agent 读到待办](/guide/ai-agents)。
+MCP 在全局服务未运行时可直接读写全局队列。写入超时后请先读回核对，参见[让 Agent 读到待办](/guide/ai-agents)。
 
 ## Git 安全与旧版名称
 

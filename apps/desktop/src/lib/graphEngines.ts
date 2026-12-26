@@ -7,7 +7,7 @@ export const graphEngines = [
     useCase: '追踪调用与改动影响',
     description: '在桌面或命令行搜索符号，查看上游调用方、下游被调用方和两层影响范围。',
     update: '源码变化后需先增量同步才能继续查询。',
-    requires: 'Git 工作区 · CodeGraph CLI 1.6.7',
+    requires: 'Git 仓库 · CodeGraph CLI 1.6.7',
   },
   {
     id: 'graphify',

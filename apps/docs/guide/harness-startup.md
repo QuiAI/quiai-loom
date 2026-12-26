@@ -1,12 +1,12 @@
 # AI 接入管理 {#启动时自动接入}
 
-`ai-harness` 管理本机 AI 客户端的 MCP 服务和 Hooks。先区分两个开关。**工作区插件**决定这个项目是否允许 Loom 管理接入，**启动时自动接入 AI 工具**决定当前用户是否启用自动同步。两者都开启并选定项目后，受管会话才会提供项目工具。
+`ai-harness` 管理本机 AI 客户端的 MCP 服务和 Hooks。先区分两个开关。**项目插件**决定这个项目是否允许 Loom 管理接入，**启动时自动接入 AI 工具**决定当前用户是否启用自动同步。两者都开启并选定项目后，受管会话才会提供项目工具。
 
-## 连接一个工作区
+## 设置插件目录
 
 「AI 客户端」按客户端管理配置。点「查看配置」核对文件位置，已接入的客户端可选择「断开并恢复原配置」。如果 DeepSeek Harness 要同时打开不同仓库，请先看[固定项目与自动接入的区别](/guide/deepseek)。
 
-1. 在目标仓库打开「插件市场」，在「管理范围」选择目标工作区和仓库，搜索「AI 接入」并确认启用。从插件详情点「打开工具」。
+1. 在「插件市场」打开「AI 接入」，选择项目目录并保存。确认插件已启用，进入「AI 接管与规则」。
 2. 查看「AI 客户端」卡片。尚未检测到客户端时，先启动一次客户端，再回到 Loom 点「重新检测」。需要同步时在目标卡片点「接入」，失败时点「重试同步」。
 3. 如需启动时自动同步，开启「启动时自动接入 AI 工具」。查看同步报告中的客户端和具体文件，再重连 MCP。新增或切换仓库后，在新仓库打开会话并[验证 daemon 与项目路径](/guide/ai-agents#完成第一轮验收)。
 
@@ -19,7 +19,7 @@ shadow-check harness status
 
 | 操作 | 终端命令 | 影响 |
 | --- | --- | --- |
-| 允许当前工作区管理接入 | `shadow-check plugin enable ai-harness --project . --json` | 启用项目插件，只保存开关；需要时再执行同步 |
+| 允许当前项目管理接入 | `shadow-check plugin enable ai-harness --project . --json` | 启用项目插件，只保存开关；需要时再执行同步 |
 | 打开自动接入并指定项目 | `shadow-check harness on --project .` | 更改用户级开关和活动项目，更新已初始化的客户端 |
 | 刷新接入配置 | `shadow-check harness sync --project .` | 按现有开关重新同步，关闭时不会自动打开 |
 | 逐个核实客户端 | `shadow-check plugin doctor ai-harness --project . --json` | 检查配置、托管记录和项目是否相符，查看 `result.checks` |
@@ -70,7 +70,7 @@ Hooks 是否真正运行还取决于客户端的事件支持与信任设置。`S
 
 | `toggle.harnessSync` | 应该核对什么 |
 | --- | --- |
-| `not_started` | `workspaceUpdated` 为 `false`，开关写入未完成。先解决忙碌、互斥或设置错误，再读回工作区 `enabled` |
+| `not_started` | `workspaceUpdated` 为 `false`，开关写入未完成。先解决忙碌、互斥或设置错误，再读回项目配置 `enabled` |
 | `not_required` | 开关已保存到当前范围，客户端配置没有改动。需要客户端反映变化时，另行执行显式同步 |
 
 首次接入或修改插件开关后，运行 `shadow-check harness sync --project .` 才会更新客户端配置。同步失败时命令返回非零退出码和结构化错误码（如 `PLUGIN_CONFIG_INVALID`），已保存的开关不受影响。

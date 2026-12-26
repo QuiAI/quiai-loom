@@ -57,13 +57,26 @@ function usePluginActivity(projectRoot: string, online: boolean) {
 }
 
 export function MonitorPage() {
-  const root = useAppStore(state => state.projectRoot);
-  if (!root) return <StateBanner kind="empty" title="未选择工作区" description="请先在左侧选择工作区。" />;
-  return <WorkspaceMonitor key={root} />;
+  const { directories } = useAppStore();
+  const roots = [...new Set(Object.values(directories).filter(Boolean))];
+  const [selected, setSelected] = useState('');
+  const root = roots.includes(selected) ? selected : roots[0];
+  if (!root) return <StateBanner kind="empty" message="在插件详情页配置项目目录后，可查看该目录的调用记录。" />;
+  return (
+    <div className="space-y-3">
+      <select aria-label="监控目录" className="max-w-full rounded-md border bg-[var(--surface)] p-2 text-xs"
+        value={root} onChange={event => setSelected(event.target.value)}>
+        {roots.map(path => <option key={path} value={path}>{path}</option>)}
+      </select>
+      <DirectoryMonitor key={root} projectRoot={root} />
+    </div>
+  );
 }
 
-function WorkspaceMonitor() {
-  const { projectRoot, daemon, plugins, refreshAll } = useAppStore();
+function DirectoryMonitor({ projectRoot }: { projectRoot: string }) {
+  const { plugins } = useAppStore();
+  const [daemon, setDaemon] = useState<Awaited<ReturnType<typeof bridge.queryDaemonHealth>>>({ status: 'loading' });
+  useEffect(() => { void bridge.queryDaemonHealth(projectRoot).then(setDaemon); }, [projectRoot]);
   const pluginList = plugins.status === 'ready' ? plugins.data : [];
 
   const [snapshot, setSnapshot] = useState<TelemetrySnapshot | null>(null);
@@ -147,7 +160,7 @@ function WorkspaceMonitor() {
       if (start) await bridge.startDaemon(projectRoot);
       else await bridge.stopDaemon(projectRoot);
       toast.success(start ? 'Daemon 已启动' : 'Daemon 已停止');
-      await refreshAll();
+      setDaemon(await bridge.queryDaemonHealth(projectRoot));
       await loadAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));

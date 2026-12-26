@@ -12,14 +12,14 @@ import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function ToolsPage() {
-  const { plugins, projectRoot, refreshAll } = useAppStore();
+  const { plugins, refreshAll } = useAppStore();
   const health = usePluginHealth();
   const [query, setQuery] = useState('');
   const [onlyEnabled, setOnlyEnabled] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
 
   const pluginList = useMemo(() => plugins.status === 'ready' ? marketEntries(plugins.data).map(p => {
-    const check = health.root === projectRoot && p.enabled ? health.byId[p.id] : undefined;
+    const check = p.enabled ? health.byId[p.id] : undefined;
     const circuitOpen = check?.report?.circuitOpen ?? p.circuitOpen;
     const failed = check?.report ? check.report.checks.some(c => c.status === 'fail') : p.doctorStatus === 'fail';
     const badge = p.conflict ? <Badge tone="warning">待选择</Badge>
@@ -30,7 +30,7 @@ export function ToolsPage() {
       : failed ? <Badge tone="warning">未就绪</Badge>
       : <Badge tone="ok">{p.engineName ?? '已启用'}</Badge>;
     return { ...p, badge };
-  }) : [], [plugins, health, projectRoot]);
+  }) : [], [plugins, health]);
   const activeServices = (Object.keys(services) as Service[]).filter(service => serviceEnabled(service, pluginList));
   const enabledCount = pluginList.filter((p) => p.enabled).length;
 
@@ -94,9 +94,7 @@ export function ToolsPage() {
         ))}
       </div>}
 
-      {!projectRoot && <StateBanner kind="empty" message="请先在左侧选择工作区" />}
-
-      <MarketDependencies root={projectRoot} entries={filtered} />
+      <MarketDependencies entries={filtered} />
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
 
@@ -122,7 +120,7 @@ export function ToolsPage() {
       {plugins.status === 'loading' && <StateBanner kind="loading" message="读取插件市场..." />}
       {plugins.status === 'empty' && <StateBanner kind="empty" message={plugins.message ?? '暂无可用插件'} />}
       {plugins.status === 'error' && <StateBanner kind="error" message={`插件读取失败：${plugins.error}`} />}
-      {wizardOpen && <OnboardingModal key={projectRoot} onClose={() => setWizardOpen(false)} />}
+      {wizardOpen && <OnboardingModal onClose={() => setWizardOpen(false)} />}
     </div>
   );
 }

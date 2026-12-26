@@ -49,7 +49,7 @@ import {
 } from '@/components/ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useAppStore } from '@/stores/useAppStore';
+import { usePluginDirectory } from '@/stores/useAppStore';
 
 type UnifiedSource =
   | { key: string; scope: 'workspace'; item: WorkspaceSourceItem }
@@ -119,7 +119,7 @@ export function SourceWorkbench({ section, onOpen }: {
   section: SourceSection;
   onOpen?: (url: string) => void;
 }) {
-  const { projectRoot } = useAppStore();
+  const projectRoot = usePluginDirectory(section === 'lanhu' ? 'lanhu-design' : section === 'feishu' ? 'quiteer-plugin-feishu-tables' : 'builtin-document');
   const [wsSources, setWsSources] = useState<WorkspaceSourceItem[]>([]);
   const [globalSources, setGlobalSources] = useState<LibrarySourceEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -174,7 +174,7 @@ export function SourceWorkbench({ section, onOpen }: {
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [lightboxSrc]);
-  const [removeConfirmAlias, setRemoveConfirmAlias] = useState<string | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<UnifiedSource | null>(null);
   const [removing, setRemoving] = useState(false);
 
   const allSources = useMemo<UnifiedSource[]>(
@@ -306,10 +306,11 @@ export function SourceWorkbench({ section, onOpen }: {
           void runLanhuOp('page', { pageUrl: firstCached.url }, true);
         }
       });
-    } else if (activeSource && activeSource.scope === 'workspace' && ['api-doc', 'scenario'].includes(activeSource.item.kind ?? '')) {
+    } else if (activeSource && ['api-doc', 'other'].includes(sourceKind(activeSource))) {
       docInFlightRef.current = true;
-      void sourcesBridge
-        .inspectDocument(projectRoot, activeSource.item.alias, 'read')
+      void (activeSource.scope === 'workspace'
+        ? sourcesBridge.inspectDocument(projectRoot, activeSource.item.alias, 'read')
+        : sourcesBridge.inspectGlobalDocument(activeSource.entry, 'read'))
         .then((res) => {
           if (!cancelled) setDocText(res.compactText);
         })
@@ -338,10 +339,6 @@ export function SourceWorkbench({ section, onOpen }: {
   }, [queue?.running, activeSource, isLanhu, activePageUrl, runLanhuOp]);
 
   const handleAddSource = async () => {
-    if (!projectRoot) {
-      toast.error('请先选择工作区再添加资料源');
-      return;
-    }
     const cleanUrl = newUrl.trim();
     const cleanAlias = newAlias.trim() || `src-${Date.now().toString(36)}`;
     if (!URL.canParse(cleanUrl) || !['https:', 'http:'].includes(new URL(cleanUrl).protocol)) {
@@ -353,13 +350,13 @@ export function SourceWorkbench({ section, onOpen }: {
       toast.error('链接与当前分类不符，请在对应页面添加。');
       return;
     }
-    if (wsSources.some(item => item.alias.toLowerCase() === cleanAlias.toLowerCase())) {
-      toast.error('此工作区已有同名资料源，请更换别名。');
+    if ((projectRoot ? wsSources : globalSources).some(item => item.alias.toLowerCase() === cleanAlias.toLowerCase())) {
+      toast.error('已有同名资料源，请更换别名。');
       return;
     }
     setAdding(true);
     try {
-      await sourcesBridge.saveSource(projectRoot, {
+      const globalId = await sourcesBridge.saveSource(projectRoot, {
         alias: cleanAlias,
         label: newLabel.trim() || cleanAlias,
         url: cleanUrl,
@@ -372,7 +369,7 @@ export function SourceWorkbench({ section, onOpen }: {
       setShowAdd(false);
       setSourceSearch('');
       await loadSources();
-      setSelectedKey(`ws:${cleanAlias}`);
+      setSelectedKey(globalId ? `gl:${globalId}` : `ws:${cleanAlias}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
@@ -380,18 +377,14 @@ export function SourceWorkbench({ section, onOpen }: {
     }
   };
 
-  const handleRemoveSource = (alias: string) => {
-    if (!projectRoot) return;
-    setRemoveConfirmAlias(alias);
-  };
-
   const confirmRemoveSource = async () => {
-    if (!projectRoot || !removeConfirmAlias || removing) return;
+    if (!removeTarget || removing) return;
     setRemoving(true);
     try {
-      await sourcesBridge.removeSource(projectRoot, removeConfirmAlias);
-      toast.success(`已移除资料源：${removeConfirmAlias}`);
-      setRemoveConfirmAlias(null);
+      if (removeTarget.scope === 'global') await sourcesBridge.removeGlobalSource(removeTarget.entry);
+      else await sourcesBridge.removeSource(projectRoot, removeTarget.item.alias);
+      toast.success(`已移除资料源：${sourceTitle(removeTarget)}`);
+      setRemoveTarget(null);
       await loadSources();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -401,7 +394,7 @@ export function SourceWorkbench({ section, onOpen }: {
   };
 
   const handleDocAction = async (action: 'read' | 'refresh' | 'start' | 'finish' | 'forget') => {
-    if (!activeSource || activeSource.scope !== 'workspace') return;
+    if (!activeSource) return;
     if (docInFlightRef.current) {
       toast.info('上一条读取仍在进行中，请稍候…');
       return;
@@ -410,7 +403,9 @@ export function SourceWorkbench({ section, onOpen }: {
     setBusyAction(action);
     setShowMoreMenu(false);
     try {
-      const res = await sourcesBridge.inspectDocument(projectRoot, activeSource.item.alias, action);
+      const res = activeSource.scope === 'workspace'
+        ? await sourcesBridge.inspectDocument(projectRoot, activeSource.item.alias, action)
+        : await sourcesBridge.inspectGlobalDocument(activeSource.entry, action);
       setDocText(res.compactText);
       toast.success(action === 'start' ? '已打开登录窗口，登录后在「更多」中点「确认登录」' : '操作已完成');
     } catch (err) {
@@ -603,7 +598,7 @@ export function SourceWorkbench({ section, onOpen }: {
                     强制刷新已勾页面
                   </button>
                 )}
-                {activeSource?.scope === 'workspace' && (isLanhu || ['api-doc', 'scenario'].includes(activeSource.item.kind ?? '')) && (
+                {activeSource && (isLanhu || ['api-doc', 'other'].includes(sourceKind(activeSource))) && (
                   <>
                     <button
                       type="button"
@@ -647,12 +642,12 @@ export function SourceWorkbench({ section, onOpen }: {
                   <ListFilter className="h-3.5 w-3.5" />
                   管理资料源 ({allSources.length})
                 </button>
-                {activeSource && activeSource.scope === 'workspace' && (
+                {activeSource && (
                   <button
                     type="button"
                     onClick={() => {
                       setShowMoreMenu(false);
-                      void handleRemoveSource(activeSource.item.alias);
+                      setRemoveTarget(activeSource);
                     }}
                     className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-[var(--danger-fg)] hover:bg-[var(--danger-bg)]"
                   >
@@ -756,18 +751,16 @@ export function SourceWorkbench({ section, onOpen }: {
                     )}
                     <span className="truncate font-medium">{sourceTitle(s)}</span>
                   </div>
-                  {s.scope === 'workspace' && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleRemoveSource(s.item.alias);
-                      }}
-                      className="text-[var(--fg-muted)] hover:text-[var(--danger-fg)]"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRemoveTarget(s);
+                    }}
+                    className="text-[var(--fg-muted)] hover:text-[var(--danger-fg)]"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
                 </div>
               );
             })}
@@ -1157,7 +1150,7 @@ export function SourceWorkbench({ section, onOpen }: {
               <Button variant="outline" size="sm" onClick={() => void sourcesBridge.openUrl(sourceUrl(activeSource))}>
                 <ExternalLink className="h-3.5 w-3.5" />打开原链接
               </Button>
-              {activeSource.scope === 'workspace' && (
+              {['api-doc', 'other'].includes(sourceKind(activeSource)) && (
                 <Button variant="primary" size="sm" disabled={busyAction !== null} onClick={() => void handleDocAction('refresh')}>
                   <RefreshCw className={`h-3.5 w-3.5 ${busyAction === 'refresh' ? 'animate-spin' : ''}`} />
                   {busyAction === 'refresh' ? '拉取中…' : '刷新正文'}
@@ -1177,23 +1170,23 @@ export function SourceWorkbench({ section, onOpen }: {
             </pre>
           ) : (
             <div className="flex flex-1 items-center justify-center text-xs text-[var(--fg-muted)]">
-              {activeSource.scope === 'global' ? '点击「打开原链接」查看内容。' : '点击「刷新正文」拉取文档内容。'}
+              {sourceKind(activeSource) === 'mastergo' ? '点击「打开原链接」查看内容。' : '点击「刷新正文」拉取文档内容。'}
             </div>
           )}
         </Card>
       )}
 
             {/* Confirm Remove Source Dialog */}
-      <Dialog open={Boolean(removeConfirmAlias)} onOpenChange={(next) => !next && !removing && setRemoveConfirmAlias(null)}>
+      <Dialog open={Boolean(removeTarget)} onOpenChange={(next) => !next && !removing && setRemoveTarget(null)}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
             <DialogTitle>确认移除资料源</DialogTitle>
             <DialogDescription>
-              将从当前工作区移除资料源「{removeConfirmAlias}」，本地已生成的对话记录不受影响。
+              将移除资料源「{removeTarget && sourceTitle(removeTarget)}」，本地已生成的对话记录不受影响。
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" size="sm" disabled={removing} onClick={() => setRemoveConfirmAlias(null)}>
+            <Button variant="outline" size="sm" disabled={removing} onClick={() => setRemoveTarget(null)}>
               取消
             </Button>
             <Button variant="destructive" size="sm" disabled={removing} onClick={() => void confirmRemoveSource()}>

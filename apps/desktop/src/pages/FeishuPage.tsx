@@ -34,7 +34,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { FeishuTasksPanel } from '@/components/FeishuTasksPanel';
-import { useAppStore } from '@/stores/useAppStore';
+import { usePluginDirectory } from '@/stores/useAppStore';
 
 /** Cell display: unwrap Feishu person/link/text objects instead of dumping JSON. */
 function displayValue(value: unknown): string {
@@ -48,7 +48,7 @@ function displayValue(value: unknown): string {
 }
 
 export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
-  const { projectRoot } = useAppStore();
+  const projectRoot = usePluginDirectory('quiteer-plugin-feishu-tables');
   const [session, setSession] = useState<FeishuSessionState>({ loggedIn: false });
   const [loadingSession, setLoadingSession] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);

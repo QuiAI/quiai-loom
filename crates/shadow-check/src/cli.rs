@@ -120,7 +120,7 @@ Subcommands (designed for AI Coding Agents — ultra-compact plain-text output):
   harness   Inspect or change automatic harness integration
   source-prompt  Fetch matching registered links for a prompt
   bootstrap Start the daemon and load workspace context
-  todo      Read and update workspace todos
+  todo      Read and update global todos
   locks     Inspect and release file locks
   overlaps  Compare changes across Git worktrees
   setup     Configure the selected coding client

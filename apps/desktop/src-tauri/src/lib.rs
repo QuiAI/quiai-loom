@@ -188,7 +188,12 @@ async fn stop_daemon(
 #[tauri::command]
 async fn query_daemon_health(project_root: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        daemon_manager::query_compatible_health(&project_root)
+        let root = if project_root.is_empty() {
+            daemon_manager::global_service_root()?
+        } else {
+            project_root
+        };
+        daemon_manager::query_compatible_health(&root)
     })
     .await
     .map_err(|e| format!("IPC 异步任务失败: {}", e))?
@@ -852,12 +857,8 @@ async fn query_all_todos(
 }
 
 #[tauri::command]
-async fn query_todos(
-    app: AppHandle,
-    state: State<'_, ManagedDaemons>,
-    project_root: String,
-) -> Result<String, String> {
-    let project_root = todo_root(project_root)?;
+async fn query_todos(app: AppHandle, state: State<'_, ManagedDaemons>) -> Result<String, String> {
+    let project_root = daemon_manager::global_service_root()?;
     let ep = resolve_workspace_endpoint(&project_root, None);
     let req = format!(
         r#"{{"id":{},"method":"list_todos","params":{{"status":"all","caller":"desktop"}}}}"#,
@@ -871,18 +872,9 @@ async fn query_todos(
     })
 }
 
-fn todo_root(project: String) -> Result<String, String> {
-    if project.is_empty() {
-        daemon_manager::global_service_root()
-    } else {
-        Ok(project)
-    }
-}
-
 #[tauri::command]
 async fn create_todo(
     state: State<'_, ManagedDaemons>,
-    project_root: String,
     creation_key: String,
     title: String,
     note: Option<String>,
@@ -913,13 +905,12 @@ async fn create_todo(
         att_part,
         prio_part
     );
-    workspace_archive_call(state.inner(), todo_root(project_root)?, req).await
+    workspace_archive_call(state.inner(), daemon_manager::global_service_root()?, req).await
 }
 
 #[tauri::command]
 async fn edit_todo(
     state: State<'_, ManagedDaemons>,
-    project_root: String,
     id: String,
     title: Option<String>,
     note: Option<String>,
@@ -961,21 +952,17 @@ async fn edit_todo(
         escape_json_string(&id),
         extra
     );
-    workspace_archive_call(state.inner(), todo_root(project_root)?, req).await
+    workspace_archive_call(state.inner(), daemon_manager::global_service_root()?, req).await
 }
 
 #[tauri::command]
-async fn remove_todo(
-    state: State<'_, ManagedDaemons>,
-    project_root: String,
-    id: String,
-) -> Result<String, String> {
+async fn remove_todo(state: State<'_, ManagedDaemons>, id: String) -> Result<String, String> {
     let req = format!(
         r#"{{"id":{},"method":"delete_todo","params":{{"caller":"desktop","id":{}}}}}"#,
         escape_json_string(&next_id("todo-del")),
         escape_json_string(&id)
     );
-    workspace_archive_call(state.inner(), todo_root(project_root)?, req).await
+    workspace_archive_call(state.inner(), daemon_manager::global_service_root()?, req).await
 }
 
 #[tauri::command]

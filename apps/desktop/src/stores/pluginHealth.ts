@@ -1,13 +1,14 @@
 import type { PluginDoctorResult } from '@quiai/loom-protocol';
+import { pluginDirectory, type PluginDirectories } from '@/lib/pluginDirectories';
 import { create } from 'zustand';
 import { pluginsBridge, type MarketplacePlugin } from '@/bridge/plugins';
 
 export type Health = { pending?: boolean; report?: PluginDoctorResult; error?: string };
-type Snapshot = { root: string; byId: Record<string, Health> };
+type Snapshot = { roots: PluginDirectories; byId: Record<string, Health> };
 
-// Keep only the active workspace in memory. A pending entry is also the
+// A pending entry is also the
 // ownership token for its result, so a late check cannot undo a newer report.
-export const usePluginHealth = create<Snapshot>(() => ({ root: '', byId: {} }));
+export const usePluginHealth = create<Snapshot>(() => ({ roots: {}, byId: {} }));
 const pending = new Map<string, Promise<PluginDoctorResult>>();
 
 export function readDoctor(root: string, id: string) {
@@ -23,7 +24,7 @@ export function readDoctor(root: string, id: string) {
 
 function publish(root: string, id: string, health: Health, expected?: Health) {
   usePluginHealth.setState(state => {
-    if (root !== state.root || (expected && state.byId[id] !== expected)) return state;
+    if (root !== pluginDirectory(state.roots, id) || (expected && state.byId[id] !== expected)) return state;
     return { byId: { ...state.byId, [id]: health } };
   });
 }
@@ -47,25 +48,25 @@ export async function recheckPlugin(root: string, id: string) {
   await inspect(root, id, ticket);
 }
 
-export function scanEnabled(root: string, plugins: MarketplacePlugin[], fresh: boolean) {
+export function scanEnabled(roots: PluginDirectories, plugins: MarketplacePlugin[], fresh: boolean) {
   const previous = usePluginHealth.getState();
   const byId: Record<string, Health> = {};
   const queue: string[] = [];
   for (const { id, enabled } of plugins) {
     if (!enabled) continue;
-    const cached = previous.root === root && !fresh ? previous.byId[id] : undefined;
+    const cached = pluginDirectory(previous.roots, id) === pluginDirectory(roots, id) && !fresh ? previous.byId[id] : undefined;
     if (cached && !cached.pending) byId[id] = cached;
     else {
       byId[id] = { pending: true };
       queue.push(id);
     }
   }
-  usePluginHealth.setState({ root, byId });
+  usePluginHealth.setState({ roots, byId });
   async function worker() {
     for (let id = queue.shift(); id; id = queue.shift()) {
       const ticket = byId[id];
       if (usePluginHealth.getState().byId[id] !== ticket) continue;
-      await inspect(root, id, ticket);
+      await inspect(pluginDirectory(roots, id), id, ticket);
     }
   }
   const workers = Math.min(3, queue.length);

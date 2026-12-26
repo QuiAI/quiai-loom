@@ -5,10 +5,11 @@ import { PluginIcon } from '@/components/PluginIcon';
 import { Badge, Card, StateBanner } from '@/components/ui/primitives';
 import { graphEngines, graphSelection, isGraphEngine } from '@/lib/graphEngines';
 import { recordDoctor } from '@/stores/pluginHealth';
-import { useAppStore } from '@/stores/useAppStore';
+import { useAppStore, usePluginDirectory } from '@/stores/useAppStore';
 
 export function GraphEnginePicker({ onChecked }: { onChecked: (report?: PluginDoctorResult) => void }) {
-  const { plugins, projectRoot, refreshPlugins } = useAppStore();
+  const { plugins, refreshPlugins } = useAppStore();
+  const projectRoot = usePluginDirectory('codegraph');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const list = plugins.status === 'ready' ? plugins.data : [];
@@ -38,7 +39,7 @@ export function GraphEnginePicker({ onChecked }: { onChecked: (report?: PluginDo
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       // Harness sync can fail after the workspace setting has been saved.
-      if (useAppStore.getState().projectRoot === projectRoot) await refreshPlugins();
+      if (useAppStore.getState().directories.codegraph === projectRoot) await refreshPlugins();
       setPending(false);
     }
   }
@@ -55,7 +56,7 @@ export function GraphEnginePicker({ onChecked }: { onChecked: (report?: PluginDo
             关闭图谱
           </label>
         </div>
-        <p className="text-xs text-[var(--fg-muted)]">每个工作区可启用一个引擎。切换时自动停用原引擎，保留各自的本地索引。</p>
+        <p className="text-xs text-[var(--fg-muted)]">每个目录可启用一个引擎。切换时自动停用原引擎，保留各自的本地索引。</p>
         {conflict && <StateBanner kind="error" message="旧配置同时启用了两个引擎。请选择一个引擎或关闭图谱。" />}
         <div className="grid gap-3 md:grid-cols-2">
           {graphEngines.map(engine => {
@@ -82,10 +83,10 @@ export function GraphEnginePicker({ onChecked }: { onChecked: (report?: PluginDo
           })}
         </div>
       </fieldset>
-      {!projectRoot ? <StateBanner kind="empty" message="选择工作区后即可设置图谱引擎" />
+      {!projectRoot ? <StateBanner kind="empty" message="选择目录后即可设置图谱引擎" />
         : plugins.status === 'error' ? <StateBanner kind="error" message={plugins.error} />
         : pending || plugins.status === 'loading' ? <StateBanner kind="loading" message={pending ? '正在切换引擎并检查依赖…' : '正在读取插件状态…'} />
-        : !engines.length && <StateBanner kind="empty" message="当前工作区没有可用的图谱引擎" />}
+        : !engines.length && <StateBanner kind="empty" message="当前目录没有可用的图谱引擎" />}
       {error && <StateBanner kind="error" message={error} />}
     </Card>
   );

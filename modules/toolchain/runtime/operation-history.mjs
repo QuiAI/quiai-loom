@@ -139,7 +139,7 @@ function merge(kind, current, changes, check = true, sequence = 1) {
     next.splice(Math.min(next.length, change.after.index), 0, change.after.item);
   }
   if (kind === 'preferences') return Object.fromEntries(next.map(row => [row.id, row.value]));
-  if (kind === 'todos') return { nextSeq: Math.max(sequence, current.nextSeq || 1,
+  if (kind === 'todos') return { ...(current.importedQueues && { importedQueues: current.importedQueues }), nextSeq: Math.max(sequence, current.nextSeq || 1,
     ...[...items, ...next].map(row => Number(/^T-(\d+)$/.exec(row.id)?.[1] || 0) + 1)), items: next, ...(current.creates && { creates: current.creates }) };
   return next;
 }
@@ -161,6 +161,14 @@ function commit(ctx, kind, action, target, changes, next, parent) {
 ${cause.message}`, { cause });
   }
   return next;
+}
+// Serialize the initial queue import with edits and history restores.
+export function migrateTodoDocument(ctx, migrate) {
+  const file = dataFile(ctx, 'todos');
+  return locked(ctx, file, () => {
+    const next = migrate(file);
+    if (next) atomicJson(file, next);
+  });
 }
 export function saveDocument(ctx, kind, before, after, action, target = '') {
   return locked(ctx, dataFile(ctx, kind), () => {

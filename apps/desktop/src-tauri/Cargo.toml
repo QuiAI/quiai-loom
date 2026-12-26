@@ -1,6 +1,6 @@
 [package]
 name = "quiai-loom-desktop"
-version = "0.5.11"
+version = "0.5.12"
 edition = "2021"
 description = "QuiAI Loom — Modular AI Shadow Toolchain Desktop Workbench (Tauri 2)"
 

@@ -30,7 +30,9 @@ import { DatabasePage } from '@/pages/DatabasePage';
 import { FeishuPage } from '@/pages/FeishuPage';
 import { SentryPage } from '@/pages/SentryPage';
 import { readDoctor, recordDoctor, usePluginHealth } from '@/stores/pluginHealth';
-import { useAppStore } from '@/stores/useAppStore';
+import { PluginDirectory } from '@/components/PluginDirectory';
+import { pluginDirectory } from '@/lib/pluginDirectories';
+import { useAppStore, usePluginDirectory } from '@/stores/useAppStore';
 
 interface PluginLogRow {
   timestamp?: string;
@@ -42,14 +44,29 @@ interface PluginLogRow {
 export function PluginDetailPage() {
   const { id = '' } = useParams();
   const pluginId = decodeURIComponent(id);
-  const { projectRoot } = useAppStore();
-  if (!isGraphEngine(pluginId)) return <PluginDetails key={JSON.stringify([projectRoot, pluginId])} pluginId={pluginId} />;
-
-  return <GraphDetails key={projectRoot} />;
+  const root = usePluginDirectory(pluginId);
+  const plugins = useAppStore(state => state.plugins);
+  const item = plugins.status === 'ready' && plugins.data.find(plugin => plugin.id === pluginId);
+  if (plugins.status === 'error') return <StateBanner kind="error" message={plugins.error} />;
+  if (!item) return plugins.status === 'loading' || plugins.status === 'idle'
+    ? <StateBanner kind="loading" message="正在读取插件信息…" />
+    : <StateBanner kind="empty" message="未找到插件" />;
+  const required = item.scope === 'project';
+  const configurable = required || ['context7', 'lanhu-design', 'quiteer-plugin-feishu-tables', 'flutter-dart', 'web-electron-verify'].includes(pluginId);
+  const graph = isGraphEngine(pluginId);
+  return (
+    <div className="mx-auto flex max-w-5xl flex-col gap-4" key={JSON.stringify([pluginId, root])}>
+      <BackToMarket />
+      {required && !root && <h1 className="text-lg font-semibold">{graph ? '代码图谱' : item.name}</h1>}
+      {configurable && <PluginDirectory id={pluginId} error={item.directoryError} />}
+      {(!required || root) && !item.directoryError && (graph ? <GraphDetails /> : <PluginDetails pluginId={pluginId} />)}
+    </div>
+  );
 }
 
 function GraphDetails() {
-  const { plugins, projectRoot } = useAppStore();
+  const { plugins } = useAppStore();
+  const projectRoot = usePluginDirectory('codegraph');
   const [report, setReport] = useState<PluginDoctorResult>();
   const { active } = graphSelection(plugins.status === 'ready' ? plugins.data : []);
   useEffect(() => {
@@ -57,7 +74,6 @@ function GraphDetails() {
   }, [report, active?.id]);
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
-      <BackToMarket />
       <GraphEnginePicker onChecked={setReport} />
       {active && projectRoot && <PluginDetails key={active.id} pluginId={active.id} initialReport={report?.id === active.id ? report : undefined} />}
     </div>
@@ -79,9 +95,9 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
   const runtimeJob = useRuntimeJobs(state => state[pluginId]);
   const installing = !!runtimeJob?.progress;
   const runtimeRevision = runtimeJob?.revision ?? 0;
-  const { plugins, projectRoot: workspace, refreshPlugins: refresh } = useAppStore();
+  const { plugins, refreshPlugins: refresh } = useAppStore();
   const sentry = pluginId === 'sentry-observability';
-  const projectRoot = sentry ? '' : workspace;
+  const projectRoot = usePluginDirectory(pluginId);
   const item = plugins.status === 'ready' ? plugins.data.find(p => p.id === pluginId) : undefined;
   const [reportedCircuit, setReportedCircuit] = useState<boolean>();
   const tripped = reportedCircuit ?? (item?.circuitOpen === true);
@@ -109,19 +125,19 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
   const [logsText, setLogsText] = useState('');
 
   const showReport = useCallback((report: PluginDoctorResult) => {
-    recordDoctor(workspace, pluginId, report);
+    recordDoctor(projectRoot, pluginId, report);
     setReportedCircuit(report.circuitOpen);
     setDoctorChecks(report.checks);
     setDoctorError('');
     setActiveTab('doctor');
     // Keep the market badge current after an install without unmounting the active graph.
     useAppStore.setState(state => {
-      if (state.projectRoot !== workspace || state.plugins.status !== 'ready') return state;
+      if (pluginDirectory(state.directories, pluginId) !== projectRoot || state.plugins.status !== 'ready') return state;
       const data = state.plugins.data.map(p => p.id === pluginId
         ? { ...p, doctorStatus: report.status, circuitOpen: report.circuitOpen ?? p.circuitOpen } : p);
       return { plugins: { status: 'ready', data } };
     });
-  }, [workspace, pluginId]);
+  }, [projectRoot, pluginId]);
 
   const runDoctor = useCallback(async () => {
     if (doctorInFlightRef.current) return;
@@ -130,7 +146,7 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
     setDoctorError('');
     setActiveTab('doctor');
     try {
-      showReport(await readDoctor(workspace, pluginId));
+      showReport(await readDoctor(projectRoot, pluginId));
     } catch (err) {
       setDoctorChecks(null);
       const snapshot = await pluginsBridge.list(projectRoot);
@@ -140,7 +156,7 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
       doctorInFlightRef.current = false;
       setBusy(null);
     }
-  }, [pluginId, projectRoot, workspace, showReport]);
+  }, [pluginId, projectRoot, showReport]);
 
   const toggle = async () => {
     if (!item) return;
@@ -248,11 +264,11 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
     checkedRevision.current = runtimeRevision;
     setDoctorChecks(null);
     const health = usePluginHealth.getState();
-    const report = installed && health.root === workspace ? health.byId[pluginId]?.report : firstReport.current;
+    const report = installed && pluginDirectory(health.roots, pluginId) === projectRoot ? health.byId[pluginId]?.report : firstReport.current;
     firstReport.current = undefined;
     if (report) showReport(report);
     else void runDoctor();
-  }, [item?.enabled, runDoctor, showReport, runtimeRevision, installing, enabling, workspace, pluginId]);
+  }, [item?.enabled, runDoctor, showReport, runtimeRevision, installing, enabling, projectRoot, pluginId]);
 
   const schemaMap = new Map((item?.configSchema ?? []).map((f) => [f.key, f]));
   const configKeys = Array.from(
@@ -261,7 +277,6 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
 
   return (
     <div className={graph ? 'contents' : 'mx-auto flex max-w-5xl flex-col gap-4'}>
-      {!graph && <BackToMarket />}
 
       <Card className="flex flex-wrap items-start justify-between gap-3 p-5">
         <div className="flex items-start gap-3">

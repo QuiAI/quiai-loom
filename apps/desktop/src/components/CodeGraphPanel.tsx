@@ -53,7 +53,7 @@ export function CodeGraphPanel({ projectRoot }: { projectRoot: string }) {
           ))}
         </div>
       </div>
-      <p className="text-xs text-[var(--fg-muted)]">索引保存在工作区外。动态调用和同名符号可能影响静态分析结果，请对照源码核实。</p>
+      <p className="text-xs text-[var(--fg-muted)]">索引保存在项目目录外。动态调用和同名符号可能影响静态分析结果，请对照源码核实。</p>
       <form className="flex flex-wrap items-center gap-2" onSubmit={e => {
         e.preventDefault();
         if (!pending && symbol.trim()) void run('query', symbol);
@@ -70,7 +70,7 @@ export function CodeGraphPanel({ projectRoot }: { projectRoot: string }) {
       {pending && <StateBanner kind="loading" message={actions[pending] + '…'} />}
       {error && <StateBanner kind="error" message={error} />}
       {result && ('built' in result ? (
-        !result.built ? <StateBanner kind="empty" message="当前工作区还没有索引" /> :
+        !result.built ? <StateBanner kind="empty" message="当前项目目录还没有索引" /> :
           <div className="text-xs">
             {result.stale ? '源码已变化，请同步' : '索引已就绪'} · {result.fileCount} 个文件 · {result.nodeCount} 个节点 · {result.edgeCount} 条关系
           </div>

@@ -19,7 +19,7 @@ interface PaletteAction {
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const navigate = useNavigate();
-  const { workspaces, plugins, projectRoot, selectWorkspace, refreshAll } = useAppStore();
+  const { plugins, refreshAll } = useAppStore();
   const pluginList = plugins.status === 'ready' ? plugins.data : [];
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
@@ -53,24 +53,13 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       {
         id: 'op-refresh',
         group: '快捷操作',
-        label: '刷新当前工作区与插件状态',
+        label: '刷新待办与插件状态',
         run: async () => {
           await refreshAll();
-          toast.success('已刷新工作区数据');
+          toast.success('已刷新数据');
         },
       },
     ];
-
-    const wsItems: PaletteAction[] = workspaces.map((w) => ({
-      id: `ws-${w.id}`,
-      group: '切换工作区',
-      label: w.name,
-      hint: w.path,
-      run: () => {
-        selectWorkspace(w);
-        toast.success(`已切换到 ${w.name}`);
-      },
-    }));
 
     const pluginItems: PaletteAction[] = marketEntries(pluginList).filter(p => p.enabled).map((p) => ({
       id: `plugin-${p.id}`,
@@ -81,8 +70,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       run: () => navigate(`/tools/${encodeURIComponent(p.id)}`),
     }));
 
-    return [...navItems, ...quickOps, ...wsItems, ...pluginItems];
-  }, [navigate, pluginList, projectRoot, refreshAll, selectWorkspace, workspaces]);
+    return [...navItems, ...quickOps, ...pluginItems];
+  }, [navigate, pluginList, refreshAll]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -119,7 +108,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                 onClose();
               }
             }}
-            placeholder="跳转页面、插件、工作区或快捷操作… (↑↓ 选择 · Enter 确认)"
+            placeholder="跳转页面、插件或快捷操作… (↑↓ 选择 · Enter 确认)"
             className="flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--fg-muted)]"
           />
         </div>

@@ -3,7 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { pluginsBridge } from '@/bridge/plugins';
 import type { AsyncState } from '@/bridge/types';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
-import { useAppStore } from '@/stores/useAppStore';
+import { usePluginDirectory } from '@/stores/useAppStore';
 
 interface Profile {
   name: string;
@@ -43,7 +43,7 @@ function cellText(value: unknown): string {
 }
 
 export function DatabasePage() {
-  const { projectRoot } = useAppStore();
+  const projectRoot = usePluginDirectory('dbhub');
   const [profile, setProfile] = useState<Profile | null>(null);
   const [tables, setTables] = useState<AsyncState<TableRef[]>>({ status: 'idle' });
   const [selected, setSelected] = useState<TableRef | null>(null);

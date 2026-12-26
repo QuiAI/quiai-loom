@@ -1,69 +1,30 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Activity, ArrowRight, Clock, Cpu, RefreshCw } from 'lucide-react';
-import { monitorBridge, type TelemetryEventItem, type TelemetrySnapshot } from '@/bridge/monitor';
+import type { TelemetryEventItem } from '@/bridge/monitor';
 import { TelemetryTable } from '@/components/TelemetryTable';
 import { CallerLogo } from '@/components/CallerLogo';
-import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
+import { Badge, Button, Card } from '@/components/ui/primitives';
 import {
   averageDuration,
   callerDisplayName,
   callerDotClass,
   toolDisplayName,
 } from '@/lib/telemetryDisplay';
-import { useAppStore } from '@/stores/useAppStore';
 
 const PAGE_SIZE = 12;
 
-export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
-  const { projectRoot } = useAppStore();
-  const [snapshot, setSnapshot] = useState<TelemetrySnapshot | null>(null);
-  const [historyEvents, setHistoryEvents] = useState<TelemetryEventItem[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
+export function PluginUsagePanel({ compact = false, mergedEvents, loading, load }: {
+  compact?: boolean;
+  mergedEvents: TelemetryEventItem[];
+  loading: boolean;
+  load: () => Promise<void>;
+}) {
   // Filters
   const [callerFilter, setCallerFilter] = useState('all');
   const [toolFilter, setToolFilter] = useState('all');
   const [timeFilter, setTimeFilter] = useState<'all' | 'hour' | 'today' | 'week'>('all');
   const [page, setPage] = useState(1);
-
-  const load = useCallback(async () => {
-    if (!projectRoot) {
-      setSnapshot(null);
-      setHistoryEvents([]);
-      return;
-    }
-    setLoading(true);
-    setError('');
-    try {
-      const [live, hist] = await Promise.allSettled([
-        monitorBridge.queryTelemetry(projectRoot),
-        monitorBridge.dbQueryTelemetryHistory(projectRoot, 500),
-      ]);
-      if (live.status === 'fulfilled') setSnapshot(live.value);
-      if (hist.status === 'fulfilled') setHistoryEvents(hist.value);
-      if (live.status === 'rejected' && hist.status === 'rejected') {
-        setError(live.reason instanceof Error ? live.reason.message : String(live.reason));
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [projectRoot]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  // Merge live + persisted SQLite events, newest first, deduplicated by id
-  const mergedEvents = useMemo(() => {
-    const byId = new Map<string, TelemetryEventItem>();
-    for (const e of historyEvents) if (e?.id) byId.set(e.id, e);
-    for (const e of snapshot?.events ?? []) if (e?.id) byId.set(e.id, e);
-    const list = Array.from(byId.values());
-    list.sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0));
-    return list;
-  }, [historyEvents, snapshot]);
 
   // Keep the breakdown scoped to the rows shown below.
   const callerBreakdown = useMemo(() => {
@@ -110,7 +71,6 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
     : filteredEvents.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const totalPages = Math.max(1, Math.ceil(filteredEvents.length / PAGE_SIZE));
 
-  if (!projectRoot) return null;
 
   return (
     <div className="space-y-3">
@@ -261,7 +221,6 @@ export function PluginUsagePanel({ compact = false }: { compact?: boolean }) {
           </div>
         )}
 
-        {error && <StateBanner kind="error" message={error} />}
 
         {/* Usage Activity Table */}
         {visibleRows.length === 0 ? (

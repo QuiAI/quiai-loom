@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, realpathSync, watchFile, unwatchFile } from 'node:fs';
+import { realpathSync, watchFile, unwatchFile } from 'node:fs';
 import os from 'node:os';
 import path, { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { feishuTaskTool, feishuTaskMethods, type FeishuTaskMethod, type FeishuTaskResult } from '@quiai/loom-protocol';
-import type { AgentCaller, DaemonHealthResult, ProjectContextSummary, TelemetrySnapshot } from '@quiai/loom-protocol';
+import type { AgentCaller, DaemonHealthResult, IpcMethod, ProjectContextSummary, TelemetrySnapshot } from '@quiai/loom-protocol';
 import { z } from 'zod';
 import type { WorkspaceTodo } from '../tools/todos.js';
 import { daemonPath, readLiveWithDaemon, SOURCE_IPC_TIMEOUT_MS } from './live-source-client.js';
 import { IpcClient } from '../ipc/client.js';
-import { addWorkspaceTodo, editWorkspaceTodo, formatTodosCompact, listWorkspaceTodos } from '../tools/todos.js';
+import { addWorkspaceTodo, deleteWorkspaceTodo, editWorkspaceTodo, resolveTodoWorkspace, formatTodosCompact, listWorkspaceTodos } from '../tools/todos.js';
 import { asHistoryCaller } from '../../runtime/operation-history.mjs';
 import { formatSourcesCompact, listConfiguredSources, reportBackParams } from '../tools/sources-registry.js';
 import { globalSourcesFile, sourceGroupsFile } from '../tools/global-sources.js';
@@ -22,6 +22,10 @@ import { mcpCaller } from './caller.js';
 import { LocalPluginStorage } from '../plugins/storage.js';
 
 export { mcpCaller } from './caller.js';
+
+function offline(error: unknown) {
+  return ['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code || '');
+}
 
 function parseArgValue(argv: string[], flag: string): string | undefined {
   const idx = argv.indexOf(flag);
@@ -51,79 +55,6 @@ export function createShadowMcpServer(
     if (!res.incomplete) return { content };
     return { content, isError: true, structuredContent: { code: res.code ?? 'SOURCE_INCOMPLETE', incomplete: true } };
   }
-
-  const clientCache = new Map<string, IpcClient>([[path.resolve(projectRoot), client]]);
-
-  const normalizeFsPath = (p: string): string => {
-    const abs = path.resolve(p);
-    return process.platform === 'win32' ? abs.toLowerCase() : abs;
-  };
-
-  const listRegisteredFolders = (): string[] => {
-    const folders = new Set<string>([path.resolve(projectRoot)]);
-    try {
-      const regPath = path.join(os.homedir(), '.config', 'quiteer-loom', 'workspaces.json');
-      if (existsSync(regPath)) {
-        const parsed = JSON.parse(readFileSync(regPath, 'utf8')) as Array<{ path?: string; folders?: string[] }>;
-        if (Array.isArray(parsed)) {
-          for (const ws of parsed) {
-            if (ws?.path) folders.add(path.resolve(ws.path));
-            if (Array.isArray(ws?.folders)) {
-              for (const f of ws.folders) {
-                if (typeof f === 'string' && f.trim()) folders.add(path.resolve(f));
-              }
-            }
-          }
-        }
-      }
-    } catch {
-      // ignore malformed registry
-    }
-    return [...folders];
-  };
-
-  const resolveTargetRootForFile = (filePath: string): string => {
-    const absFile = path.isAbsolute(filePath) ? path.resolve(filePath) : path.resolve(projectRoot, filePath);
-    const normFile = normalizeFsPath(absFile);
-    let bestRoot = path.resolve(projectRoot);
-    let bestLen = -1;
-    for (const folder of listRegisteredFolders()) {
-      const normFolder = normalizeFsPath(folder);
-      const sep = normFolder.endsWith(path.sep) ? '' : path.sep;
-      if (normFile === normFolder || normFile.startsWith(`${normFolder}${sep}`)) {
-        if (normFolder.length > bestLen) {
-          bestLen = normFolder.length;
-          bestRoot = folder;
-        }
-      }
-    }
-    return bestRoot;
-  };
-
-  const getClientForRoot = (targetRoot: string): IpcClient => {
-    const absRoot = path.resolve(targetRoot);
-    const existing = clientCache.get(absRoot);
-    if (existing) return existing;
-    const ws = new ShadowWorkspace(absRoot, cacheBaseDir);
-    const created = new IpcClient(ws.paths.socketPath);
-    clientCache.set(absRoot, created);
-    return created;
-  };
-
-  const groupFilesByRoot = (files?: string[]): Map<string, string[]> => {
-    const grouped = new Map<string, string[]>();
-    if (!files || files.length === 0) {
-      grouped.set(path.resolve(projectRoot), []);
-      return grouped;
-    }
-    for (const f of files) {
-      const root = resolveTargetRootForFile(f);
-      const list = grouped.get(root) ?? [];
-      list.push(f);
-      grouped.set(root, list);
-    }
-    return grouped;
-  };
 
   const disabledCaps = new Set<string>();
   for (const arg of process.argv.slice(2)) {
@@ -220,8 +151,7 @@ export function createShadowMcpServer(
     'Statically find all files importing the target file and its exported symbols before editing shared components or stores.',
     { file: z.string().describe('Relative or absolute path of the file to inspect.') },
     async ({ file }) => {
-      const targetClient = getClientForRoot(resolveTargetRootForFile(file));
-      const res = await targetClient.call<{ compactText: string }>('get_file_impact', { file, caller });
+      const res = await client.call<{ compactText: string }>('get_file_impact', { file, caller });
       return { content: [{ type: 'text', text: res.compactText }] };
     },
   );
@@ -360,8 +290,7 @@ export function createShadowMcpServer(
       file: z.string().describe('Relative or absolute path to the source file.'),
     },
     async ({ file }) => {
-      const targetClient = getClientForRoot(resolveTargetRootForFile(file));
-      const res = await targetClient.call<{ compactText: string }>('read_code_skeleton', {
+      const res = await client.call<{ compactText: string }>('read_code_skeleton', {
         file,
         caller,
       });
@@ -426,7 +355,7 @@ export function createShadowMcpServer(
   // 2.78 提测回归清单（纯静态汇总 git diff + 已完成待办 + 任务包）
   server.tool(
     'generate_release_notes',
-    'Generate a clean QA handoff / release regression checklist in Markdown from git diff, completed workspace todos, and archived task packets.',
+    'Generate a clean QA handoff / release regression checklist in Markdown from git diff, migrated project tasks, and archived task packets.',
     { baseRef: z.string().optional().describe('Optional git base ref, e.g. origin/main or v2.3.0.') },
     async ({ baseRef }) => {
       const res = await client.call<{ markdown: string }>('generate_release_notes', { baseRef, caller });
@@ -434,93 +363,97 @@ export function createShadowMcpServer(
     },
   );
 
-  // 2.8 工作区人类待办队列（主动查询“还有什么没做”或被动看到待办提示后拉取，含本地截图附件路径）
+  // 2.8 全局待办队列（主动查询“还有什么没做”或被动看到待办提示后拉取，含本地截图附件路径）
   if (isEnabled('todos')) {
-  server.tool(
-    'list_todos',
-    'List deferred human tasks queued for this workspace (distinct from AI memory). Call this when the user asks what is left to do, or when you see a [Workspace Todos: N pending] nudge.',
-    {
-      status: z.enum(['all', 'pending', 'in-progress', 'done']).optional(),
-      includeDetails: z.boolean().optional().describe('Return full records with original multiline notes, rich text and attachment metadata.'),
-    },
-    async ({ status, includeDetails }) => {
-      const res = await client.call<{ compactText: string; todos: WorkspaceTodo[] }>('list_todos', { status: status ?? 'all', caller }).catch(() => {
-        const todos = listWorkspaceTodos(workspace, status ?? 'all');
-        return { todos, compactText: formatTodosCompact(todos) };
+    // Windows named pipes are keyed by project hash only. Do not send a write
+    // to a service using a different cache, or retry a write after an IPC timeout.
+    async function todoCall<T>(method: IpcMethod, params: object, local: () => T): Promise<T> {
+      const { paths } = resolveTodoWorkspace(workspace);
+      const service = new IpcClient(paths.socketPath);
+      const health = await service.health().catch(error => {
+        if (!offline(error)) throw error;
+        return undefined;
       });
-      if (includeDetails) {
-        const records = { todos: res.todos };
-        return { structuredContent: records, content: [{ type: 'text', text: JSON.stringify(records) }] };
+      if (health?.todoScope === 'global' && path.relative(health.shadowDir, paths.rootDir) === '') {
+        return service.call<T>(method, { ...params, caller });
       }
-      return { content: [{ type: 'text', text: res.compactText }] };
-    },
-  );
+      return asHistoryCaller(caller, local);
+    }
 
-  server.tool(
-    'add_todo',
-    'Add a new deferred human task to the current workspace todo queue.',
-    {
-      title: z.string().describe('Short task title.'),
-      note: z.string().optional().describe('Optional details or context.'),
-      priority: z.enum(['high', 'normal']).optional(),
-    },
-    async ({ title, note, priority }) => {
-      try {
-        const res = await client.call<{ id: string; title: string }>('add_todo', { title, note, priority, caller });
+    server.tool(
+      'list_todos',
+      'List deferred human tasks in the global queue shared across projects (distinct from AI memory). Call this when the user asks what is left to do, or when you see a [Global Todos: N pending] nudge.',
+      {
+        status: z.enum(['all', 'pending', 'in-progress', 'done']).optional(),
+        includeDetails: z.boolean().optional().describe('Return full records with original multiline notes, rich text and attachment metadata.'),
+      },
+      async ({ status, includeDetails }) => {
+        const res = await todoCall<{ compactText: string; todos: WorkspaceTodo[] }>('list_todos', { status: status ?? 'all' }, () => {
+          const todos = listWorkspaceTodos(workspace, status ?? 'all');
+          return { todos, compactText: formatTodosCompact(todos) };
+        });
+        if (includeDetails) {
+          const records = { todos: res.todos };
+          return { structuredContent: records, content: [{ type: 'text', text: JSON.stringify(records) }] };
+        }
+        return { content: [{ type: 'text', text: res.compactText }] };
+      },
+    );
+
+    server.tool(
+      'add_todo',
+      'Add a new deferred human task to the global todo queue.',
+      {
+        title: z.string().describe('Short task title.'),
+        note: z.string().optional().describe('Optional details or context.'),
+        priority: z.enum(['high', 'normal']).optional(),
+      },
+      async ({ title, note, priority }) => {
+        const input = { title, note, priority };
+        const res = await todoCall('add_todo', input, () => addWorkspaceTodo(workspace, input));
         return { content: [{ type: 'text', text: `OK: added ${res.id} ${res.title}` }] };
-      } catch (error) {
-        if (!['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code || '')) throw error;
-        const created = asHistoryCaller(caller, () => addWorkspaceTodo(workspace, { title, note, priority }));
-        return { content: [{ type: 'text', text: `OK: added ${created.id} ${created.title}` }] };
-      }
-    },
-  );
+      },
+    );
 
-  server.tool(
-    'update_todo',
-    'Edit an existing workspace todo (title, note, priority, or status).',
-    {
-      id: z.string().describe('Todo ID, e.g. T-01.'),
-      title: z.string().optional(),
-      note: z.string().optional(),
-      priority: z.enum(['high', 'normal']).optional(),
-      status: z.enum(['pending', 'in-progress', 'done']).optional(),
-    },
-    async ({ id, title, note, priority, status }) => {
-      try {
-        const res = await client.call<{ id: string; status: string }>('update_todo', { id, title, note, priority, status, caller });
+    server.tool(
+      'update_todo',
+      'Edit an existing global todo (title, note, priority, or status).',
+      {
+        id: z.string().describe('Todo ID, e.g. T-01.'),
+        title: z.string().optional(),
+        note: z.string().optional(),
+        priority: z.enum(['high', 'normal']).optional(),
+        status: z.enum(['pending', 'in-progress', 'done']).optional(),
+      },
+      async ({ id, title, note, priority, status }) => {
+        const input = { id, title, note, priority, status };
+        const res = await todoCall('update_todo', input, () => editWorkspaceTodo(workspace, input));
         return { content: [{ type: 'text', text: `OK: updated ${res.id} (${res.status})` }] };
-      } catch (error) {
-        if (!['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code || '')) throw error;
-        const updated = asHistoryCaller(caller, () => editWorkspaceTodo(workspace, { id, title, note, priority, status }));
-        return { content: [{ type: 'text', text: `OK: updated ${updated.id} (${updated.status})` }] };
-      }
-    },
-  );
+      },
+    );
 
-  server.tool(
-    'delete_todo',
-    'Delete a workspace todo by ID.',
-    { id: z.string().describe('Todo ID, e.g. T-01.') },
-    async ({ id }) => {
-      await client.call('delete_todo', { id, caller });
-      return { content: [{ type: 'text', text: `OK: deleted ${id}` }] };
-    },
-  );
+    server.tool(
+      'delete_todo',
+      'Delete a global todo by ID.',
+      { id: z.string().describe('Todo ID, e.g. T-01.') },
+      async ({ id }) => {
+        await todoCall('delete_todo', { id }, () => deleteWorkspaceTodo(workspace, id));
+        return { content: [{ type: 'text', text: `OK: deleted ${id}` }] };
+      },
+    );
 
-  server.tool(
-    'update_todo_status',
-    'Mark a workspace todo as in-progress or done after confirming with the user and completing it.',
-    {
-      id: z.string().describe('Todo ID, e.g. T-01.'),
-      status: z.enum(['pending', 'in-progress', 'done']),
-    },
-    async ({ id, status }) => {
-      const res = await client.call<{ id: string; status: string }>('update_todo_status', { id, status, caller });
-      return { content: [{ type: 'text', text: `OK: ${res.id} -> ${res.status}` }] };
-    },
-  );
-
+    server.tool(
+      'update_todo_status',
+      'Mark a global todo as in-progress or done after confirming with the user and completing it.',
+      {
+        id: z.string().describe('Todo ID, e.g. T-01.'),
+        status: z.enum(['pending', 'in-progress', 'done']),
+      },
+      async ({ id, status }) => {
+        const res = await todoCall('update_todo_status', { id, status }, () => editWorkspaceTodo(workspace, { id, status }));
+        return { content: [{ type: 'text', text: `OK: ${res.id} -> ${res.status}` }] };
+      },
+    );
   }
 
   // 3. 守护进程健康状态查询

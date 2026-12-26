@@ -53,7 +53,8 @@ export function generateReleaseNotes(
   const statOut = range ? git(projectRoot, ['diff', '--stat', range, '--']).trimEnd() : changedFiles.join('\n');
   const commits = range ? git(projectRoot, ['log', '-n', '8', '--pretty=format:- %h %s', range.replace('...', '..'), '--']) : '';
   const scope = gitAvailable ? range ?? '当前工作树（含暂存与未跟踪文件）' : 'Git 不可用，仅汇总本地待办与任务';
-  const doneTodos = listWorkspaceTodos(workspace, 'done');
+  // Never put unrelated personal tasks in a project's QA handoff.
+  const doneTodos = listWorkspaceTodos(workspace, 'done').filter(todo => todo.legacyProjectHash === workspace.paths.projectHash);
   const tasks = listTaskPackets(workspace);
 
   const focusAreas = new Set<string>();

@@ -2953,7 +2953,7 @@ dependencies = [
 
 [[package]]
 name = "quiai-loom-check"
-version = "0.5.11"
+version = "0.5.12"
 dependencies = [
  "clap",
  "quiai-loom-core",
@@ -2966,14 +2966,14 @@ dependencies = [
 
 [[package]]
 name = "quiai-loom-core"
-version = "0.5.11"
+version = "0.5.12"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "quiai-loom-desktop"
-version = "0.5.11"
+version = "0.5.12"
 dependencies = [
  "quiai-loom-core",
  "quiai-loom-plugin-git-safety",
@@ -2992,14 +2992,14 @@ dependencies = [
 
 [[package]]
 name = "quiai-loom-plugin-git-safety"
-version = "0.5.11"
+version = "0.5.12"
 dependencies = [
  "quiai-loom-core",
 ]
 
 [[package]]
 name = "quiai-loom-plugin-port-radar"
-version = "0.5.11"
+version = "0.5.12"
 dependencies = [
  "quiai-loom-core",
 ]

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { bridge } from '@/bridge/tauri';
-import type { TodoGroup, TodoItem } from '@/bridge/types';
+import type { TodoItem } from '@/bridge/types';
 import { TodoComposerModal, type TodoDraft } from '@/components/TodoComposerModal';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import { newTodoCreationKey } from '@/lib/utils';
@@ -21,9 +21,15 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function TodosPage() {
-  const { todos, projectRoot, workspaceName, refreshTodos } = useAppStore();
-  const [scope, setScope] = useState<'project' | 'all'>('project');
+  const { todos, refreshTodos } = useAppStore();
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'done'>('pending');
+  useEffect(() => {
+    const sync = () => void refreshTodos();
+    sync();
+    window.addEventListener('focus', sync);
+    return () => window.removeEventListener('focus', sync);
+  }, [refreshTodos]);
+
   const [query, setQuery] = useState('');
 
   // Quick 1-line inline composer (Enter to create instantly)
@@ -31,14 +37,12 @@ export function TodosPage() {
   const [quickHigh, setQuickHigh] = useState(false);
   const [quickSaving, setQuickSaving] = useState(false);
 
-  const [allTodos, setAllTodos] = useState<{ groups: TodoGroup[]; error?: string } | null>(null);
-  const allRequest = useRef(0);
   const quickKey = useRef<{ title: string; high: boolean; key: string } | null>(null);
 
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
-  const [editing, setEditing] = useState<{ projectRoot: string; todo: TodoItem } | null>(null);
+  const [editing, setEditing] = useState<TodoItem | null>(null);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 
   useEffect(() => {
@@ -53,23 +57,6 @@ export function TodosPage() {
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [lightboxSrc]);
-
-  const loadAllGroups = useCallback(async () => {
-    const request = ++allRequest.current;
-    setAllTodos(null);
-    try {
-      const res = await bridge.queryAllTodos();
-      if (request === allRequest.current) setAllTodos(res);
-    } catch (err) {
-      if (request === allRequest.current) {
-        setAllTodos({ groups: [], error: (err instanceof Error ? err.message : String(err)) || '待办读取失败' });
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    if (scope === 'all') void loadAllGroups();
-  }, [scope, loadAllGroups]);
 
   const filterList = useCallback(
     (list: TodoItem[]) => {
@@ -90,25 +77,18 @@ export function TodosPage() {
     [query, statusFilter],
   );
 
-  const projectTodos = useMemo(() => todos.status === 'ready' ? filterList(todos.data) : [], [filterList, todos]);
+  const visibleTodos = useMemo(() => todos.status === 'ready' ? filterList(todos.data) : [], [filterList, todos]);
   const counts = useMemo(() => {
-    const items = scope === 'all'
-      ? allTodos && !allTodos.error ? allTodos.groups.flatMap(g => g.todos) : null
-      : todos.status === 'ready' ? todos.data : todos.status === 'empty' ? [] : null;
+    const items = todos.status === 'ready' ? todos.data : todos.status === 'empty' ? [] : null;
     if (!items) return null;
     const done = items.filter(t => t.done).length;
     return { pending: items.length - done, done, total: items.length };
-  }, [scope, allTodos, todos]);
-
-  const handleRefresh = async () => {
-    if (scope === 'all') await loadAllGroups();
-    else await refreshTodos();
-  };
+  }, [todos]);
 
   const handleQuickCreate = async () => {
     const clean = quickTitle.trim();
     const high = quickHigh;
-    if (!clean || !projectRoot || quickSaving) return;
+    if (!clean || quickSaving) return;
     setQuickSaving(true);
     try {
       const cached = quickKey.current;
@@ -116,7 +96,7 @@ export function TodosPage() {
         ? cached.key
         : newTodoCreationKey();
       quickKey.current = { title: clean, high, key: creationKey };
-      await bridge.createTodo(projectRoot, {
+      await bridge.createTodo({
         creationKey,
         title: clean,
         note: '',
@@ -127,7 +107,7 @@ export function TodosPage() {
       setQuickTitle('');
       setQuickHigh(false);
       toast.success('已速记到待办');
-      await handleRefresh();
+      await refreshTodos();
     } catch (err) {
       // Keep the key so a retry is idempotent; editing the title generates a fresh one.
       toast.error(err instanceof Error ? err.message : String(err));
@@ -137,10 +117,8 @@ export function TodosPage() {
   };
 
   const handleSubmit = async (draft: TodoDraft) => {
-    const targetRoot = editing?.projectRoot || projectRoot;
-    if (!targetRoot) throw new Error('请先选择工作区');
     if (draft.id) {
-      await bridge.editTodo(targetRoot, {
+      await bridge.editTodo({
         id: draft.id,
         expectedRevision: draft.expectedRevision,
         title: draft.title,
@@ -152,7 +130,7 @@ export function TodosPage() {
       });
       toast.success('待办已更新');
     } else {
-      await bridge.createTodo(targetRoot, {
+      await bridge.createTodo({
         creationKey: draft.creationKey,
         title: draft.title,
         note: draft.note,
@@ -163,24 +141,24 @@ export function TodosPage() {
       toast.success('已新建待办');
     }
     setEditing(null);
-    await handleRefresh();
+    await refreshTodos();
   };
 
-  const handleToggle = async (targetRoot: string, t: TodoItem) => {
+  const handleToggle = async (t: TodoItem) => {
     try {
-      await bridge.toggleTodoStatus(targetRoot, t.id, !t.done, t.revision);
-      await handleRefresh();
+      await bridge.toggleTodoStatus(t.id, !t.done, t.revision);
+      await refreshTodos();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     }
   };
 
-  const handleRemove = async (targetRoot: string, t: TodoItem) => {
+  const handleRemove = async (t: TodoItem) => {
     try {
-      await bridge.removeTodo(targetRoot, t.id);
+      await bridge.removeTodo(t.id);
       setConfirmDeleteId(null);
       toast.success('已删除待办');
-      await handleRefresh();
+      await refreshTodos();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     }
@@ -202,7 +180,7 @@ export function TodosPage() {
   const toggleExpand = (id: string) =>
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
 
-  const renderTodoCard = (targetRoot: string, t: TodoItem) => {
+  const renderTodoCard = (t: TodoItem) => {
     const hasDetails = Boolean(t.contentHtml || t.note || t.attachments?.length);
     const expanded = Boolean(expandedIds[t.id]);
     const isHigh = t.priority === 'high';
@@ -211,7 +189,7 @@ export function TodosPage() {
 
     return (
       <div
-        key={`${targetRoot}:${t.id}`}
+        key={t.id}
         onClick={() => hasDetails && toggleExpand(t.id)}
         style={{ backgroundImage: 'var(--card-bg)' }}
         className={`group relative overflow-hidden rounded-xl border transition-all duration-150 ${
@@ -236,7 +214,7 @@ export function TodosPage() {
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                void handleToggle(targetRoot, t);
+                void handleToggle(t);
               }}
               className={`mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition-all cursor-pointer ${
                 t.done
@@ -302,7 +280,7 @@ export function TodosPage() {
                 size="icon"
                 className="h-7 w-7"
                 onClick={() => {
-                  setEditing({ projectRoot: targetRoot, todo: t });
+                  setEditing(t);
                   setComposerOpen(true);
                 }}
                 title="编辑待办"
@@ -314,7 +292,7 @@ export function TodosPage() {
                   variant="destructive"
                   size="sm"
                   className="h-7 px-2 text-[11px]"
-                  onClick={() => void handleRemove(targetRoot, t)}
+                  onClick={() => void handleRemove(t)}
                 >
                   确认删
                 </Button>
@@ -383,72 +361,63 @@ export function TodosPage() {
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
-      {/* Header + Scope Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">待办队列</h1>
           <p className="text-xs text-[var(--fg-muted)]">
-            敲回车秒记、点卡片展开图文详情，支持复制给 AI 与跨工作区汇总
+            与 Agent 共享待办，按回车快速保存。
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Tabs value={scope} onValueChange={(v) => setScope(v === 'all' ? 'all' : 'project')}>
-            <TabsList>
-              <TabsTrigger value="project">当前项目</TabsTrigger>
-              <TabsTrigger value="all">全部工作区</TabsTrigger>
-            </TabsList>
-          </Tabs>
-          <Button variant="outline" size="icon" onClick={() => void handleRefresh()} title="刷新">
+          <Button variant="outline" size="icon" onClick={() => void refreshTodos()} title="刷新">
             <RefreshCw className="h-3.5 w-3.5" />
           </Button>
         </div>
       </div>
 
       {/* Inline 1-Line Quick Add Bar + Rich Image Composer Trigger */}
-      {projectRoot && (
-        <Card className="flex flex-wrap items-center gap-2 p-2.5">
-          <Plus className="ml-1.5 h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
-          <input
-            value={quickTitle}
-            disabled={quickSaving}
-            onChange={(e) => setQuickTitle(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                void handleQuickCreate();
-              }
-            }}
-            placeholder="快速记一条待办，按 Enter 直接保存…"
-            className="h-8 min-w-[200px] flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--fg-muted)]"
-          />
-          <Button
-            variant={quickHigh ? 'destructive' : 'ghost'}
-            size="sm"
-            onClick={() => setQuickHigh((v) => !v)}
-            title="标记高优先级"
-          >
-            <Flame className="h-3.5 w-3.5" />
-            高优
+      <Card className="flex flex-wrap items-center gap-2 p-2.5">
+        <Plus className="ml-1.5 h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+        <input
+          value={quickTitle}
+          disabled={quickSaving}
+          onChange={(e) => setQuickTitle(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void handleQuickCreate();
+            }
+          }}
+          placeholder="快速记一条待办，按 Enter 直接保存…"
+          className="h-8 min-w-[200px] flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--fg-muted)]"
+        />
+        <Button
+          variant={quickHigh ? 'destructive' : 'ghost'}
+          size="sm"
+          onClick={() => setQuickHigh((v) => !v)}
+          title="标记高优先级"
+        >
+          <Flame className="h-3.5 w-3.5" />
+          高优
+        </Button>
+        {quickTitle.trim() && (
+          <Button variant="primary" size="sm" disabled={quickSaving} onClick={() => void handleQuickCreate()}>
+            {quickSaving ? '保存中…' : '保存'}
           </Button>
-          {quickTitle.trim() && (
-            <Button variant="primary" size="sm" disabled={quickSaving} onClick={() => void handleQuickCreate()}>
-              {quickSaving ? '保存中…' : '保存'}
-            </Button>
-          )}
-          <div className="h-4 w-px bg-[var(--border)]" />
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setEditing(null);
-              setComposerOpen(true);
-            }}
-          >
-            <ImagePlus className="h-3.5 w-3.5" />
-            图文新建
-          </Button>
-        </Card>
-      )}
+        )}
+        <div className="h-4 w-px bg-[var(--border)]" />
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setEditing(null);
+            setComposerOpen(true);
+          }}
+        >
+          <ImagePlus className="h-3.5 w-3.5" />
+          图文新建
+        </Button>
+      </Card>
 
       {/* Search + Status Filter Pills */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -471,46 +440,22 @@ export function TodosPage() {
       </div>
 
       {/* Todo Cards List */}
-      {scope === 'project' ? (
-        <>
-          {!projectRoot && <StateBanner kind="empty" message="请先在左侧选择工作区" />}
-          {todos.status === 'loading' && <StateBanner kind="loading" message="加载待办队列…" />}
-          {todos.status === 'error' && <StateBanner kind="error" message={todos.error} />}
-          {todos.status === 'empty' && <StateBanner kind="empty" message="当前工作区暂无待办，在上方敲回车即可速记" />}
-          {todos.status === 'ready' && (
-            <div className="space-y-2">
-              {projectTodos.length === 0 ? (
-                <StateBanner kind="empty" message="当前筛选下没有待办" />
-              ) : (
-                projectTodos.map((t) => renderTodoCard(projectRoot, t))
-              )}
-            </div>
+      {todos.status === 'loading' && <StateBanner kind="loading" message="加载待办队列…" />}
+      {todos.status === 'error' && <StateBanner kind="error" message={todos.error} />}
+      {todos.status === 'empty' && <StateBanner kind="empty" message="暂无待办，在上方敲回车即可速记" />}
+      {todos.status === 'ready' && (
+        <div className="space-y-2">
+          {visibleTodos.length === 0 ? (
+            <StateBanner kind="empty" message="当前筛选下没有待办" />
+          ) : (
+            visibleTodos.map((t) => renderTodoCard(t))
           )}
-        </>
-      ) : (
-        <div className="space-y-4">
-          {!allTodos && <StateBanner kind="loading" message="正在汇总全部工作区待办…" />}
-          {allTodos?.error && <StateBanner kind="error" message={allTodos.error} />}
-          {counts?.total === 0 && <StateBanner kind="empty" message="暂无跨工作区待办记录" />}
-          {allTodos?.groups.map((g) => {
-            const list = filterList(g.todos);
-            if (list.length === 0) return null;
-            return (
-              <div key={g.projectRoot || g.workspace} className="space-y-2">
-                <div className="flex items-center gap-2 px-1 text-xs font-semibold text-[var(--fg-muted)]">
-                  <span>{g.workspace || workspaceName || g.projectRoot}</span>
-                  <Badge tone="neutral">{list.length}</Badge>
-                </div>
-                {list.map((t) => renderTodoCard(g.projectRoot, t))}
-              </div>
-            );
-          })}
         </div>
       )}
 
       <TodoComposerModal
         open={composerOpen}
-        editingTodo={editing?.todo ?? null}
+        editingTodo={editing}
         onClose={() => {
           setComposerOpen(false);
           setEditing(null);

@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Copy, Cpu, FileCode2, Plug, RefreshCw, Save, ShieldAlert, Terminal } from 'lucide-react';
 import { toast } from 'sonner';
@@ -9,8 +10,8 @@ import {
   type ProjectRulesState,
   type RuntimePrereqs,
 } from '@/bridge/ops';
-import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
-import { useAppStore } from '@/stores/useAppStore';
+import { Badge, Button, Card } from '@/components/ui/primitives';
+import { usePluginDirectory } from '@/stores/useAppStore';
 
 const AGENT_LABELS: Record<AgentAdapterId, string> = {
   'claude-code': 'Claude Code',
@@ -22,7 +23,7 @@ const AGENT_LABELS: Record<AgentAdapterId, string> = {
 };
 
 export function HarnessPage() {
-  const { projectRoot } = useAppStore();
+  const projectRoot = usePluginDirectory('ai-harness');
   const [agents, setAgents] = useState<Record<AgentAdapterId, boolean>>({
     'claude-code': false,
     antigravity: false,
@@ -86,7 +87,7 @@ export function HarnessPage() {
     action: 'on' | 'off' | 'sync' | `connect:${string}` | `disconnect:${string}`,
   ) => {
     if (!projectRoot) {
-      toast.error('请先选择工作区');
+      toast.error('请先在插件详情页配置目录');
       return;
     }
     setBusy(action);
@@ -158,11 +159,9 @@ export function HarnessPage() {
       </div>
 
       {!projectRoot && (
-        <StateBanner
-          kind="empty"
-          title="未选择工作区"
-          description="可查看本机 Agent 检测结果；选择工作区后即可开启一键接管与规则同步。"
-        />
+        <Card className="p-4 text-xs">
+          请在<Link className="underline" to="/tools/ai-harness"> AI 接管插件详情 </Link>配置目录后进行规则同步。
+        </Card>
       )}
 
       <Card className="space-y-3 p-4">

@@ -50,7 +50,7 @@ export const harnessBridge = {
   },
 
   async syncHarness(project: string): Promise<void> {
-    if (!project) throw new Error('请先选择工作区');
+    if (!project) throw new Error('请先在 AI 接管插件详情页配置目录');
     const status = await parseInvoke('configure_harness', { action: 'status', project, disabled: '' });
     const disabled = status.disabled ?? [];
     if (!Array.isArray(disabled) || !disabled.every(agent => typeof agent === 'string')) {
@@ -61,15 +61,15 @@ export const harnessBridge = {
       throw new Error('同步未全部完成：' + result.errors.filter(e => typeof e === 'string').join('；'));
     }
     if (result.enabled !== true || result.project !== project || !Array.isArray(result.agents)) {
-      throw new Error('本地服务未确认当前工作区已同步。请检查接入状态。');
+      throw new Error('本地服务未确认当前项目目录已同步。请检查接入状态。');
     }
   },
 
   async runPreflight(projectRoot: string): Promise<AsyncState<unknown>> {
     try {
-      if (!projectRoot) throw new Error('请先选择工作区');
+      if (!projectRoot) throw new Error('请先在 AI 接管插件详情页配置目录');
       const data = await parseInvoke('run_project_preflight', { projectRoot });
-      if (data.exists !== true) throw new Error('未确认工作区路径可用');
+      if (data.exists !== true) throw new Error('未确认项目目录路径可用');
       return { status: 'ready', data };
     } catch (err) {
       return { status: 'error', error: errText(err) };

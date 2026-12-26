@@ -1,3 +1,4 @@
+import { pluginDirectory } from '@/lib/pluginDirectories';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { PluginDoctorResult } from '@quiai/loom-protocol';
@@ -31,39 +32,40 @@ function needsAttention({ warning, report }: Outcome) {
 }
 
 export function OnboardingModal({ onClose }: { onClose: () => void }) {
-  const { projectRoot, plugins, refreshPlugins } = useAppStore();
+  const { directories, plugins, refreshPlugins } = useAppStore();
   const [selected, setSelected] = useState('frontend');
   const [checking, setChecking] = useState('');
   const [results, setResults] = useState<Outcome[]>([]);
   const preset = ROLE_PRESETS.find((r) => r.id === selected) ?? ROLE_PRESETS[0];
   const issues = results.filter(needsAttention);
-  const scope = (id: string) => id === 'sentry-observability' ? '' : projectRoot;
+  const scope = (id: string) => pluginDirectory(directories, id);
 
   async function recheck(id: string) {
     try {
-      const report = await readDoctor(projectRoot, id);
-      recordDoctor(projectRoot, id, report);
+      const report = await readDoctor(scope(id), id);
+      recordDoctor(scope(id), id, report);
       setResults(rows => rows.map(row => row.id === id ? { ...row, report } : row));
     } catch (error) {
       setResults(rows => rows.map(row => row.id === id
         ? { ...row, report: undefined, warning: '安装后复查失败，' + String(error) } : row));
     }
-    if (useAppStore.getState().projectRoot === projectRoot) await refreshPlugins();
+    if (useAppStore.getState().directories === directories) await refreshPlugins();
   }
 
   const handleApply = async () => {
-    if (!projectRoot || plugins.status !== 'ready' || checking) return;
+    if (plugins.status !== 'ready' || checking) return;
     const rows: Outcome[] = [];
     for (const id of preset.plugins) {
-      if (useAppStore.getState().projectRoot !== projectRoot) return;
+      if (useAppStore.getState().directories !== directories) return;
       const plugin = plugins.data.find(p => p.id === id);
       const name = plugin?.name ?? id;
       setChecking(name);
       try {
         if (!plugin) throw new Error('插件未注册');
+        if (plugin.scope === 'project' && !scope(id)) throw new Error('请在插件详情页配置目录');
         const { report, warning } = await pluginsBridge.setEnabled(scope(id), id, true);
-        const checked = report ?? await readDoctor(projectRoot, id);
-        recordDoctor(projectRoot, id, checked);
+        const checked = report ?? await readDoctor(scope(id), id);
+        recordDoctor(scope(id), id, checked);
         rows.push({ id, name, warning, report: checked });
       } catch (err) {
         rows.push({ id, name, warning: err instanceof Error ? err.message : String(err) });
@@ -130,7 +132,7 @@ export function OnboardingModal({ onClose }: { onClose: () => void }) {
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={!!checking}>{results.length ? '完成' : '取消'}</Button>
           {!results.length && <Button variant="primary" onClick={() => void handleApply()}
-            disabled={!!checking || !projectRoot || plugins.status !== 'ready'}>
+            disabled={!!checking || plugins.status !== 'ready'}>
             {checking ? '检查中…' : '一键启用所选方案'}
           </Button>}
         </DialogFooter>

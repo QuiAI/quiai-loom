@@ -35,13 +35,6 @@ export interface TodoItem {
   status?: string;
 }
 
-export interface TodoGroup {
-  projectRoot: string;
-  workspace: string;
-  todos: TodoItem[];
-  error?: string;
-}
-
 export interface SourceItem {
   alias: string;
   kind: string;

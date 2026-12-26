@@ -15,6 +15,7 @@ import {
 } from '../../../plugins/git-safety/src/file-locks.js';
 import {
   addWorkspaceTodo,
+  resolveTodoWorkspace,
   deleteWorkspaceTodo,
   editWorkspaceTodo,
   listWorkspaceTodos,
@@ -50,7 +51,7 @@ test('Bug 1: deleted todo IDs are never recycled and stale IDs cannot complete n
   assert.equal(remaining[0].status, 'pending');
 });
 
-test('create receipts are project-local and survive edits, deletion and store reopen', t => {
+test('create receipts are global and survive edits, deletion and store reopen', t => {
   const root = makeTempDir('loom-create-retry-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const open = (name: string) => new ShadowWorkspace(path.join(root, name), path.join(root, 'cache'));
@@ -61,7 +62,7 @@ test('create receipts are project-local and survive edits, deletion and store re
   assert.throws(() => addWorkspaceTodo(ws, { ...input, note: 'new' }), /打开该记录编辑/);
   updateWorkspaceTodoStatus(ws, first.id, 'done');
   assert.equal(addWorkspaceTodo(ws, input).status, 'done');
-  assert.equal(addWorkspaceTodo(open('B'), input).id, 'T-01');
+  assert.equal(addWorkspaceTodo(open('B'), input).status, 'done');
   deleteWorkspaceTodo(ws, first.id);
   assert.throws(() => addWorkspaceTodo(open('A'), input), /已被删除/);
   assert.equal(addWorkspaceTodo(ws, { ...input, creationKey: '34'.repeat(16) }).id, 'T-02');
@@ -243,7 +244,7 @@ test('a damaged todo store fails closed for reads and every mutation until resto
   fs.mkdirSync(host);
   const ws = new ShadowWorkspace(host, path.join(root, 'cache'));
   const { id } = addWorkspaceTodo(ws, { title: 'original' });
-  const file = path.join(ws.paths.rootDir, 'todos.json');
+  const file = path.join(resolveTodoWorkspace(ws).paths.rootDir, 'todos.json');
   const original = fs.readFileSync(file, 'utf8');
   for (const damaged of [original.slice(0, -8), '', 'null', '{}', '{"items":[],"nextSeq":null}', '[{}]']) {
     fs.writeFileSync(file, damaged);
