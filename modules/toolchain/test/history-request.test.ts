@@ -8,6 +8,49 @@ import { ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
 import { cliWorkspaces, historyRequest, runHistoryCli } from '../src/cli/history.js';
 import { listHistory, projectContext, traceOperation } from '../runtime/operation-history.mjs';
 
+test('plugin directory shortcuts share saved paths across plugins without changing assignments or legacy sources', async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-shortcuts-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  t.mock.method(os, 'homedir', () => home);
+  const config = path.join(home, '.config', 'quiteer-loom');
+  const a = path.join(home, '项目 甲 🦦');
+  const b = path.join(home, '项目 乙');
+  const c = path.join(home, '旧目录');
+  const missing = path.join(home, 'missing');
+  for (const dir of [config, a, b, c]) fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(config, 'preferences.json');
+  const registry = path.join(config, 'workspaces.json');
+  const original = JSON.stringify([{ path: missing, folders: [c, a, missing, file], sources: [{ alias: 'kept' }] }]);
+  fs.writeFileSync(registry, original);
+  fs.writeFileSync(file, JSON.stringify({ 'pluginDirectory.codegraph': a, recentPluginDirectories: 'invalid' }));
+  const read = () => historyRequest({ action: 'recent-directories' });
+  const save = (id: string, value: string) => historyRequest({ action: 'preferences-set', key: 'pluginDirectory.' + id, value });
+  assert.deepEqual(await read(), [a, c]);
+  await save('codegraph', b);
+  assert.deepEqual(await read(), [b, a, c]);
+  await save('git-safety', a);
+  await save('git-safety', '');
+  assert.deepEqual(await read(), [a, b, c]);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8'))['pluginDirectory.codegraph'], b);
+  await save('ai-harness', b + path.sep);
+  const repeated = await read();
+  assert.equal(repeated.length, 3);
+  assert.equal(path.resolve(repeated[0]), b);
+  fs.rmdirSync(b);
+  assert.deepEqual(await read(), [a, c]);
+  assert.equal(fs.readFileSync(registry, 'utf8'), original);
+  assert.deepEqual(fs.readdirSync(a), []);
+  assert.deepEqual(fs.readdirSync(c), []);
+  fs.writeFileSync(registry, '{');
+  assert.deepEqual(await read(), [a]);
+  const paths = Array.from({ length: 14 }, (_, i) => path.join(home, String(i)));
+  for (const dir of paths) {
+    fs.mkdirSync(dir);
+    await save('codegraph', dir);
+  }
+  assert.deepEqual(await read(), paths.slice(-12).reverse());
+});
+
 test('the desktop and CLI history handler restores a Feishu record once and exports only the filtered metadata', async t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-history-api-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));

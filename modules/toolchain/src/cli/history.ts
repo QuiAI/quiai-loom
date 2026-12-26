@@ -15,6 +15,44 @@ interface Request {
   before?: WorkspaceItem[]; after?: WorkspaceItem[];
   settings?: Record<string, string>;
 }
+const directoryPrefix = 'pluginDirectory.';
+const recentLimit = 12;
+
+function recentDirectories(settings: Record<string, string>): string[] {
+  try {
+    const values = JSON.parse(settings.recentPluginDirectories || '[]');
+    return Array.isArray(values) ? values.filter(value => typeof value === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function uniqueDirectories(paths: string[]) {
+  const seen = new Set<string>();
+  return paths.filter(dir => {
+    if (typeof dir !== 'string' || !path.isAbsolute(dir)) return false;
+    const normalized = path.resolve(dir);
+    const key = process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+async function directorySuggestions(settings: Record<string, string>) {
+  const configured = Object.entries(settings).filter(([key]) => key.startsWith(directoryPrefix)).map(([, dir]) => dir);
+  // Only read the old paths. Opening a plugin must never migrate sources or register a project.
+  const legacy = await readCliRegistry().catch(() => undefined);
+  const folders = Array.isArray(legacy?.data)
+    ? legacy.data.flatMap(ws => [ws?.path, ...(Array.isArray(ws?.folders) ? ws.folders : [])])
+    : [];
+  const paths = uniqueDirectories([...recentDirectories(settings), ...configured, ...folders]);
+  return paths.filter(dir => {
+    try { return fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory(); }
+    catch { return false; }
+  }).slice(0, recentLimit);
+}
+
 function hydratedRegistry(data: WorkspaceItem[], commitLegacy?: () => void) {
   const migrations: WorkspaceItem[] = [];
   const result = data.map(ws => {
@@ -123,6 +161,7 @@ export async function historyRequest(request: Request) {
       const result = saveDocument(ctx, 'workspaces', stripMirror(before), stripMirror(after), '修改工作区');
       return hydratedRegistry(result);
     }
+    case 'recent-directories': return directorySuggestions(readDocument(ctx, 'preferences') as Record<string, string>);
     case 'preferences-read': return readDocument(ctx, 'preferences');
     case 'preferences-import': {
       const current = readDocument(ctx, 'preferences') as Record<string,string>;
@@ -133,7 +172,13 @@ export async function historyRequest(request: Request) {
     case 'preferences-set': {
       if (!request.key || !/^[A-Za-z][a-zA-Z0-9_.-]{0,80}$/.test(request.key) || typeof request.value !== 'string') throw new Error('工作台设置无效。');
       const current = readDocument(ctx, 'preferences') as Record<string,string>;
-      saveDocument(ctx, 'preferences', current, { ...current, [request.key]: request.value }, '更改工作台设置', request.key);
+      const next = { ...current, [request.key]: request.value };
+      if (request.key.startsWith(directoryPrefix)) {
+        // Save both keys in one transaction, including the previous value on first upgrade or clear.
+        const recent = uniqueDirectories([request.value, ...recentDirectories(current), current[request.key]]);
+        next.recentPluginDirectories = JSON.stringify(recent.slice(0, recentLimit));
+      }
+      saveDocument(ctx, 'preferences', current, next, '更改工作台设置', request.key);
       return { saved: true };
     }
     default: throw new Error('未知的操作记录命令。');

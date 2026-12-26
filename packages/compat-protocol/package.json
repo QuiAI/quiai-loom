@@ -1,6 +1,6 @@
 {
   "name": "@shadow/protocol",
-  "version": "0.5.12",
+  "version": "0.5.13",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,6 @@
   "main": "./index.js",
   "types": "./index.d.ts",
   "dependencies": {
-    "@quiai/loom-protocol": "0.5.12"
+    "@quiai/loom-protocol": "0.5.13"
   }
 }

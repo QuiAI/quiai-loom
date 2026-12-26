@@ -39,7 +39,7 @@ function ensureDesktop() {
 
 export const historyBridge = {
   async request<T = unknown>(payload: {
-    action: 'list' | 'preview' | 'export-file' | 'restore' | 'remove';
+    action: 'list' | 'recent-directories' | 'preview' | 'export-file' | 'restore' | 'remove';
     id?: string;
     project?: string;
     status?: string;

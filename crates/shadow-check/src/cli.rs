@@ -88,7 +88,7 @@ Usage:
   shadow-check skills [list|installed [global]|install <id-or-source> [global|project]|enable|disable|detach|uninstall <installation-id>] [--global|--project <dir>]
   shadow-check worktrees [--project <dir>]
   shadow-check workspaces [list|add <path> [name]|rename <id> <name>|remove <id> --yes]
-  shadow-check history [list|export|export-file [path]|preview <id>|restore <id> [--token <token>] --yes|remove <id> --yes] [--project <dir>] [--search <text>]
+  shadow-check history [list|recent-directories|export|export-file [path]|preview <id>|restore <id> [--token <token>] --yes|remove <id> --yes] [--project <dir>] [--search <text>]
   shadow-check feishu [install|uninstall --yes|login|status|logout|list|create|update|delete|pull] [options]
   shadow-check feishu-tasks [list|show|claim|report|settings] [options] --json
   shadow-check plugin run <id> <action> [args...] [--json]
