@@ -20,10 +20,20 @@ pub(crate) fn managed_hook_options(mut opts: CliOptions) -> Option<CliOptions> {
         if state.get("enabled").and_then(JsonValue::as_bool) != Some(true) {
             return None;
         }
-        let project = state
-            .get("project")
-            .and_then(JsonValue::as_str)
-            .filter(|p| !p.is_empty())?;
+        let project = state.get("project").and_then(JsonValue::as_str)?;
+        let cwd;
+        let project = if project.is_empty()
+            && state.get("followCwd").and_then(JsonValue::as_bool) == Some(true)
+        {
+            // Match managed MCP routing. Never fall back to the last workspace or home.
+            cwd = std::fs::canonicalize(&opts.project_root).ok()?;
+            cwd.ancestors().find(|dir| dir.join(".git").exists())?.to_str()?
+        } else {
+            if project.is_empty() {
+                return None;
+            }
+            project
+        };
         let disabled = state.get("disabled").and_then(JsonValue::as_array);
         let group = match opts.subcommand {
             Subcommand::SourcePrompt => "plugins",

@@ -384,6 +384,26 @@ async function main(): Promise<void> {
   if (args.command === 'feishu') {
     const extraArgs = process.argv.slice(4);
     const sub = args.subArg ?? 'status';
+    if (['status', 'login', 'logout', 'web-read', 'web-open', 'web-tasks'].includes(sub)) {
+      try {
+        const { feishuWeb } = await import('./feishu-web.js');
+        const result = await feishuWeb(sub, extraArgs);
+        if (result) {
+          console.log(JSON.stringify(result));
+          return;
+        }
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : '';
+        const message = /^(飞书|请安装 Chrome|当前账号|请选择有效|无法读取飞书|没有可预览|正文过长)/.test(detail) &&
+          !/https?:|\n/.test(detail) ? detail : '飞书网页访问失败，请检查浏览器、网络或登录状态。';
+        const code = message.includes('取消') ? 'FEISHU_LOGIN_CANCELLED' : 'FEISHU_WEB_ERROR';
+        const failure = JSON.stringify({ ok: false, incomplete: true, code, message });
+        if (extraArgs.includes('--json')) console.log(failure);
+        console.error(failure);
+        process.exitCode = 1;
+        return;
+      }
+    }
     const commands = new Set(['status', 'login', 'qr-login', 'logout', 'install', 'uninstall', 'list', 'create', 'update', 'delete', 'pull', 'report-back']);
     if (!commands.has(sub)) throw new Error(`未知飞书操作：${sub}`);
     let command = sub === 'status' ? 'auth-status' : sub;

@@ -4,14 +4,18 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { applyRemoteRestore, atomicJson, listHistory, lookupHistory, previewRestore, projectContext, readDocument, removeHistory, restoreHistory, saveDocument, traceOperation } from '../../runtime/operation-history.mjs';
+import type { DirectoryWorkspace, DirectoryWorkspaceEdit } from '@quiai/loom-protocol';
 import { ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { openFeishuWorkspaceConfig } from '../plugins/market.js';
 import { resolvePluginDir } from '../tools/sources-registry.js';
+import { directoryWorkspaces, parseDirectoryEdit } from './directory-workspaces.js';
 
 interface WorkspaceItem { id: string; path: string; name: string; folders?: string[]; sources?: unknown[] }
 interface Request {
   action: string; pluginId?: string; destination?: string; id?: string; project?: string; search?: string; status?: string;
   confirmed?: boolean; token?: string; page?: number; key?: string; value?: string;
+  workspace?: DirectoryWorkspace;
+  edit?: DirectoryWorkspaceEdit; expected?: DirectoryWorkspace[];
   before?: WorkspaceItem[]; after?: WorkspaceItem[];
   settings?: Record<string, string>;
 }
@@ -161,6 +165,15 @@ export async function historyRequest(request: Request) {
       const result = saveDocument(ctx, 'workspaces', stripMirror(before), stripMirror(after), '修改工作区');
       return hydratedRegistry(result);
     }
+    case 'workspace-graph': {
+      const group = await selectedWorkspace(request.workspace?.name);
+      if (JSON.stringify(group.folders) !== JSON.stringify(request.workspace?.folders)) {
+        throw new Error('工作区目录已更改，请重新选择工作区。');
+      }
+      const { analyzeWorkspace } = await import('../plugins/workspace-graph.js');
+      return analyzeWorkspace(group, request.search);
+    }
+    case 'directory-workspaces': return directoryWorkspaces(readCliRegistry, request.edit, request.expected);
     case 'recent-directories': return directorySuggestions(readDocument(ctx, 'preferences') as Record<string, string>);
     case 'preferences-read': return readDocument(ctx, 'preferences');
     case 'preferences-import': {
@@ -224,7 +237,41 @@ async function readCliRegistry() {
   return { data: readDocument(ctx, 'workspaces') as WorkspaceItem[], commitLegacy: undefined };
 }
 
+async function selectedWorkspace(name?: string) {
+  const group = (await directoryWorkspaces(readCliRegistry)).find(item => item.name === name);
+  if (!group) throw new Error('未找到工作区，请用 workspaces folders list 核对名称。');
+  return group;
+}
+
 export async function cliWorkspaces(args: string[]) {
+  if (args[0] === 'graph' || args[0] === 'run') {
+    try {
+      const [command, name, ...rest] = args.filter(arg => arg !== '--json');
+      const group = await selectedWorkspace(name);
+      if (command === 'graph' && rest.length > 1) throw new Error('请使用 workspaces graph <名称> [符号或路径]。');
+      const result = command === 'graph'
+        ? (await import('../plugins/workspace-graph.js')).analyzeWorkspace(group, rest[0])
+        : await (await import('./workspace-run.js')).runWorkspace(group, rest);
+      if (result.incomplete) {
+        console.log(JSON.stringify({ ok: false, incomplete: true, code: 'WORKSPACE_INCOMPLETE', result }));
+        process.exitCode = 1;
+      } else console.log(JSON.stringify({ ok: true, result }));
+    } catch (error) {
+      console.log(JSON.stringify({ ok: false, code: 'WORKSPACE_ERROR', incomplete: true, message: String(error) }));
+      process.exitCode = 1;
+    }
+    return;
+  }
+  if (args[0] === 'folders') {
+    try {
+      const edit = parseDirectoryEdit(args.slice(1).filter(arg => arg !== '--json'));
+      console.log(JSON.stringify({ ok: true, result: await directoryWorkspaces(readCliRegistry, edit) }));
+    } catch (error) {
+      console.log(JSON.stringify({ ok: false, code: 'WORKSPACE_FOLDERS_ERROR', incomplete: true, message: String(error) }));
+      process.exitCode = 1;
+    }
+    return;
+  }
   const ctx = projectContext();
   const [action = 'list', target, name] = args;
   if (action === 'add' && (!target || !fs.statSync(target, { throwIfNoEntry: false })?.isDirectory())) {

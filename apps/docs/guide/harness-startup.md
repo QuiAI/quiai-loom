@@ -1,14 +1,15 @@
 # AI 接入管理 {#启动时自动接入}
 
-`ai-harness` 管理本机 AI 客户端的 MCP 服务和 Hooks。先区分两个开关。**项目插件**决定这个项目是否允许 Loom 管理接入，**启动时自动接入 AI 工具**决定当前用户是否启用自动同步。两者都开启并选定项目后，受管会话才会提供项目工具。
+## 启动时自动配置客户端
 
-## 设置插件目录
+桌面版启动时会检测本机已初始化的 AI 客户端，自动写入或修复 Loom 管理的 MCP 和 Hooks。无需创建工作区或启用市场插件。已有个人配置发生冲突时会跳过该客户端，在「设置 → AI 接入」查看告警。
 
-「AI 客户端」按客户端管理配置。点「查看配置」核对文件位置，已接入的客户端可选择「断开并恢复原配置」。如果 DeepSeek Harness 要同时打开不同仓库，请先看[固定项目与自动接入的区别](/guide/deepseek)。
+1. 在「设置 → AI 接入」查看客户端状态。新装的客户端先运行一次，再点「重新检测」和「立即同步」。
+2. 从目标 Git 仓库启动客户端，重连 MCP 并[核对项目路径](/guide/ai-agents#完成第一轮验收)。默认从进程工作目录向上查找最近的 Git 仓库。找不到仓库时，受管 MCP 不提供项目工具，受管 Hooks 跳过执行。
+3. 客户端从安装目录启动或项目没有 Git 时，可在目标目录执行 `shadow-check harness on --project .`。启动同步会保留这个选择。要恢复自动识别，点击「改为跟随当前仓库」或执行 `shadow-check harness on`。
+4. 可以断开单个客户端，或点击「关闭自动接入」。下一次启动会保留选择。需要再次接入时，点击「接入」或「开启自动接入」。
 
-1. 在「插件市场」打开「AI 接入」，选择项目目录并保存。确认插件已启用，进入「AI 接管与规则」。
-2. 查看「AI 客户端」卡片。尚未检测到客户端时，先启动一次客户端，再回到 Loom 点「重新检测」。需要同步时在目标卡片点「接入」，失败时点「重试同步」。
-3. 如需启动时自动同步，开启「启动时自动接入 AI 工具」。查看同步报告中的客户端和具体文件，再重连 MCP。新增或切换仓库后，在新仓库打开会话并[验证 daemon 与项目路径](/guide/ai-agents#完成第一轮验收)。
+下方的项目目录仅用于预检、规则同步和 [DeepSeek 独立启动命令](/guide/deepseek)。启动同步不会自动同步项目规则。内部适配器 `ai-harness` 仍遵守项目级开关，已停用的项目不提供受管工具。
 
 终端可从以下两条查询开始。`plugin list` 返回本项目各插件的 `manifest.id` 和 `enabled`。`harness status` 返回当前用户保存的 `enabled`、`project`、`agents` 和能力设置。
 
@@ -21,7 +22,7 @@ shadow-check harness status
 | --- | --- | --- |
 | 允许当前项目管理接入 | `shadow-check plugin enable ai-harness --project . --json` | 启用项目插件，只保存开关；需要时再执行同步 |
 | 打开自动接入并指定项目 | `shadow-check harness on --project .` | 更改用户级开关和活动项目，更新已初始化的客户端 |
-| 刷新接入配置 | `shadow-check harness sync --project .` | 按现有开关重新同步，关闭时不会自动打开 |
+| 刷新接入配置 | `shadow-check harness sync` | 按现有开关重新同步，关闭时不会自动打开 |
 | 逐个核实客户端 | `shadow-check plugin doctor ai-harness --project . --json` | 检查配置、托管记录和项目是否相符，查看 `result.checks` |
 | 关闭用户级自动接入 | `shadow-check harness off` | 停止受管会话的新调用，尝试回收自动配置 |
 | 只停用当前项目的接入插件 | `shadow-check plugin disable ai-harness --project . --json` | 关闭该项目的接入能力，触发适用的配置回收 |
@@ -30,14 +31,14 @@ shadow-check harness status
 
 ## 客户端与配置位置
 
-桌面「AI 客户端」列出四种客户端。DeepSeek Harness 的项目启动入口在「MCP 端点」。下表描述自动接入写入的文件，`~` 表示当前用户主目录。
+「设置 → AI 接入」列出六种客户端。下表描述自动接入写入的文件，`~` 表示当前用户主目录。
 
 | 客户端 | 受管配置 | 客户端差异 |
 | --- | --- | --- |
-| Codex | `~/.codex/config.toml`、`~/.codex/hooks.json`，可用 `CODEX_HOME` 改目录 | MCP 使用 TOML 托管段。会话启动、提交提问、编辑前后均有 Hook，编辑匹配 `apply_patch` |
+| Codex | `~/.codex/config.toml`、`~/.codex/hooks.json`，可用 `CODEX_HOME` 改目录 | MCP 使用 TOML 托管段。会话启动、提交提问、编辑前均有 Hook，编辑匹配 `apply_patch` |
 | Claude Code | `~/.claude.json`、`~/.claude/settings.json`，设置 `CLAUDE_CONFIG_DIR` 后两份文件都在指定目录 | MCP 与 Hooks 分开写入。支持提交提问以及 `Edit`、`Write`、`MultiEdit` 等事件 |
 | Cursor | `~/.cursor/mcp.json` | 自动同步只登记 MCP。显式执行 `shadow-check setup cursor` 还会写 `~/.cursor/hooks.json` |
-| Antigravity | `~/.gemini/config/mcp_config.json`、`~/.gemini/config/hooks.json` | 含启动和编辑前后 Hooks，覆盖 `replace_file_content`、`write_to_file` 等名称。查询登记链接时显式调用 `pull_source` |
+| Antigravity | `~/.gemini/config/mcp_config.json`、`~/.gemini/config/hooks.json` | 含启动和编辑前 Hooks，覆盖 `replace_file_content`、`write_to_file` 等名称。查询登记链接时显式调用 `pull_source` |
 | WorkBuddy | `~/.workbuddy/mcp.json` | 自动合并用户级 MCP 服务，不写编辑 Hooks。固定项目可用 `shadow-check setup workbuddy --project .` |
 | DeepSeek Harness | `~/.dsh/cordis.patch.yml`，可用 `DSH_HOME` 改目录 | 通过 Cordis 提供 `loom` MCP，无上述编辑 Hooks。固定项目可用 [DSH 项目配置](/guide/deepseek) |
 
@@ -45,7 +46,7 @@ Hooks 是否真正运行还取决于客户端的事件支持与信任设置。`S
 
 ## 谁可以改客户端配置
 
-其他插件声明需要提供的 MCP 或 Skill，由 `ai-harness` 统一写入客户端。核心服务通常叫 `shadow-toolchain`，DeepSeek 中叫 `loom`。声明独立 MCP 的插件使用 `loom-<插件 ID>`，例如 `loom-context7`。Skill 贡献通过 MCP 的 prompts 列表提供，是否显示取决于客户端。
+通过 `--project` 指定项目时，其他插件声明的 MCP 或 Skill 由 `ai-harness` 统一写入客户端。核心服务通常叫 `shadow-toolchain`，DeepSeek 中叫 `loom`。声明独立 MCP 的插件使用 `loom-<插件 ID>`，例如 `loom-context7`。Skill 贡献通过 MCP 的 prompts 列表提供，是否显示取决于客户端。
 
 - **自动接入**会直接更新识别出的 Loom MCP 启动项和 shadow-check Hooks。其他服务和个人 Hook 保留。同名但无法确认来自 Loom 的服务仍会报告冲突。
 - **手动接入**适用于明确指定项目和客户端。`shadow-check setup <客户端> --project . --no-rules` 仍会写入 MCP 与相应 Hooks。已有文件发生变化时会生成同目录备份。手动生成 Cursor、Antigravity 配置前尤其要核对内容，这两个目标可能整份替换。去掉 `--no-rules` 还可能写入用户级规则。
@@ -77,7 +78,7 @@ Hooks 是否真正运行还取决于客户端的事件支持与信任设置。`S
 
 1. **读回工作区。** 运行 `shadow-check plugin list --project . --json`，按插件 ID 找到 `enabled`。如果收到 `PLUGIN_CONFLICT`，先看 `conflicts` 中会受影响的插件。详情见[插件恢复](/guide/plugin-recovery)。
 2. **读回客户端。** 运行 `shadow-check harness status` 核对用户级开关和活动项目，再运行 `shadow-check plugin doctor ai-harness --project . --json` 查看各客户端检查结果。`status` 只报告保存状态，不能证明当前文件都已匹配。
-3. **解决冲突后再同步。** 对照失败的文件路径和错误信息检查权限、格式、同名个人配置。若目标是继续接入且两个开关已开启，修复后执行 `shadow-check harness sync --project .`（或点击对应客户端的「重试同步」）。检查这次报告的 `errors` 数组，即使命令退出码为 0 也要核对。若目标是关闭自动接入，修复后执行 `shadow-check harness off`，核对已回收的条目。
+3. **解决冲突后再同步。** 对照失败的文件路径和错误信息检查权限、格式、同名个人配置。若目标是继续接入且两个开关已开启，修复后执行 `shadow-check harness sync --project .`（或在设置中点击「立即同步」）。检查这次报告的 `errors` 数组，即使命令退出码为 0 也要核对。若目标是关闭自动接入，修复后执行 `shadow-check harness off`，核对已回收的条目。
 
 ## Harness 每次读取登记链接
 

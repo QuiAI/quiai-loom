@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 
-test('#252 counts require a complete read of the selected scope', {
+test('#252 counts require a complete read of the global queue', {
   skip: !process.env.QUITEER_BROWSER_PATH && 'Set QUITEER_BROWSER_PATH to Chrome',
 }, async t => {
   const server = await preview({ root: 'apps/desktop', configFile: false, preview: { host: '127.0.0.1', port: 0 } });
@@ -14,17 +14,14 @@ test('#252 counts require a complete read of the selected scope', {
   const page = await browser.newPage();
   page.setDefaultTimeout(6000);
   await page.addInitScript(() => {
-    const group = { workspace: '甲', projectRoot: '/tmp/a', todos: [{ id: '1', title: '可读待办' }] };
+    window.scopes = [];
     window.__TAURI_INTERNALS__ = {
-      invoke: async command => {
-        if (command === 'read_workspaces_registry') return '[{"id":"a","name":"甲","path":"/tmp/a"}]';
+      invoke: async (command, args) => {
         if (command === 'query_todos') {
+          window.scopes.push(args);
           if (!window.empty) throw new Error('项目读取失败');
-          return { ok: true, result: { todos: [] } };
-        }
-        if (command === 'query_all_todos') {
-          const groups = window.complete ? [group] : [group, { workspace: '乙', todos: [], error: '读取失败' }];
-          return { ok: true, result: { groups, incomplete: !window.complete } };
+          const todos = window.complete ? [{ id: '1', title: '可读待办', revision: 0 }] : [];
+          return { ok: true, result: { todos } };
         }
         return {};
       },
@@ -45,14 +42,14 @@ test('#252 counts require a complete read of the selected scope', {
   await page.evaluate(() => { window.empty = true; });
   await refresh();
   await tab('全部 (0)').waitFor();
-  await tab('全部工作区').click();
-  await page.getByText('乙：读取失败').waitFor();
-  await page.getByText('可读待办').waitFor();
-  await noCounts();
   await page.evaluate(() => { window.complete = true; });
   await refresh();
   await tab('待完成 (1)').waitFor();
   await tab('全部 (1)').waitFor();
-  await tab('当前项目').click();
-  await tab('全部 (0)').waitFor();
+  await page.getByText('可读待办').waitFor();
+  await page.evaluate(() => { window.empty = false; });
+  await refresh();
+  await page.getByText('项目读取失败').waitFor();
+  await noCounts();
+  assert.ok(await page.evaluate(() => window.scopes.every(args => !Object.hasOwn(args, 'projectRoot'))));
 });

@@ -1,3 +1,5 @@
+import type { FeishuWebTasks } from '@quiai/loom-protocol';
+import { sourcesBridge } from './sources';
 import { Channel, invoke } from '@tauri-apps/api/core';
 
 export interface FeishuSessionState {
@@ -5,18 +7,63 @@ export interface FeishuSessionState {
   cliInstalled?: boolean;
   cliInstallation?: { source: 'managed' | 'npm' | 'external'; executable: string } | null;
   error?: string;
-  authMode?: 'lark-cli' | 'self-built' | 'oauth-qr';
+  authMode?: 'lark-cli' | 'self-built' | 'oauth-qr' | 'web';
   userName?: string;
   appId?: string;
 }
 
 export interface FeishuProgress {
+  loginId?: string;
   stage?: string;
   message?: string;
   url?: string;
   qr?: string;
   qrUrl?: string;
   code?: string;
+}
+
+export function feishuAuthError(error: unknown) {
+  let text = error instanceof Error ? error.message : String(error);
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed.incomplete && typeof parsed.message === 'string') text = parsed.message;
+  } catch { /* Native command errors are plain text. */ }
+  return error instanceof SyntaxError || /https?:\/\/|device_code|app_secret|access_token/i.test(text)
+    ? '飞书授权响应异常，请重试。' : text;
+}
+
+export function verificationUrl(raw?: string) {
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.port
+      && /(^|\.)(feishu\.cn|larksuite\.com|larkoffice\.com)$/.test(url.hostname)) return url.href;
+  } catch { /* Only official verification pages may launch the browser. */ }
+  return '';
+}
+
+export async function openFeishuAuthorization(raw: string) {
+  const url = verificationUrl(raw);
+  if (!url) throw new Error('飞书授权地址无效，请重新登录。');
+  try {
+    await sourcesBridge.openUrl(url);
+  } catch {
+    throw new Error('无法打开系统浏览器，请检查默认浏览器后重试，或使用飞书扫码。');
+  }
+}
+
+export function loginProgress(previous: FeishuProgress, event: FeishuProgress): FeishuProgress {
+  const stage = event.stage || previous.stage;
+  const raw = event.url || event.qrUrl;
+  const url = verificationUrl(raw);
+  const qr = [event.qr, event.qrUrl].find(value => value?.startsWith('data:image/png;base64,'));
+  const changed = stage !== previous.stage || Boolean(url && url !== previous.url);
+  return {
+    stage, loginId: event.loginId || previous.loginId,
+    qr: qr || (changed ? undefined : previous.qr),
+    url: url || (changed ? undefined : previous.url),
+    message: event.message || (changed ? undefined : previous.message),
+  };
 }
 
 export interface FeishuField {
@@ -50,11 +97,12 @@ export interface FeishuDocAttachment {
 }
 
 export interface FeishuTable {
-  kind: 'bitable' | 'sheets' | 'docx' | 'doc';
+  kind: 'bitable' | 'sheets' | 'docx' | 'doc' | 'web';
   id: string;
   title: string;
   fields: FeishuField[];
   rows: FeishuRow[];
+  warnings?: string[];
   content?: string;
   children?: FeishuDocChild[];
   attachments?: FeishuDocAttachment[];
@@ -84,6 +132,20 @@ async function feishuTableCall(
 }
 
 export const feishuBridge = {
+  async readWebTasks(url = ''): Promise<FeishuWebTasks> {
+    const result = JSON.parse(await feishuTableCall('web-tasks', url, {}));
+    if (!Array.isArray(result?.tasks) || !Array.isArray(result?.warnings)) throw new Error('飞书任务读取结果无效，请重试。');
+    return result;
+  },
+
+  async readWeb(url: string): Promise<FeishuTable> {
+    return JSON.parse(await feishuTableCall('web-read', url, {}));
+  },
+
+  async openWeb(url: string): Promise<void> {
+    await feishuTableCall('web-open', url, {});
+  },
+
   async getSessionStatus(): Promise<FeishuSessionState> {
     if (!isTauri()) {
       return { loggedIn: false, error: '请在 QuiAI Loom 桌面端管理飞书连接。' };
@@ -91,7 +153,7 @@ export const feishuBridge = {
     try {
       const parsed = JSON.parse(await invoke<string>('get_feishu_session_status'));
       return {
-        loggedIn: Boolean(parsed.loggedIn),
+        loggedIn: parsed.loggedIn === true,
         authMode: parsed.authMode ?? undefined,
         cliInstalled: parsed.cliInstalled,
         cliInstallation: parsed.cliInstallation,
@@ -100,22 +162,43 @@ export const feishuBridge = {
         appId: parsed.appId ?? undefined,
       };
     } catch (err) {
-      return { loggedIn: false, error: err instanceof Error ? err.message : String(err) };
+      return { loggedIn: false, error: feishuAuthError(err) };
     }
   },
 
   async startLogin(opts?: {
-    mode?: 'lark-cli' | 'self-built' | 'oauth-qr';
+    mode?: 'web' | 'browser' | 'lark-cli' | 'self-built' | 'oauth-qr';
     appId?: string;
     appSecret?: string;
+    signal?: AbortSignal;
     onProgress?: (progress: FeishuProgress) => void;
   }): Promise<FeishuSessionState> {
     if (!isTauri()) throw new Error('飞书连接配置需在桌面端运行时执行。');
+    let state: FeishuProgress = {};
+    let finished = false;
+    const cancel = () => {
+      if (state.loginId) void feishuBridge.cancelLogin(state.loginId).catch(() => {});
+    };
+    opts?.signal?.addEventListener('abort', cancel, { once: true });
     const progress = new Channel<string>((line) => {
-      try {
-        opts?.onProgress?.(JSON.parse(line) as FeishuProgress);
-      } catch {
-        opts?.onProgress?.({ message: line });
+      if (finished) return;
+      let event: FeishuProgress;
+      try { event = JSON.parse(line); } catch { return; }
+      const next = loginProgress(state, event);
+      const shouldOpen = opts?.mode === 'web' && next.url &&
+        (next.stage !== state.stage || next.url !== state.url);
+      state = next;
+      if (opts?.signal?.aborted) {
+        if (event.loginId) cancel();
+        return;
+      }
+      opts?.onProgress?.(next);
+      if (shouldOpen && next.url) {
+        void openFeishuAuthorization(next.url).catch(error => {
+          if (finished || opts.signal?.aborted || state.stage !== next.stage || state.url !== next.url) return;
+          state = { ...state, message: error.message };
+          opts.onProgress?.(state);
+        });
       }
     });
     const raw = await invoke<string>('start_feishu_qr_login', {
@@ -123,20 +206,24 @@ export const feishuBridge = {
       mode: opts?.mode ?? null,
       appId: opts?.appId ?? null,
       appSecret: opts?.appSecret ?? null,
+    }).finally(() => {
+      finished = true;
+      opts?.signal?.removeEventListener('abort', cancel);
     });
-    const parsed = JSON.parse(raw) as {
-      loggedIn?: boolean;
-      authMode?: 'lark-cli' | 'self-built' | 'oauth-qr';
-      userName?: string;
-      appId?: string;
-    };
-    if (!parsed.loggedIn) throw new Error('飞书授权或凭证校验未完成。');
+    const parsed = JSON.parse(raw) as FeishuSessionState;
+    if (parsed.loggedIn !== true) throw new Error('飞书授权或凭证校验未完成。');
     return {
       loggedIn: true,
+      cliInstalled: parsed.cliInstalled,
       authMode: parsed.authMode,
       userName: parsed.userName,
       appId: parsed.appId,
     };
+  },
+
+  async cancelLogin(loginId: string): Promise<void> {
+    if (!/^[0-9a-f]{32}$/.test(loginId)) throw new Error('飞书登录请求编号无效。');
+    await invoke('start_feishu_qr_login', { mode: `cancel:${loginId}`, progress: null, appId: null, appSecret: null });
   },
 
   async logout(): Promise<void> {

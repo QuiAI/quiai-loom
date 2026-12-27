@@ -16,6 +16,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { opsBridge } from '@/bridge/ops';
+import { SpotlightCard } from '@/components/react-bits/SpotlightCard';
 import { ServicePin } from '@/components/ServicePin';
 import { DesktopUpdatePrompt } from '@/components/DesktopUpdatePrompt';
 import { librarySections, serviceEnabled, services } from '@/lib/sourceSections';
@@ -96,19 +97,21 @@ export function AppShell() {
             </Button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setPaletteOpen(true)}
-            className="mb-3.5 flex h-8 items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] px-2.5 text-xs text-[var(--fg-muted)] transition hover:border-[var(--neon-border)] hover:text-[var(--fg)]"
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <Search className="h-3.5 w-3.5" />
-              命令面板…
-            </span>
-            <kbd className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px]">
-              Ctrl K
-            </kbd>
-          </button>
+          <SpotlightCard className="mb-3.5 rounded-lg p-0">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="flex h-8 w-full items-center justify-between rounded-lg px-2.5 text-xs text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)]"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Search className="h-3.5 w-3.5" />
+                命令面板…
+              </span>
+              <kbd className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px]">
+                {navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K'}
+              </kbd>
+            </button>
+          </SpotlightCard>
 
           <nav aria-label="工作台主导航" className="min-h-0 flex-1 space-y-1 overflow-auto">
             {NAV.map((item) => {
@@ -126,7 +129,7 @@ export function AppShell() {
                     {Object.entries(librarySections).map(([section, label]) => (
                       <NavLink key={section} to={`/library/${section}`} className={({ isActive }) =>
                         cn('block rounded-md px-2.5 py-2 text-xs', isActive
-                          ? 'bg-[var(--surface-elevated)] text-[var(--fg)] shadow-[var(--pill-shadow)]'
+                          ? 'loom-nav-current text-[var(--fg)]'
                           : 'text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]')
                       }>{label}</NavLink>
                     ))}
@@ -145,7 +148,7 @@ export function AppShell() {
                       cn(
                         'group relative flex flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-all duration-150',
                         isActive
-                          ? 'bg-[var(--surface-elevated)] text-[var(--fg)] shadow-[var(--pill-shadow)]'
+                          ? 'loom-nav-current text-[var(--fg)]'
                           : 'text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]',
                       )
                     }
@@ -155,7 +158,7 @@ export function AppShell() {
                         {isActive && (
                           <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--neon)] shadow-[0_0_10px_var(--neon)]" />
                         )}
-                        <Icon className={cn('h-4 w-4 transition-colors', isActive && 'text-[var(--neon)]')} />
+                        <Icon className={cn('h-4 w-4 transition-colors', isActive && 'text-[var(--ok-fg)]')} />
                         <span>{item.label}</span>
                       </>
                     )}
@@ -173,7 +176,7 @@ export function AppShell() {
                 cn(
                   'relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-all',
                   isActive
-                    ? 'bg-[var(--surface-elevated)] text-[var(--fg)] shadow-[var(--pill-shadow)]'
+                    ? 'loom-nav-current text-[var(--fg)]'
                     : 'text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]',
                 )
               }
@@ -183,7 +186,7 @@ export function AppShell() {
                   {isActive && (
                     <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--neon)] shadow-[0_0_10px_var(--neon)]" />
                   )}
-                  <Settings className={cn('h-4 w-4', isActive && 'text-[var(--neon)]')} />
+                  <Settings className={cn('h-4 w-4', isActive && 'text-[var(--ok-fg)]')} />
                   <span>设置</span>
                 </>
               )}

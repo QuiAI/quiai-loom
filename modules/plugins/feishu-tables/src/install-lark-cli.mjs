@@ -201,7 +201,7 @@ function prepareToolDirectories(directories) {
   }
 }
 
-export async function ensureLarkCli() {
+export async function ensureLarkCli(signal) {
   const present = await findLarkCli();
   if (present) return present;
   const asset = archives[`${process.platform}-${process.arch}`];
@@ -219,7 +219,8 @@ export async function ensureLarkCli() {
     let downloaded = false;
     for (const { url, timeoutMs } of sources) {
       try {
-        const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+        const timeout = AbortSignal.timeout(timeoutMs);
+        const response = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
         if (!response.ok) continue;
         const data = Buffer.from(await response.arrayBuffer());
         if (createHash('sha256').update(data).digest('hex') !== asset[1]) continue;
@@ -227,6 +228,7 @@ export async function ensureLarkCli() {
         downloaded = true;
         break;
       } catch {
+        signal?.throwIfAborted();
         // Retry against the second upstream distribution source.
       }
     }
@@ -247,6 +249,7 @@ export async function ensureLarkCli() {
       fs.chmodSync(path.join(stage, binary), 0o755);
     }
     if (!await compatible(path.join(stage, binary))) throw new Error('飞书 CLI 安装校验失败。');
+    signal?.throwIfAborted();
     prepareToolDirectories([...parents, installDir]);
     const previous = fs.lstatSync(managedCli, { throwIfNoEntry: false });
     if (previous && !previous.isFile()) throw new Error('飞书 CLI 安装位置已被其他文件占用，请检查后重试。');

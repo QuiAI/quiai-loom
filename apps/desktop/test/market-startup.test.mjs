@@ -23,7 +23,10 @@ test('startup checks only enabled plugins and the market installs and rechecks w
     window.installs = [];
     window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, args) => {
       const { id, projectRoot: root } = args || {};
-      if (cmd === 'db_get_all_settings') return {};
+      if (cmd === 'db_get_all_settings') return Object.fromEntries(
+        ids.filter(id => id !== 'sentry-observability').map(id => ['pluginDirectory.' + id, '/tmp/0']));
+      if (cmd === 'validate_workspace_directory') return { path: args.path };
+      if (cmd === 'db_set_setting') window.saved = args;
       if (cmd === 'read_workspaces_registry') return JSON.stringify(['甲', '乙'].map((name, i) =>
         ({ id: String(i), name, path: '/tmp/' + i })));
       if (cmd === 'query_daemon_health') return ok({ pid: 1 });
@@ -102,15 +105,21 @@ test('startup checks only enabled plugins and the market installs and rechecks w
   await page.getByRole('navigation').getByRole('link', { name: '插件', exact: true }).click();
   await install('graphify').waitFor();
   assert.equal(await page.evaluate(() => window.doctors.length), 12);
-  await page.getByRole('combobox', { name: '切换工作区' }).click();
-  await page.getByRole('option', { name: '乙' }).click();
+  // Only the edited plugin changes roots. Its old scan must not publish a late failure.
+  await page.goto(base + '/tools/web-electron-verify');
+  await page.getByLabel('插件目录', { exact: true }).fill('/tmp/1');
+  await page.getByRole('button', { name: '保存目录' }).click();
   await page.waitForFunction(() => window.doctors.some(([root, id]) => root === '/tmp/1' && id === 'web-electron-verify'));
+  assert.deepEqual(await page.evaluate(() => window.saved), { key: 'pluginDirectory.web-electron-verify', value: '/tmp/1' });
+  await page.goto(base + '/tools');
   await page.evaluate(async () => {
     window.finishOldScan();
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
   await region.getByText('待配置 Token').waitFor();
-  assert.equal(await region.getByRole('button', { name: /一键安装/ }).count(), 0);
+  await install('graphify').waitFor();
+  assert.equal(await region.getByText('backend').count(), 0);
+  assert.equal(await page.evaluate(() => window.doctors.some(([root, id]) => root === '/tmp/1' && id !== 'web-electron-verify')), false);
   assert.equal(await region.getByText('检查超时').count(), 0);
   assert.deepEqual(errors, []);
 });

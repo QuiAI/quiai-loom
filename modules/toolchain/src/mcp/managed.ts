@@ -27,7 +27,14 @@ function clientRepository() {
   return dir;
 }
 const repository = clientRepository();
-const resolveProject = () => harnessProjectForRepository(repository, activeHarnessProject());
+function resolveProject() {
+  try {
+    const state = readHarnessState();
+    if (!state.enabled) return '';
+    if (state.followCwd && !state.project) return repository;
+    return harnessProjectForRepository(repository, state.project);
+  } catch { return ''; }
+}
 let bound = resolveProject();
 let connection: Promise<Client> | undefined;
 const active = () => {
@@ -65,7 +72,7 @@ const groups: Record<string, string[]> = {
 function disabledNames() {
   const state = readHarnessState();
   const excluded = new Set((state.disabled || []).flatMap(group => groups[group] || []));
-  if (state.contributions && !path.relative(bound, state.project)) {
+  if (state.project && state.contributions && !path.relative(bound, state.project)) {
     const enabled = new Set(Object.values(state.contributions).flatMap(item => item.tools));
     for (const tool of groups.plugins) {
       if ((tool.startsWith('quiteer-plugin-feishu-tables_') ||

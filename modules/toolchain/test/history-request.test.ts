@@ -199,3 +199,55 @@ test('listing legacy workspace links checks every source file before any migrati
   await cliWorkspaces(['list']);
   assert.deepEqual(JSON.parse(fs.readFileSync(first, 'utf8')), entries[0].sources);
 });
+
+test('workspace folder shortcuts are independent of legacy grants, plugin settings and host files', async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-folders-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  t.mock.method(os, 'homedir', () => home);
+  const config = path.join(home, '.config', 'quiteer-loom');
+  const [a, b, c] = ['前端 项目', '后端', '共享'].map(name => path.join(home, name));
+  for (const dir of [config, a, b, c]) fs.mkdirSync(dir, { recursive: true });
+  const registry = path.join(config, 'workspaces.json');
+  const old = JSON.stringify([{ id: 'ws', name: '原项目', path: a, folders: [a, b], sources: [{ alias: 'private' }] }]);
+  fs.writeFileSync(registry, old);
+  const prefs = path.join(config, 'preferences.json');
+  const settings = { 'pluginDirectory.git-safety': a, recentPluginDirectories: JSON.stringify([b]) };
+  fs.writeFileSync(prefs, JSON.stringify(settings));
+  const read = () => historyRequest({ action: 'directory-workspaces' });
+  const expected = [{ name: '原项目', folders: [a, b] }];
+  assert.deepEqual(await read(), expected);
+  assert.deepEqual(JSON.parse(fs.readFileSync(prefs, 'utf8')), settings);
+  let response = '';
+  t.mock.method(console, 'log', (line: string) => { response = line; });
+  const cli = async (...args: string[]) => {
+    await cliWorkspaces(['folders', ...args, '--json']);
+    const reply = JSON.parse(response);
+    assert.equal(reply.ok, true, response);
+    return reply.result;
+  };
+  const updated = await cli('create', '客户端', b, c, b + path.sep);
+  assert.deepEqual(updated, [...expected, { name: '客户端', folders: [b, c] }]);
+  assert.deepEqual(await read(), updated);
+  await assert.rejects(historyRequest({ action: 'directory-workspaces', expected,
+    edit: { op: 'delete', name: '原项目', confirmed: true } }), /已变化/);
+  await assert.rejects(historyRequest({ action: 'directory-workspaces',
+    edit: { op: 'add', name: '原项目', folders: [c, prefs] } }), /不可用/);
+  await assert.rejects(historyRequest({ action: 'directory-workspaces',
+    edit: { op: 'delete', name: '原项目', confirmed: false } }), /确认/);
+  assert.deepEqual(await read(), updated);
+  await cli('add', '原项目', c);
+  await cli('rename', '原项目', '服务端');
+  fs.rmdirSync(b);
+  await cli('remove', '客户端', b, '--yes');
+  await assert.rejects(historyRequest({ action: 'directory-workspaces',
+    edit: { op: 'remove', name: '客户端', folder: c, confirmed: true } }), /保留/);
+  await historyRequest({ action: 'directory-workspaces', edit: { op: 'delete', name: '服务端', confirmed: true } });
+  assert.deepEqual(await cli('list'), [{ name: '客户端', folders: [c] }]);
+  await cli('delete', '客户端', '--yes');
+  assert.deepEqual(await read(), []);
+  const { directoryWorkspaces, ...rest } = JSON.parse(fs.readFileSync(prefs, 'utf8'));
+  assert.equal(directoryWorkspaces, '[]');
+  assert.deepEqual(rest, settings);
+  assert.equal(fs.readFileSync(registry, 'utf8'), old);
+  for (const dir of [a, c]) assert.deepEqual(fs.readdirSync(dir), []);
+});

@@ -72,7 +72,14 @@ function ensureDesktop(feature: string) {
   }
 }
 
+let startupSync: Promise<HarnessReport> | undefined;
+
 export const opsBridge = {
+  startHarness(): Promise<HarnessReport> {
+    startupSync ??= opsBridge.configureHarness('sync', '');
+    return startupSync;
+  },
+
   async detectInstalledAgents(): Promise<Record<AgentAdapterId, boolean>> {
     if (!isTauri()) {
       return { 'claude-code': false, antigravity: false, codex: false, cursor: false, deepseek: false, workbuddy: false };
@@ -86,6 +93,8 @@ export const opsBridge = {
     disabled = '',
   ): Promise<HarnessReport> {
     ensureDesktop('Harness 自动接入');
+    // Settings may open while startup is still detecting and writing client files.
+    if (startupSync) await startupSync.catch(() => undefined);
     return JSON.parse(await invoke<string>('configure_harness', { action, project, disabled })) as HarnessReport;
   },
 

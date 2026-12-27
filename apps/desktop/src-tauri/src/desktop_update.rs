@@ -25,14 +25,10 @@ pub async fn check_desktop_update(
     state: State<'_, DesktopUpdate>,
 ) -> Result<Value, String> {
     let current = app.package_info().version.to_string();
-    let Some(key) = option_env!("LOOM_UPDATER_PUBLIC_KEY").filter(|s| !s.trim().is_empty()) else {
-        return Ok(json!({ "status":"unconfigured", "current":current }));
-    };
     let mut slot = state.0.try_lock().map_err(|_| "更新操作正在进行")?;
     let on_exit = app.clone();
     let updater = app
         .updater_builder()
-        .pubkey(key.trim())
         .timeout(Duration::from_secs(20))
         .on_before_exit(move || stop_all_managed_daemons(&on_exit.state::<ManagedDaemons>()))
         .build()

@@ -29,11 +29,12 @@ export interface Contribution {
   skills: readonly { name: string; description: string; instructions: string }[];
   server?: { command: string; args: string[] };
 }
-export interface HarnessState { enabled: boolean; project: string; disabled?: string[]; binary?: string; contributions?: Record<string, Contribution> }
+export interface HarnessState { enabled: boolean; project: string; followCwd?: boolean; disabled?: string[]; binary?: string; contributions?: Record<string, Contribution> }
 
 export function readHarnessState(): HarnessState {
   const state = JSON.parse(fs.readFileSync(harnessStateFile(), 'utf8'));
   if (typeof state.enabled !== 'boolean' || typeof state.project !== 'string'
+    || (state.followCwd !== undefined && typeof state.followCwd !== 'boolean')
     || (state.disabled !== undefined && (!Array.isArray(state.disabled) || !state.disabled.every((item: unknown) => typeof item === 'string')))) throw new Error('自动接入设置损坏。');
   return state;
 }

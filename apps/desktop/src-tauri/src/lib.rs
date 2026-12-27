@@ -316,6 +316,35 @@ async fn feishu_table(
 }
 
 #[tauri::command]
+async fn pick_workspace_directories(
+    window: tauri::WebviewWindow,
+    initial_dir: Option<String>,
+) -> Result<Vec<String>, String> {
+    let mut picker = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_title("添加工作区目录（可多选）");
+    // Sibling repositories are often kept together. Start one level above the last pick.
+    if let Some(parent) = initial_dir
+        .as_deref()
+        .and_then(|dir| std::path::Path::new(dir).parent())
+        .filter(|dir| dir.is_absolute() && dir.is_dir())
+    {
+        picker = picker.set_directory(parent);
+    }
+    picker
+        .pick_folders()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|folder| {
+            let path = folder.path().to_str().ok_or("目录路径不是有效的 UTF-8")?;
+            setup_tools::validate_workspace_directory(path)?;
+            Ok(path.to_owned())
+        })
+        .collect()
+}
+
+#[tauri::command]
 async fn pick_workspace_directory(initial_dir: Option<String>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         setup_tools::pick_workspace_directory(initial_dir.as_deref())
@@ -1119,6 +1148,7 @@ pub fn run() {
         .manage(desktop_update::DesktopUpdate::default())
         .manage(ManagedDaemons::default())
         .setup(|app| {
+            daemon_manager::restore_lanhu_schedules(app.state::<ManagedDaemons>().inner().clone());
             #[cfg(windows)]
             {
                 app.manage(webview_recovery::Recovery::default());
@@ -1265,6 +1295,7 @@ pub fn run() {
             feishu_tasks_read,
             feishu_tasks_comment,
             pick_workspace_directory,
+            pick_workspace_directories,
             validate_workspace_directory,
             read_workspaces_registry,
             write_workspaces_registry,

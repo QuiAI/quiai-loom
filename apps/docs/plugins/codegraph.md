@@ -4,7 +4,7 @@ description: 在 Git 工作区外构建 CodeGraph 索引，查询调用方、被
 
 # CodeGraph CLI
 
-要查「谁调用了这个函数」或「改它可能影响什么」，可以启用 CodeGraph。需要查最短路径、社区聚类或高连接节点时，可继续使用 [Graphify](/plugins/graphify)。两个引擎[按工作区互斥](/plugins/#代码图谱)，默认关闭。切换后保留各自的索引。
+要查「谁调用了这个函数」或「改它可能影响什么」，可以启用 CodeGraph。需要查最短路径、社区聚类或高连接节点时，可继续使用 [Graphify](/plugins/graphify)。如需[分析跨仓关系](/plugins/#代码图谱)，可在「选择工作区」中点击整组，直接分析 JS、TS、Vue 脚本。两个引擎[按仓库互斥](/plugins/#代码图谱)，默认关闭。切换后保留各自的索引。
 
 ## 安装与验证
 

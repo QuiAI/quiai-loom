@@ -12,6 +12,17 @@ const assets = [
   'Quiteer.Loom_1.2.3_x64_en-US.msi', 'Quiteer.Loom_1.2.3_x64-setup.exe',
   'Quiteer.Loom_1.2.3_amd64.AppImage', 'Quiteer.Loom_1.2.3_amd64.deb', 'Quiteer.Loom-1.2.3-1.x86_64.rpm',
 ];
+test('local desktop builds embed the release verification key and require signed versions', () => {
+  const file = new URL('../apps/desktop/src-tauri/tauri.conf.json', import.meta.url);
+  const { updater } = JSON.parse(readFileSync(file, 'utf8')).plugins;
+  assert.equal(updater.requireSignedVersion, true);
+  const [, encoded] = Buffer.from(updater.pubkey, 'base64').toString().split(/\r?\n/);
+  const packet = Buffer.from(encoded || '', 'base64');
+  assert.equal(packet.length, 42);
+  // Minisign key ID shared by the already installed clients.
+  assert.equal(packet.readBigUInt64LE(2), 0x0b0596556e4fb29cn);
+});
+
 test('a feed must contain exactly one installer for each supported update format', () => {
   const entries = collectInstallers([...assets, 'shadow-check-windows-x64.zip']);
   assert.equal(Object.keys(entries).length, 7);

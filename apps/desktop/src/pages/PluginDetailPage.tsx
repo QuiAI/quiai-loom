@@ -52,14 +52,14 @@ export function PluginDetailPage() {
     ? <StateBanner kind="loading" message="正在读取插件信息…" />
     : <StateBanner kind="empty" message="未找到插件" />;
   const required = item.scope === 'project';
-  const configurable = required || ['context7', 'lanhu-design', 'quiteer-plugin-feishu-tables', 'flutter-dart', 'web-electron-verify'].includes(pluginId);
+  const configurable = required || ['context7', 'dbhub', 'lanhu-design', 'quiteer-plugin-feishu-tables', 'flutter-dart', 'web-electron-verify'].includes(pluginId);
   const graph = isGraphEngine(pluginId);
+  const details = (!required || root) && !item.directoryError && (graph ? <GraphDetails /> : <PluginDetails pluginId={pluginId} />);
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4" key={JSON.stringify([pluginId, root])}>
       <BackToMarket />
       {required && !root && <h1 className="text-lg font-semibold">{graph ? '代码图谱' : item.name}</h1>}
-      {configurable && <PluginDirectory id={pluginId} error={item.directoryError} />}
-      {(!required || root) && !item.directoryError && (graph ? <GraphDetails /> : <PluginDetails pluginId={pluginId} />)}
+      {configurable ? <PluginDirectory id={pluginId} error={item.directoryError}>{details}</PluginDirectory> : details}
     </div>
   );
 }
@@ -475,7 +475,7 @@ function PluginDetails({ pluginId, initialReport }: { pluginId: string; initialR
 
       {activeTab === 'doctor' && ready && pluginId === 'dbhub' && <DatabasePage />}
       {activeTab === 'doctor' && ready && sentry && <SentryPage />}
-      {activeTab === 'doctor' && item?.enabled && !tripped && !installing && pluginId === 'quiteer-plugin-feishu-tables' && <FeishuPage onConnected={() => void runDoctor()} />}
+      {activeTab === 'doctor' && item?.enabled && !tripped && !installing && pluginId === 'quiteer-plugin-feishu-tables' && <FeishuPage projectRoot={projectRoot} onConnected={() => void runDoctor()} />}
 
       {/* Tab Content: Editable Config Form */}
       {activeTab === 'config' && (

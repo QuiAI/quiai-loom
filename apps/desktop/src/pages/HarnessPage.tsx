@@ -1,4 +1,3 @@
-import { Link } from 'react-router-dom';
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Copy, Cpu, FileCode2, Plug, RefreshCw, Save, ShieldAlert, Terminal } from 'lucide-react';
 import { toast } from 'sonner';
@@ -10,8 +9,9 @@ import {
   type ProjectRulesState,
   type RuntimePrereqs,
 } from '@/bridge/ops';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import { DirectoryScope } from '@/components/WorkspacePicker';
 import { Badge, Button, Card } from '@/components/ui/primitives';
-import { usePluginDirectory } from '@/stores/useAppStore';
 
 const AGENT_LABELS: Record<AgentAdapterId, string> = {
   'claude-code': 'Claude Code',
@@ -23,7 +23,6 @@ const AGENT_LABELS: Record<AgentAdapterId, string> = {
 };
 
 export function HarnessPage() {
-  const projectRoot = usePluginDirectory('ai-harness');
   const [agents, setAgents] = useState<Record<AgentAdapterId, boolean>>({
     'claude-code': false,
     antigravity: false,
@@ -33,51 +32,25 @@ export function HarnessPage() {
     workbuddy: false,
   });
   const [harness, setHarness] = useState<HarnessReport | null>(null);
-  const [prereqs, setPrereqs] = useState<RuntimePrereqs | null>(null);
-  const [preflight, setPreflight] = useState<PreflightReport | null>(null);
-
-  const [rules, setRules] = useState<ProjectRulesState | null>(null);
-  const [rulesContent, setRulesContent] = useState('');
-  const [selectedTargets, setSelectedTargets] = useState<string[]>([]);
-
-  const [loading, setLoading] = useState(false);
-  const [dsCmd, setDsCmd] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [pending, requestConfirm] = useState<AgentAdapterId | 'off' | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [detected, rt] = await Promise.all([
+      const [detected, report] = await Promise.all([
         opsBridge.detectInstalledAgents(),
-        opsBridge.detectRuntimePrereqs(),
+        opsBridge.configureHarness('status', ''),
       ]);
       setAgents(detected);
-      setPrereqs(rt);
-
-      if (projectRoot) {
-        const [h, pf, r] = await Promise.allSettled([
-          opsBridge.configureHarness('status', projectRoot),
-          opsBridge.runProjectPreflight(projectRoot),
-          opsBridge.readProjectRules(projectRoot),
-        ]);
-        if (h.status === 'fulfilled') setHarness(h.value);
-        if (pf.status === 'fulfilled') setPreflight(pf.value);
-        if (r.status === 'fulfilled') {
-          setRules(r.value);
-          setRulesContent(r.value.content);
-          setSelectedTargets(r.value.files.map((f) => f.path));
-        }
-      } else {
-        setHarness(null);
-        setPreflight(null);
-        setRules(null);
-      }
+      setHarness(report);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [projectRoot]);
+  }, []);
 
   useEffect(() => {
     void loadAll();
@@ -86,18 +59,14 @@ export function HarnessPage() {
   const runHarness = async (
     action: 'on' | 'off' | 'sync' | `connect:${string}` | `disconnect:${string}`,
   ) => {
-    if (!projectRoot) {
-      toast.error('请先在插件详情页配置目录');
-      return;
-    }
     setBusy(action);
     try {
-      const res = await opsBridge.configureHarness(action, projectRoot);
+      const res = await opsBridge.configureHarness(action, '');
       setHarness(res);
       if (res.errors.length > 0) {
         toast.warning(`执行完成但有告警：${res.errors.join('；')}`);
       } else {
-        toast.success('Harness 配置已同步');
+        toast.success('AI 接入配置已同步');
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -105,6 +74,158 @@ export function HarnessPage() {
       setBusy(null);
     }
   };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-base font-semibold">AI 接入与规则同步</h2>
+          <p className="text-xs text-[var(--fg-muted)]">
+            启动时自动为已检测的客户端配置 MCP 和 Hooks。关闭后不会自动重新开启。
+          </p>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => void loadAll()} disabled={loading || busy !== null}>
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          重新检测
+        </Button>
+      </div>
+
+      <Card className="space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Plug className="h-4 w-4 text-[var(--fg-muted)]" />
+            <span className="text-sm font-semibold">客户端自动接入</span>
+            {harness && (
+              <Badge tone={harness.enabled ? 'success' : 'neutral'}>
+                {harness.enabled ? `已启用 (${harness.agents.length})` : '未开启'}
+              </Badge>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(!harness?.enabled || harness.project) && (
+              <Button variant="primary" size="sm" disabled={loading || busy !== null} onClick={() => void runHarness('on')}>
+                {harness?.project ? '改为跟随当前仓库' : '开启自动接入'}
+              </Button>
+            )}
+            {harness?.enabled && <>
+              <Button variant="outline" size="sm" disabled={loading || busy !== null} onClick={() => void runHarness('sync')}>
+                立即同步
+              </Button>
+              <Button variant="outline" size="sm" disabled={loading || busy !== null} onClick={() => requestConfirm('off')}>
+                关闭自动接入
+              </Button>
+            </>}
+          </div>
+        </div>
+        {harness?.enabled && <p className="break-all text-xs text-[var(--fg-muted)]">
+          {harness.project ? '已指定项目：' + harness.project : '按客户端的工作目录识别 Git 仓库。更新配置后，请重连 MCP。'}
+        </p>}
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {(Object.keys(AGENT_LABELS) as AgentAdapterId[]).map((id) => {
+            const installed = Boolean(agents[id]);
+            const connected = Boolean(harness?.agents.includes(id));
+            return (
+              <div
+                key={id}
+                className="flex items-center justify-between rounded-md border border-[var(--border)] px-3 py-2 text-xs"
+              >
+                <div>
+                  <div className="font-medium">{AGENT_LABELS[id]}</div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--fg-muted)]">
+                    <span>{installed ? '本机已安装' : '未检测到'}</span>
+                    {connected && <Badge tone="success">已接入</Badge>}
+                  </div>
+                </div>
+                {installed && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={loading || busy !== null}
+                    onClick={() => connected ? requestConfirm(id) : void runHarness(`connect:${id}`)}
+                  >
+                    {connected ? '断开' : '接入'}
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {harness && harness.errors.length > 0 && (
+          <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2.5 text-xs text-amber-700 dark:text-amber-300">
+            <div className="flex items-center gap-1.5 font-medium">
+              <ShieldAlert className="h-3.5 w-3.5" />
+              接入告警
+            </div>
+            <ul className="mt-1 list-disc pl-4">
+              {harness.errors.map((e, i) => (
+                <li key={i}>{e}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Card>
+
+      {pending && <Dialog open onOpenChange={open => { if (!open) requestConfirm(null); }}>
+        <DialogContent>
+          <DialogTitle>{pending === 'off' ? '关闭自动接入？' : `断开 ${AGENT_LABELS[pending]}？`}</DialogTitle>
+          <DialogDescription>
+            将移除{pending === 'off' ? '所有客户端' : '此客户端'}中由 Loom 自动配置的 MCP 和 Hooks，保留个人配置。重启后仍保持关闭。
+          </DialogDescription>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => requestConfirm(null)}>取消</Button>
+            <Button variant="destructive" onClick={() => {
+              requestConfirm(null);
+              void runHarness(pending === 'off' ? 'off' : `disconnect:${pending}`);
+            }}>{pending === 'off' ? '确认关闭' : '确认断开'}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>}
+
+      <div>
+        <h2 className="mb-1 text-sm font-semibold">项目设置</h2>
+        <p className="mb-3 text-xs text-[var(--fg-muted)]">所选目录仅用于预检、规则同步和 DeepSeek 启动命令。</p>
+        <DirectoryScope area="harness">{root => <ProjectSettings projectRoot={root} />}</DirectoryScope>
+      </div>
+    </div>
+  );
+}
+
+function ProjectSettings({ projectRoot }: { projectRoot: string }) {
+  const [prereqs, setPrereqs] = useState<RuntimePrereqs | null>(null);
+  const [preflight, setPreflight] = useState<PreflightReport | null>(null);
+
+  const [rules, setRules] = useState<ProjectRulesState | null>(null);
+  const [rulesContent, setRulesContent] = useState('');
+  const [selectedTargets, setSelectedTargets] = useState<string[]>([]);
+
+  const [dsCmd, setDsCmd] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const loadAll = useCallback(async () => {
+    try {
+      setPrereqs(await opsBridge.detectRuntimePrereqs());
+      if (projectRoot) {
+        const [pf, r] = await Promise.allSettled([
+          opsBridge.runProjectPreflight(projectRoot),
+          opsBridge.readProjectRules(projectRoot),
+        ]);
+        if (pf.status === 'fulfilled') setPreflight(pf.value);
+        if (r.status === 'fulfilled') {
+          setRules(r.value);
+          setRulesContent(r.value.content);
+          setSelectedTargets(r.value.files.map((f) => f.path));
+        }
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
+  }, [projectRoot]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
 
   const handleSyncRules = async () => {
     if (!projectRoot) return;
@@ -145,97 +266,6 @@ export function HarnessPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight">Harness 接管与规则同步</h1>
-          <p className="text-xs text-[var(--fg-muted)]">
-            自动检测本机 AI 客户端、一键注入影子 MCP/Hook 接管，并统一同步多端项目规则
-          </p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void loadAll()} disabled={loading}>
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          重新检测
-        </Button>
-      </div>
-
-      {!projectRoot && (
-        <Card className="p-4 text-xs">
-          请在<Link className="underline" to="/tools/ai-harness"> AI 接管插件详情 </Link>配置目录后进行规则同步。
-        </Card>
-      )}
-
-      <Card className="space-y-3 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Plug className="h-4 w-4 text-[var(--fg-muted)]" />
-            <span className="text-sm font-semibold">AI 客户端一键接管</span>
-            {harness && (
-              <Badge tone={harness.enabled ? 'success' : 'neutral'}>
-                {harness.enabled ? `已启用 (${harness.agents.length})` : '未开启'}
-              </Badge>
-            )}
-          </div>
-          {projectRoot && (
-            <div className="flex items-center gap-1.5">
-              <Button variant="primary" size="sm" disabled={busy !== null} onClick={() => void runHarness('on')}>
-                一键开启接管
-              </Button>
-              <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void runHarness('sync')}>
-                立即同步
-              </Button>
-              <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void runHarness('off')}>
-                关闭接管
-              </Button>
-            </div>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {(Object.keys(AGENT_LABELS) as AgentAdapterId[]).map((id) => {
-            const installed = Boolean(agents[id]);
-            const connected = Boolean(harness?.agents.includes(id));
-            return (
-              <div
-                key={id}
-                className="flex items-center justify-between rounded-md border border-[var(--border)] px-3 py-2 text-xs"
-              >
-                <div>
-                  <div className="font-medium">{AGENT_LABELS[id]}</div>
-                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--fg-muted)]">
-                    <span>{installed ? '本机已安装' : '未检测到'}</span>
-                    {connected && <Badge tone="success">已接入</Badge>}
-                  </div>
-                </div>
-                {projectRoot && installed && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={busy !== null}
-                    onClick={() => void runHarness(connected ? `disconnect:${id}` : `connect:${id}`)}
-                  >
-                    {connected ? '断开' : '接入'}
-                  </Button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {harness && harness.errors.length > 0 && (
-          <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2.5 text-xs text-amber-700 dark:text-amber-300">
-            <div className="flex items-center gap-1.5 font-medium">
-              <ShieldAlert className="h-3.5 w-3.5" />
-              接管告警
-            </div>
-            <ul className="mt-1 list-disc pl-4">
-              {harness.errors.map((e, i) => (
-                <li key={i}>{e}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </Card>
-
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card className="space-y-2.5 p-4">
           <div className="flex items-center gap-2 text-sm font-semibold">

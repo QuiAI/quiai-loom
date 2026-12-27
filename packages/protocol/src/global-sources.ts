@@ -40,7 +40,7 @@ export interface LibraryInspection {
   id: string;
   revision: number;
   schedule?: LanhuScheduleInput;
-  op: 'schedule' | 'status' | 'start' | 'finish' | 'forget' | 'read' | 'get' | 'sync' | 'enqueue' | 'enqueue-refresh' | 'retry-failed' | 'confirm-blank' | 'cancel' | 'page';
+  op: 'schedule' | 'status' | 'start' | 'finish' | 'forget' | 'read' | 'get' | 'sync' | 'select' | 'enqueue' | 'enqueue-refresh' | 'retry-failed' | 'confirm-blank' | 'cancel' | 'page';
   pageUrl?: string;
   selectedUrls?: string[];
   confirmed?: boolean;
@@ -52,6 +52,7 @@ export interface LanhuScheduleInput {
   minutes: number;
 }
 export interface LanhuSchedule extends LanhuScheduleInput {
+  lastAttemptAt?: number;
   lastSyncAt?: number;
   nextRunAt?: number;
   message?: string;

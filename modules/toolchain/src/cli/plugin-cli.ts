@@ -125,8 +125,7 @@ export async function reconnectGraph<T extends { ok: boolean; code?: string }>(i
   return invoke();
 }
 
-export async function pluginCli(argv: string[]): Promise<number> {
-  let result: PluginCommandResult<PluginCommandName>;
+export async function runPluginCommand(argv: string[]): Promise<PluginCommandResult<PluginCommandName>> {
   try {
     const { projectRoot, params, fromStdin } = parsePluginArgs(argv);
     if (!fs.statSync(projectRoot, { throwIfNoEntry: false })?.isDirectory()) {
@@ -149,10 +148,14 @@ export async function pluginCli(argv: string[]): Promise<number> {
       return client.call<PluginCommandResult<PluginCommandName>>('plugin_command', params,
         graph && params.args?.[0] === 'build' ? 435_000 : 310_000);
     };
-    result = graph ? await reconnectGraph(invoke) : await invoke();
+    return graph ? await reconnectGraph(invoke) : await invoke();
   } catch (error) {
-    result = pluginFailure(error);
+    return pluginFailure(error);
   }
+}
+
+export async function pluginCli(argv: string[]): Promise<number> {
+  const result = await runPluginCommand(argv);
   console.log(JSON.stringify(result));
   return result.ok ? 0 : 1;
 }

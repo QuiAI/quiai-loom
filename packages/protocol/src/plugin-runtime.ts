@@ -352,8 +352,17 @@ export class PluginRuntimeManager {
         this.storage.write(other.manifest.id, { ...before, enabled: false });
         disabled.set(other.manifest.id, before);
       }
-      this.storage.write(id, { ...target, enabled,
-        ...(id === 'graphify' && !enabled && { failures: 0 }) });
+      const resetGraph = id === 'graphify' && !enabled;
+      const next = { ...target, enabled, ...(resetGraph && { failures: 0 }) };
+      this.storage.write(id, next);
+      // Native and daemon calls share a counter stored separately from settings.
+      if (resetGraph && target.failures && this.storage.writeFailures) {
+        try { this.storage.writeFailures(id, next); }
+        catch (error) {
+          this.storage.write(id, target);
+          throw error;
+        }
+      }
     } catch (error) {
       for (const [other, settings] of disabled) this.storage.write(other, settings);
       throw error;

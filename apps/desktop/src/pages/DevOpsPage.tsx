@@ -17,10 +17,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { usePluginDirectory } from '@/stores/useAppStore';
 
-export function DevOpsPage() {
-  const projectRoot = usePluginDirectory('git-safety');
+export function DevOpsPage({ projectRoot }: { projectRoot: string }) {
   const [ports, setPorts] = useState<ListeningPortEntry[]>([]);
   const [worktrees, setWorktrees] = useState<GitWorktreeEntry[]>([]);
   const [snapshots, setSnapshots] = useState<SafetySnapshotEntry[]>([]);
@@ -86,7 +84,7 @@ export function DevOpsPage() {
 
   const handleCreateSnapshot = async () => {
     if (!projectRoot) {
-      toast.error('请先在插件详情页配置目录');
+      toast.error('请先选择项目目录');
       return;
     }
     const label = snapshotLabel.trim() || `manual-${new Date().toISOString().slice(0, 16)}`;
@@ -182,7 +180,7 @@ export function DevOpsPage() {
             Git Worktree ({worktrees.length})
           </div>
           {!projectRoot ? (
-            <p className="text-xs text-[var(--fg-muted)]">请在<Link to="/tools/git-safety" className="underline"> Git 安全插件详情 </Link>配置目录后查看 Worktree。</p>
+            <p className="text-xs text-[var(--fg-muted)]">请在上方选择目录，或在<Link to="/tools/git-safety" className="underline"> Git 安全插件详情 </Link>配置目录后查看 Worktree。</p>
           ) : worktrees.length === 0 ? (
             <p className="text-xs text-[var(--fg-muted)]">当前仓库无额外 Worktree。</p>
           ) : (

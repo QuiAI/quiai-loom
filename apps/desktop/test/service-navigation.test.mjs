@@ -4,18 +4,29 @@ import { test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 
-test('exclusive graph engines, independent services, scoped library and live-only monitor', {
-  skip: !process.env.QUITEER_BROWSER_PATH && 'Set QUITEER_BROWSER_PATH to Chrome',
-}, async t => {
+test('exclusive graph engines, independent services, scoped library and live-only monitor', async t => {
   const server = await preview({ root: 'apps/desktop', configFile: false, preview: { host: '127.0.0.1', port: 0 } });
   t.after(() => new Promise(resolve => server.httpServer.close(resolve)));
-  const browser = await chromium.launch({ executablePath: process.env.QUITEER_BROWSER_PATH });
+  const browser = await chromium.launch({ executablePath: process.env.QUITEER_BROWSER_PATH || process.env.CHROMIUM_PATH });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
   page.setDefaultTimeout(6000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
+  await page.route('**/*', route => {
+    if (new URL(route.request().url()).origin === origin) return route.continue();
+    errors.push('Unexpected external request');
+    return route.abort();
+  });
   await page.addInitScript(() => {
+    const directories = {
+      'pluginDirectory.quiteer-plugin-feishu-tables': '/tmp/feishu',
+      'pluginDirectory.lanhu-design': '/tmp/lanhu',
+      'pluginDirectory.builtin-document': '/tmp/docs',
+      'pluginDirectory.codegraph': '/tmp/graph',
+      'pluginDirectory.git-safety': '/tmp/git',
+    };
     const sources = ['lanhu', 'feishu-table', 'api-doc', 'mastergo', 'scenario', 'custom'].map(kind =>
       ({ kind, alias: kind, label: 'local-' + kind, url: 'https://example.invalid/' + kind }));
     const entries = ['feishu.cn', 'lanhuapp.com', 'mastergo.com'].map(id =>
@@ -28,19 +39,21 @@ test('exclusive graph engines, independent services, scoped library and live-onl
     window.activity = next => { calls = next; revision++; wake?.(); };
     const ok = result => JSON.stringify({ ok: true, result });
     window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, args) => {
-      if (cmd === 'db_get_all_settings') return JSON.parse(localStorage.getItem('settings') || '{}');
+      if (cmd === 'db_get_all_settings') return JSON.stringify({ ...directories, ...JSON.parse(localStorage.getItem('settings') || '{}') });
       if (cmd === 'db_set_setting') {
         const settings = JSON.parse(localStorage.getItem('settings') || '{}');
         localStorage.setItem('settings', JSON.stringify({ ...settings, [args.key]: args.value }));
         return;
       }
-      if (cmd === 'read_workspaces_registry') return '[{"id":"a","name":"甲","path":"/tmp/a"}]';
       if (cmd === 'query_daemon_health') return ok({ pid: 1, projectHash: 'a' });
+      if (cmd === 'configure_harness') return '{"enabled":false,"project":"","agents":[],"errors":[]}';
+      if (cmd === 'query_todos') return ok({ todos: [] });
       if (cmd === 'plugin_list') return { ok: true, result: [
         ['quiteer-plugin-feishu-tables', '飞书 CLI'], ['lanhu-design', '蓝湖原型'], ['git-safety', 'Git 安全'],
         ['quiteer-pilot', 'QuiAI Pilot'], ['context7', 'Context7'], ['dbhub', 'DBHub'],
         ['codegraph', 'CodeGraph CLI'], ['graphify', 'Graphify'],
-      ].map(([id, name]) => ({ manifest: { id, name },
+      ].map(([id, name]) => ({
+        manifest: { id, name, scope: ['codegraph', 'graphify', 'git-safety'].includes(id) ? 'project' : 'global' },
         circuitOpen: id === 'quiteer-pilot' && !localStorage.recovered,
         enabled: (localStorage.getItem(id) ?? (id === 'graphify' ? 'off' : 'on')) === 'on' })) };
       if (cmd === 'plugin_doctor') window.probes[args.id] = (window.probes[args.id] ?? 0) + 1;
@@ -108,9 +121,19 @@ test('exclusive graph engines, independent services, scoped library and live-onl
           items: [{ name: 'init', kind: 'function', filePath: 'client.ts', startLine: 2, lines: [5, 9], relationships: ['calls'] }] } };
         return { ok: false, incomplete: true, code: 'CODEGRAPH_STALE', message: '源码已变化，请同步' };
       }
-      if (cmd === 'query_sources') return ok({ sources });
-      if (cmd === 'global_sources') return ok({ entries });
+      if (cmd === 'query_sources') {
+        window.sourceRoot = args.projectRoot;
+        return ok({ sources });
+      }
+      if (cmd === 'global_sources') {
+        const request = JSON.parse(args.requestJson);
+        if (request.action !== 'list') throw new Error('Unexpected global operation ' + request.action);
+        return ok({ entries });
+      }
+      if (cmd === 'workspace_document_login') return ok({ compactText: '未保存登录' });
+      if (cmd === 'pull_workspace_source') return ok({ compactText: args.alias + ' 正文' });
       if (cmd === 'save_workspace_source') {
+        window.savedRoot = args.projectRoot;
         window.saved = JSON.parse(args.sourceJson);
         sources.push(window.saved);
         return ok(sources);
@@ -136,7 +159,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
       return ok({});
     }};
   });
-  const base = 'http://127.0.0.1:' + server.httpServer.address().port + '/#';
+  const base = origin + '/#';
   await page.goto(base + '/library?tab=lanhu');
   const nav = page.getByRole('navigation');
   const link = name => nav.getByRole('link', { name, exact: true });
@@ -147,29 +170,33 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   await button('资料').click();
   await list.waitFor({ state: 'hidden' });
   await link('飞书').click();
-  await page.getByText('local-feishu-table', { exact: true }).first().waitFor();
+  const sourcePicker = name => page.getByRole('combobox', { name: '选择' + name + '资料源', exact: true });
+  await sourcePicker('飞书').getByText('local-feishu-table', { exact: true }).waitFor();
   await button('取消固定飞书').click();
   await link('飞书').waitFor({ state: 'detached' });
   await page.reload();
-  await page.getByText('local-feishu-table', { exact: true }).first().waitFor();
+  await sourcePicker('飞书').getByText('local-feishu-table', { exact: true }).waitFor();
   assert.equal(await link('飞书').count(), 0);
   await link('蓝湖').click();
   await link('插件').click();
   await button('将飞书固定到侧栏').click();
   await link('飞书').waitFor();
-  for (const [name, kinds] of [
-    ['蓝湖', ['local-lanhu', 'lanhuapp.com']],
-    ['飞书', ['local-feishu-table', 'feishu.cn']],
-    ['接口文档', ['local-api-doc']],
-    ['其他', ['local-scenario', 'local-custom']],
-    ['MasterGo', ['local-mastergo', 'mastergo.com']],
+  await list.waitFor();
+  for (const [name, root, kinds] of [
+    ['蓝湖', '/tmp/lanhu', ['local-lanhu', 'lanhuapp.com (全局)']],
+    ['飞书', '/tmp/feishu', ['local-feishu-table', 'feishu.cn (全局)']],
+    ['接口文档', '/tmp/docs', ['local-api-doc']],
+    ['其他', '/tmp/docs', ['local-scenario', 'local-custom']],
+    ['MasterGo', '/tmp/docs', ['local-mastergo', 'mastergo.com (全局)']],
   ]) {
     await link(name).click();
-    const combo = page.locator('main').getByRole('combobox').first();
+    const combo = sourcePicker(name);
     await combo.getByText(kinds[0], { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.sourceRoot), root);
     await combo.click();
-    await page.getByRole('option').first().waitFor();
-    assert.deepEqual((await page.getByRole('option').allTextContents()).map(s => s.replace(' (全局)', '')), kinds);
+    const options = page.getByRole('listbox').getByRole('option');
+    await options.first().waitFor();
+    assert.deepEqual(await options.allTextContents(), kinds);
     await page.keyboard.press('Escape');
   }
   await button('添加').click();
@@ -181,6 +208,11 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   await button('保存').click();
   await page.waitForFunction(() => window.saved);
   const saved = await page.evaluate(() => window.saved);
+  assert.equal(await page.evaluate(() => window.savedRoot), '/tmp/docs');
+  assert.equal(saved.url, 'https://mastergo.com/file/1');
+  assert.equal(saved.kind, 'mastergo');
+  assert.match(saved.alias, /^src-[a-z0-9]+$/);
+  await sourcePicker('MasterGo').getByText(saved.alias, { exact: true }).waitFor();
   assert.equal(saved.pluginId, 'quiteer-plugin-mastergo');
   assert.equal(saved.releaseVersion, 'unassigned');
   await link('插件').click();
@@ -257,7 +289,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   await page.evaluate(() => window.completeInstall());
   await page.getByText('运行环境已就绪').waitFor();
   await button('查看关键节点').click();
-  await page.getByText('当前工作区还没有图谱，请先构建图谱。').waitFor();
+  await page.getByText('当前项目目录还没有图谱，请先构建图谱。').waitFor();
   await button('构建 / 更新图谱').click();
   await page.getByText(/4 个节点 · 5 条关系/).waitFor();
   await button('查看关键节点').click();
@@ -332,7 +364,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   assert.match(await row('feishu.ts').innerText(), /创建 Git 安全快照/);
   assert.match(await row('列出 MCP 工具').innerText(), /MCP（客户端未知）/);
   assert.match(await row('0 个数据源').innerText(), /Loom 内置/);
-  assert.match(await row('0 条未完成').innerText(), /读取工作区待办/);
+  assert.match(await row('0 条未完成').innerText(), /读取全局待办/);
   assert.match(await row('five').innerText(), /声明 6 项.*Git 安全/);
   assert.match(await row('旧记录缺少 2 项').innerText(), /four/);
   assert.match(await row('feishu-alias').innerText(), /归属未记录/);

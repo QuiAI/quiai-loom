@@ -122,7 +122,9 @@ export class ShadowToolchainDaemon {
 
     await this.ipcServer.start();
     this.running = true;
-    this.lanhuScheduler.setActive(this.globalService || process.env.QUITEER_DESKTOP_MANAGED !== '1');
+    // A plan is opt-in per source. The desktop no longer has a current
+    // workspace whose navigation events could resume a project scheduler.
+    this.lanhuScheduler.setActive(true);
     this.workspace.writePid(process.pid);
 
     return this.getHealth();

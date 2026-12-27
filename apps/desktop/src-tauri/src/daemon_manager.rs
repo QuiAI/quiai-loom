@@ -7,6 +7,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -15,6 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub struct ManagedDaemons {
     children: Arc<Mutex<HashMap<String, Child>>>,
     explicitly_stopped: Arc<Mutex<HashSet<String>>>,
+    closing: Arc<AtomicBool>,
 }
 
 impl Default for ManagedDaemons {
@@ -33,6 +35,7 @@ impl Default for ManagedDaemons {
         Self {
             children,
             explicitly_stopped: Default::default(),
+            closing: Default::default(),
         }
     }
 }
@@ -326,6 +329,56 @@ pub(crate) fn existing_project(project_root: &str) -> Result<&str, String> {
     Ok(project_root)
 }
 
+// Restore only scopes with an enabled, persisted plan. A directory bookmark
+// or a cached project alone is never a reason to start a background service.
+fn scheduled_project(dir: &Path) -> Option<String> {
+    let read = |name: &str| -> Option<serde_json::Value> {
+        let file = dir.join(name);
+        if !fs::symlink_metadata(&file).ok()?.is_file() {
+            return None;
+        }
+        serde_json::from_slice(&fs::read(file).ok()?).ok()
+    };
+    let plans = read("lanhu-schedules.json")?;
+    let enabled = plans.as_object()?.iter().any(|(key, value)| {
+        key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
+            && value["enabled"] == true
+            && value["minutes"].as_u64().is_some_and(|n| n >= 10)
+            && value["nextRunAt"].as_u64().is_some_and(|n| n > 0)
+    });
+    if !enabled {
+        return None;
+    }
+    let meta = read("metadata.json")?;
+    let project = meta["projectRoot"].as_str()?;
+    if !Path::new(project).is_absolute() || !Path::new(project).is_dir() {
+        return None;
+    }
+    let ep = resolve_workspace_endpoint(project, None);
+    (dir.file_name()?.to_str()? == ep.project_hash && meta["projectHash"] == ep.project_hash)
+        .then_some(ep.project_root)
+}
+
+pub(crate) fn restore_lanhu_schedules(state: ManagedDaemons) {
+    thread::spawn(move || {
+        let cache = shadow_core::workspace::resolve_cache_base_dir(None);
+        let Ok(entries) = fs::read_dir(cache) else { return };
+        for entry in entries.flatten() {
+            if state.closing.load(Ordering::Acquire) {
+                break;
+            }
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            if let Some(root) = scheduled_project(&entry.path()) {
+                if ensure_daemon_started(&state, &root, false).is_err() {
+                    eprintln!("蓝湖定时服务未能恢复，请在蓝湖页面检查项目服务状态。");
+                }
+            }
+        }
+    });
+}
+
 pub fn ensure_daemon_started(
     state: &ManagedDaemons,
     project_root: &str,
@@ -399,6 +452,9 @@ pub fn ensure_daemon_started(
     hide_console_window(&mut command);
     {
         let mut children = state.children.lock().map_err(|_| "守护进程状态不可用")?;
+        if state.closing.load(Ordering::Acquire) {
+            return Err("桌面端正在退出".into());
+        }
         let starting = match children.get_mut(&ep.socket_path) {
             Some(child) => child.try_wait().map_err(|e| e.to_string())?.is_none(),
             None => false,
@@ -472,6 +528,7 @@ fn reap(mut child: Child) {
 }
 
 pub fn stop_all_managed_daemons(state: &ManagedDaemons) {
+    state.closing.store(true, Ordering::Release);
     if let Ok(mut map) = state.children.lock() {
         for (socket, child) in map.drain() {
             let _ = shadow_core::ipc::send_ndjson_request_with_timeout(
@@ -487,6 +544,30 @@ pub fn stop_all_managed_daemons(state: &ManagedDaemons) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_valid_enabled_schedules_restore_existing_project_services() {
+        let root = env::temp_dir().join(next_id("scheduled-project"));
+        let project = root.join("project");
+        fs::create_dir_all(&project).unwrap();
+        let ep = resolve_workspace_endpoint(project.to_str().unwrap(), None);
+        let dir = root.join(&ep.project_hash);
+        fs::create_dir(&dir).unwrap();
+        let metadata = serde_json::json!({"projectHash": ep.project_hash, "projectRoot": ep.project_root});
+        fs::write(dir.join("metadata.json"), metadata.to_string()).unwrap();
+        let save = |enabled| {
+            let plans = serde_json::json!({("a".repeat(64)): {"enabled":enabled,"minutes":10,"nextRunAt":1,"failures":0}});
+            fs::write(dir.join("lanhu-schedules.json"), plans.to_string()).unwrap();
+        };
+        assert_eq!(scheduled_project(&dir), None);
+        save(false);
+        assert_eq!(scheduled_project(&dir), None);
+        save(true);
+        assert_eq!(scheduled_project(&dir), Some(ep.project_root));
+        fs::remove_dir(project).unwrap();
+        assert_eq!(scheduled_project(&dir), None);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn a_moved_workspace_fails_validation_before_any_ipc_probe() {

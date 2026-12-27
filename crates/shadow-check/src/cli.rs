@@ -88,8 +88,15 @@ Usage:
   shadow-check skills [list|installed [global]|install <id-or-source> [global|project]|enable|disable|detach|uninstall <installation-id>] [--global|--project <dir>]
   shadow-check worktrees [--project <dir>]
   shadow-check workspaces [list|add <path> [name]|rename <id> <name>|remove <id> --yes]
+  shadow-check workspaces folders [list|create <name> <paths...>|add <name> <paths...>|rename <name> <new-name>]
+  shadow-check workspaces folders [remove <name> <path>|delete <name>] --yes
+  shadow-check workspaces graph <name> [symbol-or-path] [--json]
+  shadow-check workspaces run <name> <plugin-id> <action> [symbol] [--yes] [--json]
   shadow-check history [list|recent-directories|export|export-file [path]|preview <id>|restore <id> [--token <token>] --yes|remove <id> --yes] [--project <dir>] [--search <text>]
   shadow-check feishu [install|uninstall --yes|login|status|logout|list|create|update|delete|pull] [options]
+  shadow-check feishu login --mode web
+  shadow-check feishu [web-read|web-open] --url <feishu-url>
+  shadow-check feishu web-tasks [--url <task-list-url>] [--json]
   shadow-check feishu-tasks [list|show|claim|report|settings] [options] --json
   shadow-check plugin run <id> <action> [args...] [--json]
   shadow-check plugin [list|doctor|enable|disable|config|cache|status|logs|restart|recover] [--global|--project <dir>] [options] --json

@@ -20,8 +20,11 @@ try {
   fs.writeFileSync(path.join(project, 'sample.ts'), 'export function entry(){ return load(); }\nexport function load(){return 1;}\n');
   const before = fs.readdirSync(project);
   for (const id of ['graphify', 'codegraph']) {
+    // The installer already aborts stalled streams after 2 minutes and bounds
+    // each install to 1 hour. Allow it to report the error and clean up first.
+    console.log(id, process.platform, process.arch, 'installing in a clean profile');
     const stdout = execFileSync(node, [path.join(runtime, 'dist/cli/daemon-cli.js'),
-      'plugin', 'resources', 'install', id, '--json'], { cwd: home, env, encoding: 'utf8', timeout: 900_000 });
+      'plugin', 'resources', 'install', id, '--json'], { cwd: home, env, encoding: 'utf8', timeout: 61 * 60_000 });
     assert.equal(JSON.parse(stdout).ok, true);
     const cwd = path.join(home, 'cache', 'sample', 'plugins', id);
     fs.mkdirSync(cwd, { recursive: true });

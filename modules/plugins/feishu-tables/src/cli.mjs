@@ -3,11 +3,16 @@ import {
   clearSecrets,
   getTenantAccessToken,
   readSecrets,
+  resolveUserAccessToken,
   runInteractiveOAuthLogin,
+  savedOAuthApp,
   SECRETS_PATH,
+  usesLocalOAuth,
   writeSecrets,
 } from './auth.mjs';
 import fs from 'node:fs';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { createTableRequest, downloadMedia, tableOperation } from './feishu-client.mjs';
 import { getLarkCliStatus, loginWithLarkCli, logoutLarkCli } from './lark-cli-adapter.mjs';
@@ -88,6 +93,58 @@ function reportFields({ status, note }, opts) {
   return fields;
 }
 
+// Each desktop request owns an empty marker. Only that request can be cancelled,
+// even if a second window has already started a new login.
+function loginMarker(id) {
+  if (!/^[0-9a-f]{32}$/.test(id)) throw new Error('飞书登录请求编号无效。');
+  return `${SECRETS_PATH}.${id}.pending`;
+}
+
+async function personalLogin(opts, emit) {
+  const controller = new AbortController();
+  const id = randomBytes(16).toString('hex');
+  const marker = loginMarker(id);
+  const progress = event => {
+    if (opts.progress && !controller.signal.aborted) emit(JSON.stringify(event));
+  };
+  const check = () => {
+    if (opts.progress && !fs.existsSync(marker)) {
+      controller.abort(Object.assign(new Error('飞书登录已取消。'), { code: 'FEISHU_LOGIN_CANCELLED' }));
+    }
+  };
+  let timer;
+  if (opts.progress) {
+    fs.mkdirSync(path.dirname(marker), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(marker, '', { flag: 'wx', mode: 0o600 });
+    timer = setInterval(check, 150);
+  }
+  try {
+    progress({ stage: 'prepare', loginId: id });
+    const options = { signal: controller.signal, openBrowser: !opts.progress };
+    if ((opts.cmd === 'login' && opts.mode === 'web') || savedOAuthApp(readSecrets())) {
+      const session = await runInteractiveOAuthLogin({
+        ...options,
+        beforeSave: check,
+        onListening: ({ authorizeUrl }) => progress({ stage: 'authorize', url: authorizeUrl }),
+      });
+      emit(JSON.stringify({ loggedIn: session.loggedIn, userName: session.userName, authMode: 'oauth-qr' }));
+      return;
+    }
+    const session = await loginWithLarkCli({ ...options, progress });
+    check();
+    controller.signal.throwIfAborted();
+    // The official CLI owns its tokens. Only persist the selected identity.
+    writeSecrets({ authMode: 'lark-cli' });
+    emit(JSON.stringify(session));
+  } catch (error) {
+    controller.signal.throwIfAborted();
+    throw error;
+  } finally {
+    clearInterval(timer);
+    if (opts.progress) fs.rmSync(marker, { force: true });
+  }
+}
+
 async function main(opts, { emit, readInput, requestId, cacheBaseDir, runtime }) {
   const tableRequest = () => createTableRequest({
     ...runtime, cachePath: runtime?.cachePath ?? resolvePluginCache(opts.project, cacheBaseDir),
@@ -123,27 +180,33 @@ async function main(opts, { emit, readInput, requestId, cacheBaseDir, runtime })
     emit(JSON.stringify(await uninstallLarkCli({ confirmed: opts.confirm, expected: opts.expectedCli })));
     return;
   }
-  if (opts.cmd === 'qr-login' || (opts.cmd === 'login' && !opts.mode && !opts.appId && !opts.appSecret)) {
-    const progress = event => {
-      if (opts.progress) emit(JSON.stringify(event));
-      else if (event.url && !event.qr) console.error(event.url);
-    };
-    const saved = readSecrets();
-    if (saved.authMode === 'oauth-qr' && saved.appId && saved.appSecret) {
-      const session = await runInteractiveOAuthLogin({
-        onListening: ({ authorizeUrl }) => progress({ stage: 'authorize', url: authorizeUrl }),
-      });
-      emit(JSON.stringify({ loggedIn: session.loggedIn, userName: session.userName, authMode: 'oauth-qr' }));
-      return;
-    }
-    const session = await loginWithLarkCli({ progress, openBrowser: !opts.progress });
-    // Record the chosen identity without duplicating tokens managed by the official CLI.
-    writeSecrets({ authMode: 'lark-cli' });
-    emit(JSON.stringify(session));
+  if (opts.cmd === 'login' && opts.mode?.startsWith('cancel:')) {
+    const marker = loginMarker(opts.mode.slice('cancel:'.length));
+    fs.rmSync(marker, { force: true });
+    emit(JSON.stringify({ cancelRequested: true }));
     return;
+  }
+  const defaultLogin = opts.cmd === 'login' && !opts.mode && !opts.appId && !opts.appSecret;
+  if (opts.cmd === 'qr-login' || defaultLogin || (opts.cmd === 'login' && opts.mode === 'web')) {
+    return personalLogin(opts, emit);
   }
 
   if (opts.cmd === 'auth-status') {
+    let s = readSecrets(undefined, null);
+    if (!s || typeof s !== 'object') throw new Error('无法读取飞书会话，请检查本机配置或重新登录。');
+    if (usesLocalOAuth(s)) {
+      if (s.accessToken && s.refreshToken && s.expiresAt && Date.now() >= Number(s.expiresAt)) {
+        await resolveUserAccessToken();
+        s = readSecrets();
+      }
+      const loggedIn = Boolean(s.accessToken && (!s.expiresAt || Date.now() < Number(s.expiresAt)));
+      emit(JSON.stringify({
+        loggedIn, authMode: loggedIn ? 'oauth-qr' : null,
+        userName: loggedIn ? s.userName || '飞书用户' : null,
+        appId: s.appId || null, expiresAt: s.expiresAt || null,
+      }));
+      return;
+    }
     const cliInstallation = await getCliInstallation();
     const larkStatus = await getLarkCliStatus().catch(error => ({
       loggedIn: false, cliInstalled: Boolean(cliInstallation), error: error.message,
@@ -152,10 +215,8 @@ async function main(opts, { emit, readInput, requestId, cacheBaseDir, runtime })
       emit(JSON.stringify({ ...larkStatus, cliInstallation }));
       return;
     }
-    const s = readSecrets();
-    const oauthValid = Boolean(s.accessToken && (!s.expiresAt || Date.now() < Number(s.expiresAt) || s.refreshToken));
-    const selfBuiltValid = Boolean(s.authMode === 'self-built' && s.appId && s.appSecret);
-    const loggedIn = oauthValid || selfBuiltValid;
+    const loggedIn = Boolean(s.authMode === 'self-built' && s.appId && s.appSecret);
+    if (!loggedIn && larkStatus.error) throw new Error(larkStatus.error);
     emit(
       JSON.stringify({
         loggedIn,
@@ -163,8 +224,8 @@ async function main(opts, { emit, readInput, requestId, cacheBaseDir, runtime })
         cliInstallation,
         error: larkStatus.error,
         configured: larkStatus.configured,
-        authMode: loggedIn ? (selfBuiltValid ? 'self-built' : 'oauth-qr') : null,
-        userName: loggedIn ? (selfBuiltValid ? '飞书自建应用' : s.userName || '飞书用户') : null,
+        authMode: loggedIn ? 'self-built' : null,
+        userName: loggedIn ? '飞书自建应用' : null,
         appId: s.appId || null,
         expiresAt: s.expiresAt || null,
       }),
@@ -173,7 +234,10 @@ async function main(opts, { emit, readInput, requestId, cacheBaseDir, runtime })
   }
 
   if (opts.cmd === 'logout') {
-    await logoutLarkCli();
+    if (!usesLocalOAuth(readSecrets())) {
+      await logoutLarkCli();
+      if ((await getLarkCliStatus()).loggedIn) throw new Error('飞书 CLI 仍处于登录状态，请重试。');
+    }
     clearSecrets();
     emit(JSON.stringify({ loggedIn: false }));
     return;
@@ -181,8 +245,9 @@ async function main(opts, { emit, readInput, requestId, cacheBaseDir, runtime })
 
   if (opts.cmd === 'login') {
     const saved = readSecrets();
-    const appId = opts.appId || saved.appId || process.env.QUITEER_FEISHU_APP_ID || '';
-    const appSecret = opts.appSecret || saved.appSecret || process.env.QUITEER_FEISHU_APP_SECRET || '';
+    const input = opts.input === '-' ? JSON.parse(readInput()) : opts;
+    const appId = input.appId || saved.appId || process.env.QUITEER_FEISHU_APP_ID || '';
+    const appSecret = input.appSecret || saved.appSecret || process.env.QUITEER_FEISHU_APP_SECRET || '';
     if (!appId || !appSecret) {
       throw new Error('请填写飞书应用的 App ID 与 App Secret');
     }
@@ -328,6 +393,7 @@ async function main(opts, { emit, readInput, requestId, cacheBaseDir, runtime })
   emit(`quiteer-plugin-feishu-tables (QuiAI Loom 内置飞书插件)
 用法:
   install / qr-login / auth-status / logout  安装 CLI、绑定、查看状态或退出
+  login --mode web [--progress]             使用已配置的 OAuth 应用进行网页登录
   uninstall --yes                          卸载工作台或全局 npm 安装的飞书 CLI
   list / create / update / delete --url <链接> [--record-id <记录或行号>] [--fields <JSON>] [--stamp <行标记>] [--yes]
   login  --app-id <ID> --app-secret <SECRET> [--mode self-built|oauth]   保存凭据（默认自建应用）
@@ -343,7 +409,8 @@ async function dispatch(argv, options) {
     logout: '退出飞书账号', pull: '拉取飞书资料', list: '查看飞书资料' };
   if (!Object.hasOwn(labels, opts.cmd)) return main(opts, options);
   const ctx = ['pull', 'list'].includes(opts.cmd) ? projectContext(opts.project, options.cacheBaseDir) : projectContext();
-  return traceOperation(ctx, labels[opts.cmd], opts.taskId, () => main(opts, options));
+  const label = opts.cmd === 'login' && opts.mode?.startsWith('cancel:') ? '取消飞书登录' : labels[opts.cmd];
+  return traceOperation(ctx, label, opts.taskId, () => main(opts, options));
 }
 
 export async function runWorkspaceCommand(argv, runtime, { input, caller, requestId, cacheBaseDir, projectRoot } = {}) {
@@ -362,7 +429,16 @@ export async function runWorkspaceCommand(argv, runtime, { input, caller, reques
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   dispatch(process.argv.slice(2), { emit: console.log, readInput: () => fs.readFileSync(0, 'utf8'),
     requestId: process.env.QUITEER_PULL_REQUEST_ID }).catch(err => {
-    console.error(`[feishu-tables] ${err.message}`);
+    if (['login', 'qr-login', 'logout', 'auth-status'].includes(process.argv[2])) {
+      const code = ['FEISHU_LOGIN_CANCELLED', 'FEISHU_WEB_UNCONFIGURED'].includes(err.code) ? err.code : 'FEISHU_AUTH_FAILED';
+      const message = err.code === 'EADDRINUSE' ? '飞书授权回调端口被占用，请稍后重试。'
+        : err.name === 'TimeoutError' ? '飞书连接超时，请重试。'
+        : err.name === 'SyntaxError' ? '飞书授权响应格式无效，请重试。'
+        : err.message === 'fetch failed' ? '无法连接飞书，请检查网络后重试。'
+        : /https?:\/\/|device_code|app_secret|access_token|refresh_token/i.test(err.message)
+          ? '飞书授权响应异常，请重试。' : err.message;
+      console.error(JSON.stringify({ ok: false, code, incomplete: true, message }));
+    } else console.error(`[feishu-tables] ${err.message}`);
     process.exitCode = 1;
   });
 }

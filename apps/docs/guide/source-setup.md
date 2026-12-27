@@ -14,9 +14,9 @@ description: 在 QuiAI Loom 登记接口定义和业务说明，管理站点登�
 | 设计文件 | 资料 → MasterGo | `checkout-ui` |
 | 退款期限、审核条件、售后流程 | 资料 → 其他 | `refund-policy` |
 
-先选择工作区，在对应分类点「添加」，填写名称、短别名和完整的 HTTP 或 HTTPS 链接。点击「保存」后，链接会登记到当前工作区。不要把账号、密码、访问令牌或 API 密钥写进链接。
+在对应分类点「添加」，填写名称、短别名和完整的 HTTP 或 HTTPS 链接。选择单个目录后，点击「保存」会把链接登记到该项目。未选择目录时会添加到全局资料库。不要把账号、密码、访问令牌或 API 密钥写进链接。
 
-「其他」下新增的链接按自定义场景登记。接口文档与自定义场景使用内置只读文档读取器 `builtin-document`。读取 MasterGo 内容需要对应的外部插件，也可点「打开原链接」在浏览器查看。
+「其他」下新增的链接按自定义场景登记。接口文档与自定义场景使用内置只读文档读取器 `builtin-document`。MasterGo 优先使用已安装的对应外部插件。未安装时，后端可通过内置读取器试读能提取正文的网页。画布、图片和需要跨站请求的页面可能无法提取，请用「打开原链接」查看。
 
 也可在已连接守护进程的项目目录登记。先把示例网址换成可访问的实际地址。
 
@@ -30,9 +30,9 @@ shadow-check sources --project . --strict
 
 1. 选择工作区链接后点「刷新正文」。公开 HTML、纯文本、Markdown 和 OpenAPI JSON/YAML 通常可以直接读取。若只能读到加载提示，优先登记具体章节或 OpenAPI 定义链接。
 2. 动态页面、Swagger UI 和交互式登录需要本机的 Chrome、Chromium 或 Edge。若 Loom 找不到浏览器，可将 `QUITEER_BROWSER_PATH` 设为浏览器可执行文件路径，再重启守护进程。
-3. 私有站点点「更多操作 → 打开登录窗口」，在独立浏览器里完成登录并保持窗口打开。回到 Loom 点「确认已完成登录」。全局资料库和工作区登记的链接分别保存站点登录会话。
+3. 私有站点点「站点登录 → 打开登录窗口」，在独立浏览器里完成登录并保持窗口打开。回到 Loom 点「确认已完成登录」。全局资料库和工作区登记的链接分别保存站点登录会话。
 
-CLI 可用 `shadow-check sources login orders-api start` 打开登录窗口，登录后执行 `shadow-check sources login orders-api finish`，用 `shadow-check sources login orders-api status` 查看保存状态。窗口关闭或超时后需重新开始。点「清除登录」或执行 `shadow-check sources login orders-api forget` 会清除此工作区内同源文档链接共用的会话。
+CLI 可用 `shadow-check sources login orders-api start` 打开登录窗口，登录后执行 `shadow-check sources login orders-api finish`，用 `shadow-check sources login orders-api status` 查看保存状态。确认时会在独立环境中试读原链接，成功后才保存。可跨进程确认，已保存的会话可在守护进程重启后复用。确认前若窗口关闭、超时或所属服务退出，需重新开始。状态查询只检查本机记录，不主动联网验证。若试读被拒绝，请检查权限或重新登录。点「退出登录」并确认或执行 `shadow-check sources login orders-api forget` 会清除此工作区内同源文档链接共用的会话。
 
 ## 让 Agent 按问题引用原文
 

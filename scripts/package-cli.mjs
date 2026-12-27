@@ -50,6 +50,20 @@ try {
     return JSON.parse(result.stdout);
   };
   assert.deepEqual(cli('workspaces', 'list'), []);
+  // Resolve a real cross-directory call using only the extracted runtime.
+  const folders = ['client app', 'shared lib'].map(dir => path.join(stage, dir));
+  for (const folder of folders) fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folders[0], 'main.ts'),
+    'import { lookup } from "@sample/shared"; export function start() { return lookup(); }');
+  fs.writeFileSync(path.join(folders[1], 'package.json'), '{"name":"@sample/shared"}');
+  fs.writeFileSync(path.join(folders[1], 'index.ts'), 'export function lookup() { return 42; }');
+  const created = cli('workspaces', 'folders', 'create', 'sample', ...folders);
+  assert.deepEqual(created.result, [{ name: 'sample', folders }]);
+  const graph = cli('workspaces', 'graph', 'sample', 'lookup', '--json');
+  assert.ok(graph.result.relations.some(edge => edge.kind === 'call' && edge.from.repo === 0 && edge.to.repo === 1));
+  assert.deepEqual(cli('workspaces', 'list'), []);
+  assert.deepEqual(fs.readdirSync(folders[0]), ['main.ts']);
+  assert.deepEqual(fs.readdirSync(folders[1]).sort(), ['index.ts', 'package.json']);
   cli('history', 'list');
   const doctor = cli('doctor', '--json');
   assert.equal(doctor.daemonRuntime, true);

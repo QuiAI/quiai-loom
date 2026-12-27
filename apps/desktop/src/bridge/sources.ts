@@ -1,4 +1,4 @@
-import type { LibrarySource } from '@quiai/loom-protocol';
+import type { LibrarySource, LanhuSchedule, LanhuScheduleInput } from '@quiai/loom-protocol';
 import { invoke } from '@tauri-apps/api/core';
 
 export type WorkspaceSourceKind = 'lanhu' | 'feishu-table' | 'mastergo' | 'api-doc' | 'scenario' | 'custom';
@@ -26,19 +26,7 @@ export interface LibrarySourceEntry {
   purpose?: string;
 }
 
-export interface LanhuSchedule {
-  enabled: boolean;
-  minutes: number;
-  running?: boolean;
-  nextRunAt?: number;
-  lastRunAt?: number;
-  lastError?: string;
-}
-
-export interface LanhuScheduleInput {
-  enabled: boolean;
-  minutes: number;
-}
+export type { LanhuSchedule, LanhuScheduleInput } from '@quiai/loom-protocol';
 
 export interface LanhuCatalogPage {
   stale?: boolean;
@@ -195,7 +183,7 @@ export const sourcesBridge = {
     }
   },
 
-  async inspectGlobalDocument(entry: LibrarySourceEntry, action: 'read' | 'refresh' | 'start' | 'finish' | 'forget') {
+  async inspectGlobalDocument(entry: LibrarySourceEntry, action: 'read' | 'refresh' | 'start' | 'finish' | 'status' | 'forget') {
     const raw = await invoke<string>('global_sources', {
       requestJson: JSON.stringify({ action: 'inspect', id: entry.id, revision: entry.revision,
         op: action === 'refresh' ? 'read' : action, confirmed: action === 'forget' }),

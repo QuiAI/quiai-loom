@@ -30,16 +30,38 @@ export function readSecrets(secretsPath = SECRETS_PATH, unreadable = {}) {
 
 export function writeSecrets(data, secretsPath = SECRETS_PATH) {
   fs.mkdirSync(path.dirname(secretsPath), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(secretsPath, JSON.stringify(data, null, 2) + '\n', {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
+  const temp = `${secretsPath}.${randomBytes(12).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(temp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temp, secretsPath);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
 }
 
 export function clearSecrets(secretsPath = SECRETS_PATH) {
   if (fs.existsSync(secretsPath)) {
     fs.unlinkSync(secretsPath);
   }
+}
+
+// Select a complete pair so a partial environment cannot override half of a saved app.
+function appCredentials(appId, appSecret) {
+  if (typeof appId === 'string' && appId.trim() && typeof appSecret === 'string' && appSecret.trim()) {
+    return { appId: appId.trim(), appSecret: appSecret.trim() };
+  }
+}
+
+function environmentApp() {
+  return appCredentials(process.env.QUITEER_FEISHU_APP_ID, process.env.QUITEER_FEISHU_APP_SECRET);
+}
+
+export function savedOAuthApp(saved) {
+  if (saved?.authMode === 'oauth-qr') return appCredentials(saved.appId, saved.appSecret);
+}
+
+export function usesLocalOAuth(saved) {
+  return Boolean(saved?.accessToken || saved?.authMode === 'oauth-qr' || (!saved?.authMode && environmentApp()));
 }
 
 export function openSystemBrowser(url) {
@@ -50,39 +72,38 @@ export function openSystemBrowser(url) {
   return spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], options);
 }
 
-/**
- * 刷新飞书 OAuth user_access_token（自动续期，无需重新扫码）
- */
+function oauthTokens(response, json, previousRefreshToken = null) {
+  const accessToken = json.access_token || json.data?.access_token;
+  const refreshToken = json.refresh_token || json.data?.refresh_token || previousRefreshToken;
+  const expiresIn = Number(json.expires_in ?? json.data?.expires_in ?? 7200);
+  if (!response.ok || json.error || Number(json.code ?? 0) !== 0 || typeof accessToken !== 'string' || !accessToken.trim()
+      || !Number.isFinite(expiresIn) || expiresIn <= 0) {
+    const action = previousRefreshToken ? '登录态自动续期' : '换取令牌';
+    throw new Error(`飞书${action}失败（${Number(json.code) || response.status}），请重新扫码登录。`);
+  }
+  return { accessToken, refreshToken, expiresAt: Date.now() + Math.min(expiresIn, Math.max(60, expiresIn - 300)) * 1000 };
+}
+
 async function refreshUserAccessToken(secrets, secretsPath, apiBase = DEFAULT_FEISHU_API_BASE) {
-  const appId = secrets.appId || process.env.QUITEER_FEISHU_APP_ID || '';
-  const appSecret = secrets.appSecret || process.env.QUITEER_FEISHU_APP_SECRET || '';
-  if (!secrets.refreshToken || !appId || !appSecret) {
+  const app = appCredentials(secrets.appId, secrets.appSecret) || environmentApp();
+  if (!secrets.refreshToken || !app) {
     throw new Error('飞书登录态已过期且缺少续期凭证，请在桌面端重新点击「飞书扫码登录」。');
   }
   const resp = await fetch(`${apiBase}/open-apis/authen/v2/oauth/token`, {
     method: 'POST',
-    signal: AbortSignal.timeout(12_000),
+    signal: AbortSignal.timeout(12_000), redirect: 'error',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       grant_type: 'refresh_token',
-      client_id: appId,
-      client_secret: appSecret,
+      client_id: app.appId,
+      client_secret: app.appSecret,
       refresh_token: secrets.refreshToken,
     }),
   });
-  const json = await resp.json();
-  const accessToken = json.access_token || json.data?.access_token;
-  const refreshToken = json.refresh_token || json.data?.refresh_token || secrets.refreshToken;
-  const expiresIn = Number(json.expires_in || json.data?.expires_in || 7200);
-  if (!accessToken) {
-    throw new Error(`飞书登录态自动续期失败：${json.error_description || json.msg || '请重新扫码登录'}`);
-  }
   const updated = {
     ...secrets,
     authMode: 'oauth-qr',
-    accessToken,
-    refreshToken,
-    expiresAt: Date.now() + Math.max(60, expiresIn - 300) * 1000,
+    ...oauthTokens(resp, await resp.json(), secrets.refreshToken),
     updatedAt: new Date().toISOString(),
   };
   // A logout or newer login may have replaced the session during the request.
@@ -92,7 +113,7 @@ async function refreshUserAccessToken(secrets, secretsPath, apiBase = DEFAULT_FE
     throw new Error('飞书个人授权已变更，请重新扫码登录。');
   }
   writeSecrets(updated, secretsPath);
-  return accessToken;
+  return updated.accessToken;
 }
 
 /**
@@ -160,36 +181,34 @@ export async function resolveUserAccessToken(secretsPath = SECRETS_PATH, apiBase
 }
 
 /**
- * 真实飞书扫码 OAuth 登录：
+ * 飞书浏览器 OAuth 登录：
  * 1. 拉起 127.0.0.1:<port>/feishu/callback 本地回调服务
  * 2. 打开系统浏览器访问飞书官方授权页（原生呈现飞书 App 扫码登录）
  * 3. 捕获回调 code → 换取真实 user_access_token & refresh_token → 拉取用户名 → 0600 落盘
  */
 export function runInteractiveOAuthLogin({
-  appId = process.env.QUITEER_FEISHU_APP_ID || '',
-  appSecret = process.env.QUITEER_FEISHU_APP_SECRET || '',
+  appId,
+  appSecret,
   port = DEFAULT_CALLBACK_PORT,
   secretsPath = SECRETS_PATH,
   apiBase = DEFAULT_FEISHU_API_BASE,
   openBrowser = true,
   timeoutMs = 180_000,
   onListening,
+  beforeSave,
+  signal,
 } = {}) {
-  const saved = readSecrets(secretsPath);
-  const resolvedAppId = appId || saved.appId || '';
-  const resolvedAppSecret = appSecret || saved.appSecret || '';
-  if (!resolvedAppId || !resolvedAppSecret) {
-    return Promise.reject(
-      new Error(
-        '尚未配置发布级飞书 OAuth 应用凭证（QUITEER_FEISHU_APP_ID / QUITEER_FEISHU_APP_SECRET）。请在环境变量中配置一次并在飞书开放平台将回调地址设为 http://127.0.0.1:41928/feishu/callback。',
-      ),
-    );
+  signal?.throwIfAborted();
+  const app = appCredentials(appId, appSecret) || environmentApp() || savedOAuthApp(readSecrets(secretsPath));
+  if (!app) {
+    return Promise.reject(Object.assign(new Error('飞书网页登录需要配置 OAuth 应用的 App ID 和 App Secret。'),
+      { code: 'FEISHU_WEB_UNCONFIGURED' }));
   }
 
   const redirectUri = `http://127.0.0.1:${port}/feishu/callback`;
   const state = randomBytes(32).toString('base64url');
   const authParams = new URLSearchParams({
-    client_id: resolvedAppId,
+    client_id: app.appId,
     response_type: 'code',
     scope: [...new Set([
       ...(process.env.QUITEER_FEISHU_SCOPES || `bitable:app:readonly sheets:spreadsheet:readonly drive:drive:readonly wiki:wiki:readonly docx:document:readonly drive:file:download offline_access ${TASK_MEMBER_NAME_SCOPE}`).split(/\s+/).filter(Boolean),
@@ -208,6 +227,7 @@ export function runInteractiveOAuthLogin({
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
       server.close();
       if (err) reject(err);
       else resolve(val);
@@ -238,28 +258,24 @@ export function runInteractiveOAuthLogin({
 
         exchanging = true;
         const tokenResp = await fetch(`${apiBase}/open-apis/authen/v2/oauth/token`, {
-          method: 'POST',
+          method: 'POST', signal, redirect: 'error',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             grant_type: 'authorization_code',
-            client_id: resolvedAppId,
-            client_secret: resolvedAppSecret,
+            client_id: app.appId,
+            client_secret: app.appSecret,
             code,
             redirect_uri: redirectUri,
           }),
         });
         const tokenJson = await tokenResp.json();
-        const accessToken = tokenJson.access_token || tokenJson.data?.access_token;
-        const refreshToken = tokenJson.refresh_token || tokenJson.data?.refresh_token || null;
-        const expiresIn = Number(tokenJson.expires_in || tokenJson.data?.expires_in || 7200);
-        if (!accessToken) {
-          throw new Error(tokenJson.error_description || tokenJson.msg || '飞书换取 access_token 失败');
-        }
+        const tokens = oauthTokens(tokenResp, tokenJson);
 
         let userName = tokenJson.data?.name || '飞书用户';
         try {
           const infoResp = await fetch(`${apiBase}/open-apis/authen/v1/user_info`, {
-            headers: { Authorization: `Bearer ${accessToken}` },
+            signal, redirect: 'error',
+            headers: { Authorization: `Bearer ${tokens.accessToken}` },
           });
           const infoJson = await infoResp.json();
           if (infoJson?.data?.name) userName = infoJson.data.name;
@@ -269,14 +285,12 @@ export function runInteractiveOAuthLogin({
 
         const session = {
           authMode: 'oauth-qr',
-          appId: resolvedAppId,
-          appSecret: resolvedAppSecret,
+          ...app,
           userName,
-          accessToken,
-          refreshToken,
-          expiresAt: Date.now() + Math.max(60, expiresIn - 300) * 1000,
+          ...tokens,
           savedAt: new Date().toISOString(),
         };
+        beforeSave?.();
         if (settled) {
           res.writeHead(408);
           res.end();
@@ -286,7 +300,7 @@ export function runInteractiveOAuthLogin({
 
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(
-          `<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;padding:40px;text-align:center"><h2>飞书扫码登录成功</h2><p>登录态已保存至 QuiAI Loom，可以关闭此标签页。</p></body>`,
+          `<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;padding:40px;text-align:center"><h2>飞书授权成功</h2><p>登录态已保存至 QuiAI Loom，可以关闭此标签页。</p></body>`,
         );
         finish(null, { loggedIn: true, userName, expiresAt: session.expiresAt, secretsPath });
       } catch (err) {
@@ -297,9 +311,11 @@ export function runInteractiveOAuthLogin({
     });
 
     const timer = setTimeout(() => {
-      finish(new Error('飞书扫码登录超时（3 分钟内未完成授权），请重试。'));
+      finish(new Error('飞书授权超时，请重试。'));
     }, timeoutMs);
 
+    const cancel = () => finish(signal.reason);
+    signal?.addEventListener('abort', cancel, { once: true });
     server.on('error', (err) => finish(err));
     server.listen(port, '127.0.0.1', () => {
       if (openBrowser) {

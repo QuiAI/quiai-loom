@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { documentSession, hasLanhuSession } from '../src/tools/document-session.js';
+import { sessionFile, withSavedState } from '../src/tools/document-state.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +13,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ShadowToolchainDaemon } from '../src/daemon/daemon.js';
 import { ShadowWorkspace } from '../src/workspace/shadow-workspace.js';
-import { documentUrl, readDocument } from '../src/tools/document-reader.js';
+import { documentUrl, loginRequired, readDocument } from '../src/tools/document-reader.js';
 import { manageDocumentLogin, pullConfiguredSource, saveConfiguredSource } from '../src/tools/sources-registry.js';
 
 async function site(t: TestContext, handle: RequestListener) {
@@ -139,7 +143,9 @@ for (const reader of ['api-doc', 'lanhu'] as const) {
     try {
       await manageDocumentLogin(ws, 'orders', 'start');
       allowLogin = false;
-      await manageDocumentLogin(ws, 'orders', 'finish');
+      assert.match(await otherProcess(ws, 'status'), /等待完成登录/);
+      assert.match(await otherProcess(ws, 'finish'), /登录已保存/);
+      assert.match(await otherProcess(ws, 'status'), /已保存本机登录/);
       const reopened = new ShadowWorkspace(ws.paths.projectRoot, path.dirname(ws.paths.rootDir));
       const { compactText } = await pull(reopened);
       assert.match(compactText, /限定文档正文/);
@@ -150,8 +156,65 @@ for (const reader of ['api-doc', 'lanhu'] as const) {
       await assert.rejects(pull(other), /需要登录/);
       expired = true;
       await assert.rejects(pull(ws), /需要登录/);
+      assert.match((await manageDocumentLogin(ws, 'orders', 'status')).compactText, /失效/);
     } finally { await manageDocumentLogin(ws, 'orders', 'forget'); }
     assert.equal((await manageDocumentLogin(ws, 'orders', 'status')).compactText, '未保存登录');
     assert.deepEqual(fs.readdirSync(ws.paths.projectRoot), []);
   });
 }
+
+async function otherProcess(ws: ShadowWorkspace, action: string) {
+  const script = `
+    import { ShadowWorkspace } from '${new URL('../src/workspace/shadow-workspace.ts', import.meta.url)}';
+    import { manageDocumentLogin } from '${new URL('../src/tools/sources-registry.ts', import.meta.url)}';
+    const [, project, cache, action] = process.argv;
+    console.log((await manageDocumentLogin(new ShadowWorkspace(project, cache), 'orders', action)).compactText);
+  `;
+  const home = path.dirname(ws.paths.projectRoot);
+  const result = await promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script,
+    ws.paths.projectRoot, path.dirname(ws.paths.rootDir), action], {
+    env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot }, timeout: 60000,
+  });
+  return result.stdout;
+}
+
+test('expired, unrelated and corrupt state never pass status or leak credentials', async t => {
+  const [ws] = projects(t);
+  const url = new URL('https://lanhuapp.com/doc');
+  const file = sessionFile(ws, url, true);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const status = () => documentSession(ws, url.href, 'status', true);
+  fs.writeFileSync(file, JSON.stringify({
+    cookies: [{ name: 'sid', value: 'fixture-secret', expires: 1, path: '/', domain: '.lanhuapp.com',
+      httpOnly: true, secure: true, sameSite: 'Lax' }],
+    origins: [{ origin: 'https://other.example', localStorage: [{ name: 'sid', value: 'fixture-secret' }] }],
+  }), { mode: 0o600 });
+  assert.match(await status(), /失效/);
+  assert.equal(hasLanhuSession(ws, url.href), false);
+  fs.writeFileSync(file, '{"fixture-secret":');
+  await assert.rejects(status(), error => /损坏/.test(String(error)) && !String(error).includes('fixture-secret'));
+  await documentSession(ws, url.href, 'forget', true);
+  assert.equal(await status(), '未保存登录');
+});
+
+test('denials stay URL-specific and late results cannot resurrect a forgotten session', async t => {
+  const [ws] = projects(t);
+  const url = new URL('https://docs.example/doc');
+  const file = sessionFile(ws, url, false);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ cookies: [], origins: [{ origin: url.origin,
+    localStorage: [{ name: 'sid', value: 'fixture' }] }] }), { mode: 0o600 });
+  const other = new URL('/other', url);
+  for (const target of [url, other]) {
+    await assert.rejects(withSavedState(file, target, false, async () => { throw new Error(loginRequired); }), /需要登录/);
+  }
+  assert.match(await documentSession(ws, url.href, 'status'), /失效/);
+  await withSavedState(file, url, false, async () => 'ok');
+  assert.equal(await documentSession(ws, url.href, 'status'), '已保存本机登录');
+  assert.match(await documentSession(ws, other.href, 'status'), /失效/);
+  await assert.rejects(withSavedState(file, url, false, async () => {
+    await documentSession(ws, url.href, 'forget');
+    throw new Error(loginRequired);
+  }), /需要登录/);
+  assert.equal(fs.existsSync(file), false);
+});

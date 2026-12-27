@@ -6,3 +6,5 @@ export * from './plugin-validation.js';
 export * from './plugin-runtime.js';
 export * from './feishu-tasks.js';
 export * from './global-sources.js';
+export * from './directory-workspaces.js';
+export * from './feishu-web.js';

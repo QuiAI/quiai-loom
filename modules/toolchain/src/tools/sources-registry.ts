@@ -18,7 +18,7 @@ import { scheduleKey, LanhuScheduler } from './lanhu-schedule.js';
 import { manageCatalog, scheduledCatalog } from './lanhu-catalog.js';
 import type { LanhuCatalogParams } from './lanhu-catalog.js';
 import type { PluginMarket } from '../plugins/market.js';
-import { type LanhuCapture, LANHU_PLUGIN_ID, hasLanhuCache, readLanhuSnapshot, requestsLanhuPull } from './lanhu-policy.js';
+import { type LanhuCapture, LANHU_PLUGIN_ID, getLanhuCatalogState, hasLanhuCache, readLanhuSnapshot, requestsLanhuPull } from './lanhu-policy.js';
 import { documentUrl, relevance } from './document-reader.js';
 import { documentKey } from './lanhu-pages.js';
 import { registeredGroups, agentLibrarySources, manageGlobalSources, resolveLibraryInspection } from './global-sources.js';
@@ -56,6 +56,9 @@ export interface ConfiguredDataSource {
 
 export function isDocumentSource(source: ConfiguredDataSource): boolean {
   return source.kind === 'api-doc' || source.kind === 'scenario' ||
+    (source.kind === 'custom' && source.pluginId === 'builtin-document') ||
+    (source.kind === 'mastergo' && (source.pluginId === 'builtin-document' ||
+      (source.pluginId === 'quiteer-plugin-mastergo' && !resolvePluginDir(source.pluginId)))) ||
     (source.kind === 'lanhu' && (source.pluginId === LANHU_PLUGIN_ID ||
       (source.pluginId === 'quiteer-plugin-lanhu' && !resolvePluginDir(source.pluginId))));
 }
@@ -107,8 +110,9 @@ export function createLanhuScheduler(workspace: ShadowWorkspace, global: boolean
     if (source?.kind !== 'lanhu') return;
     documentUrl(source.url);
     const store = lanhuStore(workspace, source);
-    return scheduledCatalog(store.dir, store.address, catalogHost(workspace, source, market(), false),
+    const message = await scheduledCatalog(store.dir, store.address, catalogHost(workspace, source, market(), false),
       () => current() && lookup()?.kind === 'lanhu');
+    return { message, nextPullAt: getLanhuCatalogState(store.dir, store.address).nextPullAt };
   });
 }
 
@@ -156,7 +160,7 @@ export function handleGlobalSources(workspace: ShadowWorkspace, raw: unknown, ma
   if ((raw as { action?: string } | null)?.action !== 'inspect') return manageGlobalSources(workspace, raw);
   const { params, source } = resolveLibraryInspection(workspace, raw);
   const lanhu = source.kind === 'lanhu';
-  if (!lanhu && source.kind !== 'api-doc' && source.kind !== 'scenario') throw new Error('此链接不支持文档预览。');
+  if (!lanhu && !isDocumentSource(source)) throw new Error('此链接不支持文档预览。');
   const { op, selectedUrls, pageUrl } = params;
   if (op === 'start' || op === 'status' || op === 'finish' || op === 'forget') {
     return documentSession(workspace, source.url, op, lanhu).then(compactText => ({ compactText }));

@@ -42,7 +42,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       { id: 'nav-other', group: '页面', label: '资料 · 其他', hint: '/library/other', run: () => navigate('/library/other') },
       ...(serviceEnabled('lanhu', pluginList) ? [{ id: 'nav-lanhu', group: '页面', label: '蓝湖原型', hint: '/lanhu', run: () => navigate('/lanhu') }] : []),
       ...(serviceEnabled('feishu', pluginList) ? [{ id: 'nav-feishu', group: '页面', label: '飞书多维表格与任务', hint: '/feishu', run: () => navigate('/feishu') }] : []),
-      { id: 'nav-harness', group: '页面', label: 'Harness 接管与规则同步', hint: '/harness', run: () => navigate('/harness') },
+      { id: 'nav-harness', group: '页面', label: '设置 · AI 接入与规则同步', hint: '/settings?tab=harness', run: () => navigate('/settings?tab=harness') },
       { id: 'nav-monitor', group: '页面', label: '监控 · 用量与调用', hint: '/monitor', run: () => navigate('/monitor') },
       { id: 'nav-history', group: '页面', label: '操作历史与一键回滚', hint: '/history', run: () => navigate('/history') },
       { id: 'nav-devops', group: '页面', label: '运行运维 · 端口 / 快照', hint: '/devops', run: () => navigate('/devops') },

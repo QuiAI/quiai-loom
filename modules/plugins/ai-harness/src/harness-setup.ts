@@ -128,13 +128,31 @@ export async function configureHarness(host: HarnessHost, action: HarnessAction,
     if (!fs.statSync(project, { throwIfNoEntry: false })?.isDirectory()) throw new Error('项目目录无效：' + project);
     selected = fs.realpathSync(project);
   }
-  if (desktop && !selected) throw new Error('请先选择工作区。');
-  if (selected) assertExternalConfig(selected, harnessStateFile());
+  assertExternalConfig(selected, harnessStateFile());
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const release = await lockfile.lock(dir, { retries: { retries: 20, minTimeout: 15, maxTimeout: 100 }, stale: 30_000 });
   try {
-    // First desktop use requires an explicit connection. Existing auto-sync preferences still apply.
-    const state: HarnessState = fs.existsSync(harnessStateFile()) ? readHarnessState() : { enabled: !desktop, project: '' };
+    // Startup is a sync, never an unconditional 'on'. Respect a previous opt-out and
+    // any explicit project selected by the CLI, even across concurrent launches.
+    const state: HarnessState = fs.existsSync(harnessStateFile()) ? readHarnessState()
+      : { enabled: !desktop || (!project && action === 'sync'), project: '' };
+    // An explicit, unscoped "on" switches back to the calling repository.
+    if (action === 'on' && !project && !host.desktopClient) state.project = '';
+    let selectedCatalog;
+    if (desktop && !project) {
+      if (!state.enabled && action === 'sync' && !host.desktopClient) return { ...state, agents: [], errors: [] };
+      selected = state.project;
+      if (selected && action !== 'off') {
+        if (!path.isAbsolute(selected) || !fs.statSync(selected, { throwIfNoEntry: false })?.isDirectory()) {
+          return { ...state, agents: [], errors: ['已指定的接入目录不可用：' + selected] };
+        }
+        assertExternalConfig(selected, harnessStateFile());
+        selectedCatalog = host.catalog?.(selected);
+        if (selectedCatalog?.enabled === false) {
+          return { ...state, agents: [], errors: ['已指定的项目已停用 AI 接入：' + selected] };
+        }
+      }
+    }
 
     const journalFile = path.join(dir, 'managed-files.json');
     const journal: Journal = JSON.parse(read(journalFile) ?? '{"files":{}}');
@@ -183,18 +201,22 @@ export async function configureHarness(host: HarnessHost, action: HarnessAction,
       return [...ready].filter(agent => !blocked.has(agent) && !failedClients.has(agent) && !journal.pending);
     };
     if (desktop && (action === 'status' || (action === 'sync' && !state.enabled))) {
-      const catalog = selected ? host.catalog?.(selected) : undefined;
+      const catalog = selectedCatalog ?? (selected ? host.catalog?.(selected) : undefined);
       const verified = inspect(targets(binary, host.managedEntry, catalog?.contributions ?? {}, host.desktopAgents));
-      const active = state.enabled && selected && state.project === selected && catalog?.enabled;
+      const active = state.enabled && (selected ? state.project === selected && catalog?.enabled : state.followCwd);
       return { ...state, agents: active ? verified : [], errors };
     }
     if (action !== 'status') {
       if (action === 'on' || action === 'off') state.enabled = action === 'on';
       if (disabled !== undefined) state.disabled = disabled;
       if (project !== undefined && action !== 'off' && action !== 'reconcile') state.project = selected;
+      if (action === 'on' || action === 'sync') {
+        if (state.project) delete state.followCwd;
+        else state.followCwd = true;
+      }
       if (action !== 'reconcile') state.binary = binary;
       const manualOnly = action === 'reconcile' && (!state.enabled || project !== state.project);
-      const catalog = state.project && state.enabled ? host.catalog?.(state.project) : undefined;
+      const catalog = selectedCatalog ?? (state.project && state.enabled ? host.catalog?.(state.project) : undefined);
       const enabled = state.enabled && catalog?.enabled !== false;
       state.contributions = enabled ? catalog?.contributions ?? {} : {};
       // Disable live sessions before touching client files, even if a client file is read-only.
@@ -312,7 +334,8 @@ export function doctor(project: string, pluginEnabled: boolean): PluginDoctorChe
   const state = fs.existsSync(harnessStateFile()) ? readHarnessState() : { enabled: true, project: '' };
   const journal: Journal = JSON.parse(read(path.join(harnessDir(), 'managed-files.json')) ?? '{"files":{}}');
   const configs = clientConfigs();
-  const routed = harnessProjectForRepository(project, state.project);
+  const routed = state.followCwd && !state.project && fs.existsSync(path.join(project, '.git'))
+    ? project : harnessProjectForRepository(project, state.project);
   return clients.map(({ id, name, commands }) => {
     const expected = configs.filter(target => target.agent === id);
     const executable = commandOnPath(commands);

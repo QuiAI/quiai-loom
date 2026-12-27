@@ -1,3 +1,4 @@
+import { DirectoryScope } from '@/components/WorkspacePicker';
 import type { ActivePluginCall } from '@quiai/loom-protocol';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, LockOpen, Play, Radio, RefreshCw, ShieldCheck, Square } from 'lucide-react';
@@ -59,17 +60,11 @@ function usePluginActivity(projectRoot: string, online: boolean) {
 export function MonitorPage() {
   const { directories } = useAppStore();
   const roots = [...new Set(Object.values(directories).filter(Boolean))];
-  const [selected, setSelected] = useState('');
-  const root = roots.includes(selected) ? selected : roots[0];
-  if (!root) return <StateBanner kind="empty" message="在插件详情页配置项目目录后，可查看该目录的调用记录。" />;
   return (
-    <div className="space-y-3">
-      <select aria-label="监控目录" className="max-w-full rounded-md border bg-[var(--surface)] p-2 text-xs"
-        value={root} onChange={event => setSelected(event.target.value)}>
-        {roots.map(path => <option key={path} value={path}>{path}</option>)}
-      </select>
-      <DirectoryMonitor key={root} projectRoot={root} />
-    </div>
+    <DirectoryScope area="monitor" choices={roots}>
+      {root => root ? <DirectoryMonitor projectRoot={root} />
+        : <StateBanner kind="empty" message="选择项目目录后可查看调用记录。" />}
+    </DirectoryScope>
   );
 }
 

@@ -1,3 +1,4 @@
+import { DirectoryScope } from '@/components/WorkspacePicker';
 import { useSearchParams } from 'react-router-dom';
 import { Activity, History, Server } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -36,10 +37,10 @@ export function MonitorHubPage({ defaultTab = 'usage' }: { defaultTab?: 'usage' 
         <MonitorPage />
       </TabsContent>
       <TabsContent value="history">
-        <HistoryPage />
+        <DirectoryScope area="history" placeholder="全部目录">{root => <HistoryPage projectRoot={root} />}</DirectoryScope>
       </TabsContent>
       <TabsContent value="devops">
-        <DevOpsPage />
+        <DirectoryScope area="git" plugin="git-safety">{root => <DevOpsPage projectRoot={root} />}</DirectoryScope>
       </TabsContent>
     </Tabs>
   );

@@ -1,3 +1,7 @@
+import { useSearchParams } from 'react-router-dom';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { WorkspaceEditor } from '@/components/WorkspaceEditor';
+import { HarnessPage } from '@/pages/HarnessPage';
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Database, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
@@ -7,6 +11,33 @@ import { Badge, Button, Card } from '@/components/ui/primitives';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function SettingsPage() {
+  const [params, setParams] = useSearchParams();
+  const raw = params.get('tab');
+  const tab = raw === 'workspaces' || raw === 'harness' ? raw : 'general';
+  return (
+    <Tabs value={tab} onValueChange={value => setParams(value === 'general' ? {} : { tab: value }, { replace: true })}
+      className="mx-auto max-w-6xl space-y-4">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-lg font-semibold tracking-tight">设置</h1>
+        <TabsList>
+          <TabsTrigger value="general">通用</TabsTrigger>
+          <TabsTrigger value="workspaces">工作区</TabsTrigger>
+          <TabsTrigger value="harness">AI 接入</TabsTrigger>
+        </TabsList>
+      </header>
+      <TabsContent value="general"><GeneralSettings /></TabsContent>
+      <TabsContent value="workspaces" className="space-y-4">
+        <p className="text-xs text-[var(--fg-muted)]">每个工作区可收藏多个目录。在插件和工具中点击「选择工作区」即可选用。</p>
+        <WorkspaceEditor />
+      </TabsContent>
+      <TabsContent value="harness">
+        <HarnessPage />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+function GeneralSettings() {
   const { theme, toggleTheme } = useAppStore();
   const [selfCheck, setSelfCheck] = useState<StartupSelfCheckResult | null>(null);
   const [stats, setStats] = useState<DbStats | null>(null);
@@ -47,7 +78,7 @@ export function SettingsPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight">设置 · 自检、存储与软件更新</h1>
+          <h2 className="text-base font-semibold">自检、存储与软件更新</h2>
           <p className="text-xs text-[var(--fg-muted)]">
             主题外观、启动自检项、SQLite 本地缓存统计与签名自动更新
           </p>

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readSecrets, requestTenantAccessToken, resolveAccessToken, resolveUserAccessToken } from './auth.mjs';
+import { readSecrets, requestTenantAccessToken, resolveAccessToken, resolveUserAccessToken, usesLocalOAuth } from './auth.mjs';
 import { getLarkCliStatus, larkRequest, runLarkCli } from './lark-cli-adapter.mjs';
 
 import { tenantCredentials, workspaceCredentials } from './runtime.mjs';
@@ -23,7 +23,7 @@ export async function createTableRequest({ config, signal, cachePath, reportProg
   const auth = workspaceCredentials(config);
   const run = (args, options) => runLarkCli(args, { cwd: cachePath, ...options, signal });
   const cli = (method, route, options) => larkRequest(method, route, options, run);
-  if (auth.mode === 'lark-cli' || (auth.mode === 'auto' && (await getLarkCliStatus(run)).loggedIn)) {
+  if (auth.mode === 'lark-cli' || (auth.mode === 'auto' && !usesLocalOAuth(readSecrets()) && (await getLarkCliStatus(run)).loggedIn)) {
     return bindRequest(cli);
   }
   let token;

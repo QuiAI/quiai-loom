@@ -69,7 +69,7 @@ export function cliError(err, stdout, stderr, isApiCall = false) {
       const message = /expired|过期/i.test(code + ' ' + reason) ? '飞书授权已过期，请重新绑定。'
         : /denied|refused|cancel|拒绝/i.test(reason) ? '飞书授权已取消或未获批准，可以重新绑定。'
         : /scope|permission|forbidden|AccessDenied|权限/i.test(reason) ? '当前飞书账号或应用缺少此操作的权限，请确认表格或文档权限并重新授权。'
-        : `飞书操作失败（${code || err.code}），请检查连接和表格或文档权限后重试。`;
+        : `飞书操作失败（${Number(code) || Number(err.code) || "CLI"}），请检查连接和表格或文档权限后重试。`;
       return Object.assign(new Error(message), { code });
     } catch {
       // Native errors can be unstructured.
@@ -107,7 +107,8 @@ export async function runLarkCli(args, { timeout = 60_000, signal, cwd, input, o
 
 export async function getLarkCliStatus(run = runLarkCli) {
   try {
-    const state = JSON.parse(await run(['whoami', '--as', 'user'], { timeout: 12_000 }));
+    const state = jsonObjectFrom(await run(['whoami', '--as', 'user'], { timeout: 12_000 }));
+    if (!state) throw new Error('飞书 CLI 返回的账号状态无效。');
     const loggedIn = state.identity === 'user' && state.available === true;
     return { loggedIn, configured: Boolean(state.appId), cliInstalled: true,
       authMode: loggedIn ? 'lark-cli' : null, userName: loggedIn ? state.onBehalfOf?.userName : null,
@@ -131,12 +132,15 @@ export function verificationLink(raw) {
   return null;
 }
 
-async function showVerification(stage, url, { progress, run, openBrowser }) {
+async function showVerification(stage, url, { progress, run, openBrowser, browserFailure }) {
   if (!verificationLink(url)) throw new Error('飞书未返回可用的授权地址，请重试。');
   progress({ stage, url });
   if (openBrowser) {
     const browser = openSystemBrowser(url);
-    browser.on('error', () => {}); // The user can scan the code or copy the link.
+    // Some Linux openers stay alive for the lifetime of the browser.
+    const fail = () => browserFailure.abort(new Error('无法打开飞书授权页，请检查系统默认浏览器后重试。'));
+    browser.once('error', fail);
+    browser.once('exit', code => { if (code !== 0) fail(); });
     browser.unref();
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quiteer-feishu-qr-'));
@@ -171,13 +175,24 @@ function authorizationComplete(error, stdout) {
 }
 
 export async function loginWithLarkCli({
-  run = runLarkCli, install = ensureLarkCli, progress = () => {}, openBrowser = true,
+  run: execute = runLarkCli, install = ensureLarkCli, progress = () => {}, openBrowser = true, signal,
 } = {}) {
-  const options = { run, progress, openBrowser };
+  const browserFailure = new AbortController();
+  const active = signal ? AbortSignal.any([signal, browserFailure.signal]) : browserFailure.signal;
+  const run = async (args, options = {}) => {
+    active.throwIfAborted();
+    try {
+      return await execute(args, { ...options, signal: active });
+    } catch (error) {
+      active.throwIfAborted();
+      throw error;
+    }
+  };
+  const options = { run, progress, openBrowser, browserFailure };
   let state = await getLarkCliStatus(run);
   if (!state.cliInstalled) {
     progress({ stage: 'install' });
-    await install();
+    await install(signal);
     state = await getLarkCliStatus(run);
   }
   if (!state.configured) {
@@ -188,15 +203,18 @@ export async function loginWithLarkCli({
         timeout: 600_000,
         onStderr(line) {
           const url = verificationLink(line.trim());
-          if (url && !presented) presented = showVerification('setup', url, options);
+          if (url && !presented) {
+            presented = showVerification('setup', url, options).catch(error => browserFailure.abort(error));
+          }
         },
       });
     } finally { await presented; }
+    active.throwIfAborted();
   }
   progress({ stage: 'authorize' });
-  const grant = JSON.parse(await run(['auth', 'login', '--scope',
+  const grant = jsonObjectFrom(await run(['auth', 'login', '--scope',
     `bitable:app sheets:spreadsheet wiki:wiki:readonly docx:document:readonly drive:file:download offline_access ${TASK_V2_SCOPES} ${TASK_MEMBER_NAME_SCOPE}`, '--no-wait', '--json']));
-  if (!grant.device_code) throw new Error('飞书未发起个人授权，请重新绑定。');
+  if (!grant?.device_code) throw new Error('飞书未发起个人授权，请重新绑定。');
   await showVerification('authorize', grant.verification_url, options);
   const timeout = Math.min(1800, Math.max(60, Number(grant.expires_in) || 600)) * 1000 + 10_000;
   let output = '';
@@ -208,6 +226,7 @@ export async function loginWithLarkCli({
     if (!completed) throw error;
   }
   completed ??= authorizationComplete(null, output);
+  progress({ stage: 'verify' });
   const result = await getLarkCliStatus(run);
   if (!result.loggedIn) throw new Error('个人授权尚未完成，请重新绑定飞书。');
   const missingScopes = Array.isArray(completed?.missing)

@@ -1,3 +1,4 @@
+import type { DirectoryWorkspace, DirectoryWorkspaceEdit } from '@quiai/loom-protocol';
 import { invoke } from '@tauri-apps/api/core';
 
 export interface OperationEntry {
@@ -39,7 +40,7 @@ function ensureDesktop() {
 
 export const historyBridge = {
   async request<T = unknown>(payload: {
-    action: 'list' | 'recent-directories' | 'preview' | 'export-file' | 'restore' | 'remove';
+    action: 'list' | 'workspace-graph' | 'directory-workspaces' | 'recent-directories' | 'preview' | 'export-file' | 'restore' | 'remove';
     id?: string;
     project?: string;
     status?: string;
@@ -47,6 +48,9 @@ export const historyBridge = {
     search?: string;
     page?: number;
     token?: string;
+    workspace?: DirectoryWorkspace;
+    edit?: DirectoryWorkspaceEdit;
+    expected?: DirectoryWorkspace[];
     confirmed?: boolean;
   }): Promise<T> {
     ensureDesktop();

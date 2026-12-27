@@ -365,6 +365,14 @@ export const bridge = {
     return requiredString(res.path, '目录选择器');
   },
 
+  async pickWorkspaceDirectories(initialDir?: string): Promise<string[]> {
+    const paths = await invoke<unknown>('pick_workspace_directories', { initialDir: initialDir || null });
+    if (!Array.isArray(paths) || !paths.every(path => typeof path === 'string' && path.length)) {
+      throw new Error('目录选择器返回结构无效');
+    }
+    return paths;
+  },
+
   async startDaemon(projectRoot: string): Promise<void> {
     const result = record(await invokeJson('start_daemon', { projectRoot, background: false }));
     if (result?.started !== true && result?.alreadyRunning !== true) {

@@ -370,3 +370,67 @@ test('desktop verifies complete clients, skips personal settings and only update
   assert.doesNotMatch(fs.readFileSync(cursor, 'utf8'), /shadow-toolchain/);
   assert.deepEqual(fs.readdirSync(root), []);
 });
+
+test('desktop startup connects initialized clients once and follows the calling Git repository without a workspace', async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-auto-'));
+  const root = path.join(home, 'project');
+  const sub = path.join(root, 'src');
+  const cursor = path.join(home, '.cursor/mcp.json');
+  const hooks = path.join(home, '.codex/hooks.json');
+  const script = fileURLToPath(new URL('../dist/cli/desktop-harness.js', import.meta.url));
+  const daemon = path.join(path.dirname(script), 'daemon-cli.js');
+  const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'),
+    CLAUDE_CONFIG_DIR: path.join(home, '.claude'), DSH_HOME: path.join(home, '.dsh'),
+    SHADOW_TOOLCHAIN_CACHE_DIR: path.join(home, 'cache') } as Record<string, string>;
+  const exec = promisify(execFile);
+  const run = async (action: string, disabled = '') => JSON.parse((await exec(process.execPath,
+    [script, action, '', process.execPath, disabled, JSON.stringify({ codex: true, cursor: true })], { env })).stdout);
+  const client = new Client({ name: 'cursor', version: '1' });
+  const outside = new Client({ name: 'cursor', version: '1' });
+  t.after(async () => {
+    await Promise.all([client.close(), outside.close()]);
+    await exec(process.execPath, [daemon, 'stop', '--project', root], { env }).catch(() => {});
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  for (const dir of [root, sub, path.join(root, '.git'), env.CODEX_HOME, env.CLAUDE_CONFIG_DIR, path.dirname(cursor)]) {
+    fs.mkdirSync(dir);
+  }
+  const personal = '{"theme":"light","mcpServers":{"personal":{"command":"other"}}}';
+  fs.writeFileSync(cursor, personal);
+  const first = await run('sync', 'todos');
+  assert.equal(first.project, '');
+  assert.equal(first.followCwd, true);
+  assert.deepEqual(first.agents.sort(), ['codex', 'cursor']);
+  assert.deepEqual(first.errors, []);
+  assert.match(fs.readFileSync(hooks, 'utf8'), /bootstrap --agent codex --loom-managed/);
+  assert.deepEqual(fs.readdirSync(env.CLAUDE_CONFIG_DIR), []);
+  const modified = () => [cursor, hooks].map(file => fs.statSync(file).mtimeMs);
+  const before = modified();
+  assert.deepEqual((await run('sync')).disabled, ['todos']);
+  assert.deepEqual((await run('status')).agents.sort(), ['codex', 'cursor']);
+  assert.deepEqual(modified(), before);
+  const config = JSON.parse(fs.readFileSync(cursor, 'utf8'));
+  assert.equal(config.mcpServers.personal.command, 'other');
+  const command = config.mcpServers['shadow-toolchain'];
+  await client.connect(new StdioClientTransport({ ...command, env, cwd: sub }));
+  const tools = (await client.listTools()).tools.map(tool => tool.name);
+  assert.ok(tools.includes('get_project_context'));
+  assert.ok(!tools.includes('list_todos'));
+  await outside.connect(new StdioClientTransport({ ...command, env, cwd: home }));
+  assert.deepEqual((await outside.listTools()).tools, []);
+  await run('disconnect:codex');
+  assert.deepEqual((await run('sync')).agents, ['cursor']);
+  assert.equal(fs.existsSync(hooks), false);
+  await run('off');
+  assert.equal((await run('sync')).enabled, false);
+  assert.equal(fs.readFileSync(cursor, 'utf8'), personal);
+  assert.deepEqual((await client.listTools()).tools, []);
+  await exec(process.execPath, [daemon, 'harness', 'on', '--project', root, '--sidecar', process.execPath], { env });
+  assert.equal((await run('sync')).project, root);
+  assert.equal((await run('on')).followCwd, true);
+  env.CODEX_HOME = path.join(root, '.codex');
+  fs.mkdirSync(env.CODEX_HOME);
+  assert.match((await run('connect:codex')).errors[0], /Git 仓库内/);
+  assert.deepEqual(fs.readdirSync(env.CODEX_HOME), []);
+  assert.deepEqual(fs.readdirSync(root).sort(), ['.codex', '.git', 'src']);
+});

@@ -39,13 +39,13 @@ export function doctor(ctx, addresses, hasSession, cooldownFor) {
   let credential;
   try {
     const configured = credentials(ctx.config).length > 0;
-    const session = addresses.some(hasSession);
+    const session = !configured && addresses.some(hasSession);
     credential = {
       key: 'credentials', label: '蓝湖访问方式', status: 'pass',
       detail: configured ? '已配置插件凭据。' : session ? '存在已保存的浏览器会话。' : '使用公开访问，私有原型需要登录。',
     };
   } catch {
-    credential = { key: 'credentials', label: '蓝湖凭据', status: 'fail', detail: '蓝湖 Cookie 格式有误，或 Token 缺少有效的 Cookie 名称。' };
+    credential = { key: 'credentials', label: '蓝湖凭据', status: 'fail', detail: '请检查蓝湖 Cookie 格式、Token 的 Cookie 名称及本机登录文件。' };
   }
   const probe = path.join(ctx.cachePath, '.doctor-' + randomUUID());
   let writable = false;

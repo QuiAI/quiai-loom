@@ -147,6 +147,9 @@ test('market recommends Graphify and its circuit breaker isolates failures', asy
   assert.equal(disabled.status, 'disabled');
   assert.equal(disabled.consecutiveFailures, 0);
   assert.equal(disabled.lastError, null);
+  const reopened = new PluginMarket(workspace, path.join(dir, 'settings')).runtime;
+  assert.equal(reopened.state('graphify').consecutiveFailures, 0);
+  assert.equal(reopened.enable('graphify', true).status, 'idle');
   assert.equal(runtime.enable('graphify', true).status, 'idle');
   await runtime.recover('graphify').catch(error => assert.equal(error.code, 'PLUGIN_DOCTOR_FAILED'));
   assert.equal(await runtime.execute('graphify', 'build', 'test', async () => 1), 1);

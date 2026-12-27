@@ -12,12 +12,13 @@ const input = z.object({
 }).strict();
 const plan = input.extend({
   nextRunAt: z.number().int().positive().optional(),
+  lastAttemptAt: z.number().int().positive().optional(),
   lastSyncAt: z.number().int().positive().optional(),
   failures: z.number().int().nonnegative(),
   message: z.string().optional(),
 });
 type Plan = z.infer<typeof plan>;
-type Run = (key: string, current: () => boolean) => Promise<string | undefined>;
+type Run = (key: string, current: () => boolean) => Promise<string | { message: string; nextPullAt: number } | undefined>;
 
 export function scheduleKey(source: { alias: string; url: string }, libraryId?: string) {
   return createHash('sha256').update(JSON.stringify([libraryId ?? source.alias, source.url])).digest('hex');
@@ -66,7 +67,8 @@ export class LanhuScheduler {
     const result = input.safeParse(raw);
     if (!result.success) throw new Error('定时拉取间隔最低 10 分钟，请输入整数分钟。');
     const { enabled, minutes } = result.data;
-    const next = { enabled, minutes, lastSyncAt: this.plans.get(key)?.lastSyncAt,
+    const previous = this.plans.get(key);
+    const next = { enabled, minutes, lastSyncAt: previous?.lastSyncAt, lastAttemptAt: previous?.lastAttemptAt,
       failures: 0, nextRunAt: enabled ? Date.now() + minutes * minute : undefined };
     this.write(key, next);
     this.arm();
@@ -105,25 +107,34 @@ export class LanhuScheduler {
     const [key, state] = next;
     const delay = Math.max(0, state.nextRunAt! - Date.now());
     this.timer = setTimeout(() => {
-      if (delay > 2_147_483_647) return this.arm();
+      // Wall time can jump while a laptop is asleep. Re-evaluate persisted
+      // deadlines on wake instead of waiting out a stale monotonic timeout.
+      if (Date.now() < state.nextRunAt!) return this.arm();
       void this.execute(key, state).catch(() => { this.broken = true; }).finally(() => this.arm());
-    }, Math.min(delay, 2_147_483_647));
+    }, Math.min(delay, 30_000));
     this.timer.unref();
   }
 
   private async execute(key: string, saved: Plan) {
     if (!this.active || this.running || this.plans.get(key) !== saved) return;
     const generation = this.generation;
-    const pending = { ...saved, nextRunAt: Date.now() + saved.minutes * minute };
+    const started = Date.now();
+    const interval = saved.minutes * minute;
+    const pending = { ...saved, lastAttemptAt: started, nextRunAt: started + interval };
     const current = () => this.active && generation === this.generation && this.plans.get(key) === pending;
     this.write(key, pending);
     this.running = key;
     try {
-      const message = await this.run(key, current);
+      const result = await this.run(key, current);
       if (!current()) return;
       // A removed source or changed address must never inherit a previous grant.
-      if (message === undefined) return this.write(key);
-      this.write(key, { ...pending, failures: 0, lastSyncAt: Date.now(), message, nextRunAt: Date.now() + saved.minutes * minute });
+      if (result === undefined) return this.write(key);
+      const { message, nextPullAt } = typeof result === 'string' ? { message: result, nextPullAt: 0 } : result;
+      const finished = Date.now();
+      // Skip missed slots instead of overlapping work or accumulating runtime drift.
+      const slots = Math.max(1, Math.floor((finished - started) / interval) + 1);
+      this.write(key, { ...pending, failures: 0, lastSyncAt: finished, message,
+        nextRunAt: Math.max(started + slots * interval, nextPullAt) });
     } catch (error) {
       if (!current()) return;
       const failures = saved.failures + 1;

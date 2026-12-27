@@ -50,7 +50,7 @@ export const harnessBridge = {
   },
 
   async syncHarness(project: string): Promise<void> {
-    if (!project) throw new Error('请先在 AI 接管插件详情页配置目录');
+    if (!project) throw new Error('请先在设置的 AI 接入页选择项目目录');
     const status = await parseInvoke('configure_harness', { action: 'status', project, disabled: '' });
     const disabled = status.disabled ?? [];
     if (!Array.isArray(disabled) || !disabled.every(agent => typeof agent === 'string')) {
@@ -67,7 +67,7 @@ export const harnessBridge = {
 
   async runPreflight(projectRoot: string): Promise<AsyncState<unknown>> {
     try {
-      if (!projectRoot) throw new Error('请先在 AI 接管插件详情页配置目录');
+      if (!projectRoot) throw new Error('请先在设置的 AI 接入页选择项目目录');
       const data = await parseInvoke('run_project_preflight', { projectRoot });
       if (data.exists !== true) throw new Error('未确认项目目录路径可用');
       return { status: 'ready', data };

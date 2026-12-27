@@ -4,23 +4,23 @@ QuiAI Loom 是本地插件工作台。桌面和 Agent 共用本机用户的全�
 
 [下载桌面版](https://github.com/QuiAI/quiai-loom/releases/latest) · [使用文档](https://quiai.github.io/quiai-loom/) · [按岗位上手](./apps/docs/guide/roles.md) · [反馈问题](https://github.com/QuiAI/quiai-loom/issues)
 
-本文面向 **v0.5.13**，正式安装包以 Releases 标签为准。使用 v0.3.9 时先看[迁移指南](./apps/docs/guide/migrate-040.md)。
+本文面向当前源码，正式安装包以 Releases 标签为准。使用 v0.3.9 时先看[迁移指南](./apps/docs/guide/migrate-040.md)。
 
 ## 第一次使用
 
 1. **安装桌面版。** 在 Releases 选择匹配本机架构的安装包。macOS 用 DMG，Windows 用 EXE 或 MSI，Linux 用 AppImage、DEB 或 RPM。[macOS 首次打开说明](./apps/docs/guide/getting-started.md#macos-首次允许打开)
 2. **创建待办。** 打开「待办」，输入标题后按回车。第一次读取时，Loom 自动合并同一缓存目录下的旧项目队列，保留原文件和附件。发生编号冲突时会分配新编号，请在全局列表核对。导入过的队列不会重复导入。
-3. **配置插件。** 打开「插件 → 插件市场」，进入需要项目的插件详情，选择或输入目录并保存。AI 接入和 Git 安全可以分别指向不同仓库。CodeGraph 和 Graphify 共用「代码图谱」入口和目录。
-4. **核对 Agent。** 按[接入管理](./apps/docs/guide/harness-startup.md)配置客户端，调用 `list_todos` 读回待办。在另一仓库也能看到同一条记录。代码工具的项目范围请另用 `get_daemon_status` 核对。
+3. **配置插件。** 打开「插件 → 插件市场」，进入需要项目的插件详情，选择或输入目录并保存。在「设置 → 工作区」收藏多个目录后，在下拉框点工作区名称可按仓批量操作，点目录可单独使用。代码图谱支持跨仓追踪 JS、TS 和 Vue 脚本间的静态调用。CodeGraph 和 Graphify 共用「代码图谱」入口和目录。
+4. **核对 Agent。** 桌面启动时自动配置已检测到的客户端。在[设置 → AI 接入](./apps/docs/guide/harness-startup.md)核对状态，重连 MCP 后，调用 `list_todos` 读回待办。在另一仓库也能看到同一条记录。代码工具的项目范围请另用 `get_daemon_status` 核对。
 
 ## 日常怎么用
 
-7 类岗位用法对应 5 组预设。首次引导提供前 4 组，「跨端客户端」可在插件市场选择。打开[插件目录](./apps/docs/plugins/index.md)核对以下 13 个官方插件的依赖、权限与验证步骤。
+7 类岗位用法对应 5 组预设。首次引导提供全部 5 组。打开[插件目录](./apps/docs/plugins/index.md)核对以下 12 个市场插件的依赖、权限与验证步骤。
 
 | 分类 | 插件与 ID | 可以核对的结果 |
 | --- | --- | --- |
 | 协作与资料源 | 飞书 CLI `quiteer-plugin-feishu-tables`、蓝湖原型 `lanhu-design` | 飞书任务、表格记录、任务包历史、原型页面与失败队列 |
-| AI 接入与知识 | AI 接入 `ai-harness`、CodeGraph CLI `codegraph`、Context7 `context7`、Graphify `graphify` | 客户端配置、调用与影响范围、库文档、项目知识图谱 |
+| 知识 | CodeGraph CLI `codegraph`、Context7 `context7`、Graphify `graphify` | 调用与影响范围、库文档、项目知识图谱 |
 | 研发诊断与工具 | Flutter / Dart `flutter-dart`、DBHub `dbhub`、QuiAI Pilot `quiteer-pilot`、Web / Electron 验证 `web-electron-verify` | 分析结果、数据库结构、桌面与页面验证结果 |
 | 研发运维与安全 | Sentry `sentry-observability`、端口雷达 `port-radar`、Git 安全 `git-safety` | 只读事件证据、端口占用者、文件租约和 worktree 重叠 |
 

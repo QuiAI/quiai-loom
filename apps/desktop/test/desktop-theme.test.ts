@@ -1,63 +1,39 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { defaultBrandColors, migrateDesktopTheme, releaseBrandColors, restoreBrandColors } from '../src/desktop-theme';
+import { chromium } from 'playwright-core';
+import { preview } from 'vite';
 
-test('release the old green palette and surfaces while preserving hand-edited tokens and saved presets', () => {
-  const presets = { night: { primary: 'rose' } };
-  const raw = JSON.stringify({
-    v: 2, mode: 'auto', presets, style: 'old computed tokens',
-    options: { base: 'mauve', primary: 'amber', radius: 'lg', overrides: {
-      light: { primary: '#5a9e7c', success: '#5a9e7c', ring: '#7ec4a0', border: '#e5e8e6', background: '#f7f8f7', card: 'stone.200' },
-      dark: { primary: 'rose.400', success: '#63ab87', ring: '#63ab87', 'sidebar-primary': 'indigo.200' },
-    } },
-  });
-  const migrated = JSON.parse(migrateDesktopTheme(raw));
-  assert.deepEqual(migrated.presets, presets);
-  assert.equal(migrated.style, undefined);
-  assert.equal(migrated.mode, 'auto');
-  assert.deepEqual([migrated.options.base, migrated.options.primary, migrated.options.radius], ['mauve', 'amber', 'lg']);
-  const { light, dark } = migrated.options.overrides;
-  assert.deepEqual(light, { card: 'stone.200', 'sidebar-primary': 'token.primary', 'sidebar-primary-foreground': 'token.primary-foreground' });
-  assert.deepEqual(dark, { primary: 'rose.400', 'sidebar-primary': 'indigo.200', 'sidebar-primary-foreground': 'token.primary-foreground' });
-});
-
-test('recognize a surface-only installation without erasing an unrelated custom primary', () => {
-  const raw = JSON.stringify({ v: 2, options: { overrides: { dark: {
-    primary: 'red.300', background: '#111412', border: '#252b27', card: '#181c1a',
-  } } } });
-  const { dark } = JSON.parse(migrateDesktopTheme(raw)).options.overrides;
-  assert.equal(dark.primary, 'red.300');
-  assert.equal(dark.card, undefined);
-  assert.equal(dark.background, undefined);
-  assert.equal(dark.border, undefined);
-});
-
-test('custom-only, malformed and newer theme envelopes pass through unchanged', () => {
-  const custom = { v: 2, options: { overrides: { light: { primary: 'teal.500', card: '#ffffff' } } } };
-  for (const raw of [JSON.stringify(custom), JSON.stringify({ ...custom, v: 3 }), 'null', '{']) {
-    assert.equal(migrateDesktopTheme(raw), raw);
-  }
-});
-
-test('the first palette change releases the brand but retains custom and sidebar colors', () => {
-  const next = releaseBrandColors({ light: { ...defaultBrandColors.light, card: 'white' }, dark: { primary: 'red.300' } });
-  assert.equal(next.light?.primary, undefined);
-  assert.equal(next.light?.['primary-foreground'], undefined);
-  assert.equal(next.light?.['sidebar-primary'], 'token.primary');
-  assert.equal(next.light?.card, 'white');
-  assert.equal(next.dark?.primary, 'red.300');
-});
-
-test('switching away and back to olive restores both brand colors', () => {
-  assert.deepEqual(restoreBrandColors(releaseBrandColors(defaultBrandColors)), defaultBrandColors);
-  assert.deepEqual(restoreBrandColors(), defaultBrandColors);
-});
-
-test('restoring a missing tint preserves explicit overrides in either mode', () => {
-  const saved = { light: { 'primary-foreground': 'slate.900' }, dark: { primary: 'blue.300', card: 'zinc.900' } } as const;
-  const restored = restoreBrandColors(saved);
-  assert.equal(restored.light?.primary, defaultBrandColors.light?.primary);
-  assert.equal(restored.light?.['primary-foreground'], 'slate.900');
-  assert.deepEqual(restored.dark, saved.dark);
-  assert.equal('primary' in saved.light, false);
+test('desktop theme survives reload and respects saved settings and local fallback', {
+  skip: !process.env.QUITEER_BROWSER_PATH && 'Set QUITEER_BROWSER_PATH to Chrome',
+}, async t => {
+  const server = await preview({ root: 'apps/desktop', configFile: false, preview: { host: '127.0.0.1', port: 0 } });
+  t.after(() => new Promise<void>(resolve => server.httpServer.close(() => resolve())));
+  const browser = await chromium.launch({ executablePath: process.env.QUITEER_BROWSER_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  await page.addInitScript({ content: `
+    Object.assign(window, { __TAURI_INTERNALS__: {
+      invoke: async (command, args) => {
+        if (command === 'db_get_all_settings') return { theme: localStorage.getItem('dbTheme') };
+        if (command === 'db_set_setting' && args.key === 'theme') localStorage.setItem('dbTheme', args.value);
+        return {};
+      },
+    } });
+  ` });
+  await page.goto(server.resolvedUrls!.local[0] + '#/');
+  const themed = (theme: string) => page.waitForFunction(value =>
+    localStorage.getItem('loom.theme') === value && document.documentElement.classList.contains('dark') === (value === 'dark'), theme);
+  await themed('dark');
+  await page.getByTitle('切换深浅主题').click();
+  await themed('light');
+  assert.equal(await page.evaluate(() => localStorage.getItem('dbTheme')), 'light');
+  await page.evaluate(() => localStorage.setItem('loom.theme', 'dark'));
+  await page.reload();
+  await themed('light');
+  await page.evaluate(() => localStorage.removeItem('dbTheme'));
+  await page.reload();
+  await themed('light');
+  await page.getByTitle('切换深浅主题').click();
+  await themed('dark');
 });

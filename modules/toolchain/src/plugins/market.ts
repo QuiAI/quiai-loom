@@ -516,6 +516,15 @@ export class PluginMarket {
   }
 
   async desktopData(id: unknown, input: unknown) {
+    const action = id === 'context7' ? 'scan' : id === 'flutter-dart' ? 'devices'
+      : id === 'web-electron-verify' ? 'attach-check' : undefined;
+    if (action) {
+      const args = (input as { args?: unknown } | null)?.args;
+      if (!Array.isArray(args) || args.length !== 1 || args[0] !== action) {
+        return pluginFailure(new PluginError('INVALID_PLUGIN_REQUEST', '不支持的目录批量操作。'));
+      }
+      return this.command({ command: 'plugin_cli', id, args }, 'desktop');
+    }
     if (id === 'codegraph' || id === 'graphify') {
       const args = (input as { args?: unknown } | null)?.args;
       if (id === 'graphify' && (!Array.isArray(args) || args.length !== 1 ||

@@ -20,7 +20,11 @@ shadow-check ui --module updates
 
 ### 维护者配置更新签名
 
-在受信任的机器运行 `npx tauri signer generate -w <私钥保存路径>`，离线备份私钥和口令。把生成的 `.pub` 文件内容保存到 GitHub Actions 仓库变量 `LOOM_UPDATER_PUBLIC_KEY`。将私钥文件的内容保存为仓库 Secret `TAURI_SIGNING_PRIVATE_KEY`，有口令时还需设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
+本地打包直接使用 `apps/desktop/src-tauri/tauri.conf.json` 中的 `plugins.updater.pubkey`，无需设置环境变量或提供私钥。公钥缺失，或与构建时提供的 `LOOM_UPDATER_PUBLIC_KEY` 不一致时，构建会停止。
+
+正式发布时，GitHub Actions 仓库变量 `LOOM_UPDATER_PUBLIC_KEY` 应与内置公钥一致。签名私钥保存在仓库 Secret `TAURI_SIGNING_PRIVATE_KEY`，有口令时还需设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。离线备份私钥和口令，切勿写入源码或安装包。
+
+仅在建立独立更新通道时，才需要在受信任的机器上运行 `npx tauri signer generate -w <私钥保存路径>` 生成新的密钥对，并将 `.pub` 文件内容写入该通道的桌面配置和仓库变量。
 
 正式标签应与桌面版本一致。发布工作流将所有支持平台的安装包上传至同一个草稿，签名并生成 `latest.json`。发布草稿前，请确认签名任务成功、清单已上传。升级链依赖已安装客户端内置的公钥，新版本须延续该密钥。
 

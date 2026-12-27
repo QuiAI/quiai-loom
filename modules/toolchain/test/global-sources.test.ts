@@ -252,3 +252,20 @@ test('management CLI uses the global store, validates confirmation and rejects A
   run(['remove', entry.id, '--revision', '1', '--yes'], 0);
   assert.deepEqual(JSON.parse(fs.readFileSync(globalSourcesFile(), 'utf8')), []);
 });
+
+test('MasterGo and custom web documents support global and local login without sharing sessions', async t => {
+  const { service, home, save, a, project } = fixture(t);
+  const market = new PluginMarket(service, path.join(home, 'config'));
+  const ws = project(a);
+  t.mock.method(globalThis, 'fetch', async () => new Response('fixture document'));
+  for (const kind of ['mastergo', 'custom'] as const) {
+    const source = { ...link(kind).source, kind, pluginId: kind === 'mastergo' ? 'quiteer-plugin-mastergo' : 'builtin-document' };
+    const entry = save(link(kind, { source }));
+    saveConfiguredSource(ws, source);
+    assert.deepEqual(await handleGlobalSources(service, inspect(entry, 'status'), market), { compactText: '未保存登录' });
+    assert.match(JSON.stringify(await handleGlobalSources(service, inspect(entry, 'read'), market)), /fixture document/);
+    assert.equal((await manageDocumentLogin(ws, kind, 'status')).compactText, '未保存登录');
+    assert.match((await pullConfiguredSource(ws, kind)).compactText, /fixture document/);
+    assert.throws(() => handleGlobalSources(service, inspect(entry, 'forget'), market), /确认/);
+  }
+});

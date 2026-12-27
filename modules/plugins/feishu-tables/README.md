@@ -1,12 +1,14 @@
 # 飞书表格插件
 
-QuiAI Loom 桌面安装包随附表格插件。首次点击「绑定飞书」时，插件会查找电脑上兼容的 `lark-cli`。缺少时，安装脚本下载固定版本的官方程序、核对 SHA-256，然后安装到当前用户的 `~/.config/quiteer-loom/tools/lark-cli/`。再次使用会复用本机程序。打开工作台或查看连接状态不会触发安装。
+QuiAI Loom 桌面安装包随附表格插件。首次发起个人授权时，插件会查找电脑上兼容的 `lark-cli`。缺少时，安装脚本下载固定版本的官方程序、核对 SHA-256，然后安装到当前用户的 `~/.config/quiteer-loom/tools/lark-cli/`。再次使用会复用本机程序。打开工作台或查看连接状态不会触发安装。
 
 ## 在桌面绑定账号
 
-1. 打开「接入 → 插件与任务包」，点击「绑定飞书」。
-2. 首次配置应用时，用飞书扫码或打开授权页，按页面提示确认。已有应用配置会直接进入个人账号授权。企业限制应用或表格权限时，需要由有权限的成员批准。
-3. 在飞书确认个人账号授权，返回工作台查看绑定的姓名。登录信息由官方 CLI 保存在用户电脑上，并按授权续期。可以在此重新授权或退出。
+1. 在飞书页面点击「飞书 CLI 扫码授权」。缺少 CLI 时，点击「安装飞书 CLI 并扫码授权」。
+2. 使用手机飞书扫描二维码。首次使用可能需要先绑定官方 CLI 应用，再扫码确认个人授权。
+3. 安装失败或无法扫码时，点击「使用网页登录」。有 OAuth 应用时用官方网页授权。没有应用凭据时，在独立浏览器登录后进入云文档首页，验证成功后保存网页会话。两种方式都不需要 lark-cli。网页会话支持只读查看多维表格的可见行列、文档正文和任务列表。写入记录、评论或完成任务仍需要 API 授权。自建应用可通过高级选项配置。
+4. 需要中止时点击「取消登录」，等当前请求结束后可重新登录。取消不会撤销飞书端已经完成的授权。拒绝、超时或失败后请重新发起登录，旧授权页可关闭。
+5. 重启工作台时自动读取已保存的连接。点击「刷新状态」可重新检查。点击「退出登录」并确认会清除本机连接，浏览器里的飞书账号仍保持原状态。
 
 普通绑定无需填写 App ID、App Secret，也无需手动安装 Node 或 npm。已有 CLI 配置会被复用，首次配置位于 `~/.config/quiteer-loom/lark-cli/`。退出会注销所用的 CLI 个人会话。
 
@@ -30,6 +32,14 @@ QuiAI Loom 桌面安装包随附表格插件。首次点击「绑定飞书」时
 shadow-check feishu status
 shadow-check feishu install
 shadow-check feishu login
+# CLI 安装失败时的独立授权
+shadow-check feishu login --mode web
+# 仅使用独立浏览器会话
+shadow-check feishu login --mode browser
+shadow-check feishu web-read --url "<飞书云文档或多维表格链接>"
+shadow-check feishu web-tasks --json
+shadow-check feishu web-tasks --url "<网页版任务清单链接>" --json
+shadow-check feishu web-open --url "<飞书云文档链接>"
 shadow-check feishu list --url "<飞书表格链接>"
 shadow-check feishu create --url "<多维表格链接>" --fields '{"名称":"待核对"}'
 shadow-check feishu update --url "<多维表格链接>" --record-id "<记录 ID>" --fields '{"状态":"已完成"}'
@@ -38,6 +48,8 @@ shadow-check feishu pull --url "<飞书表格链接>" --project "<工作区路�
 shadow-check feishu logout
 shadow-check feishu uninstall --yes
 ```
+
+普通 `shadow-check feishu login` 自动打开系统浏览器。集成端可使用 `shadow-check feishu login --progress` 自行展示授权页面或二维码，首个进度事件提供 `loginId`，用 `shadow-check feishu login --mode cancel:<loginId>` 请求取消。进度流含临时授权信息，请勿写入日志或转发给他人。
 
 对电子表格使用列字母、实际行号和 `list` 返回的 `stamp`。也可用 `--input -` 从标准输入提供 JSON。多维表格状态回填可用 `shadow-check feishu report-back`。已保存的来源可用 `shadow-check pull <别名>` 或 MCP 的 `pull_source` 拉取。MCP `get_task_packet` 支持 `taskId` 和可选的 `version`，`manage_task_version` 支持固定、取消固定和清理。
 

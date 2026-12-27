@@ -40,7 +40,7 @@ export async function configureHarness(action: Parameters<Awaited<ReturnType<typ
   project: string | undefined, binary: string, disabled?: string[]) {
   const adapter = await loadAiHarness();
   if (action === 'sync' || action === 'on') {
-    const target = project ?? adapter.activeHarnessProject();
+    const target = project ?? (action === 'sync' ? adapter.activeHarnessProject() : '');
     if (target) requireHarnessPlugin(target);
   }
   return adapter.configureHarness(await harnessHost(), action, project, binary, disabled);

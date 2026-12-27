@@ -32,7 +32,7 @@ const STATUS_TONE: Record<string, 'success' | 'danger' | 'warning' | 'neutral'> 
   interrupted: 'warning',
 };
 
-export function HistoryPage() {
+export function HistoryPage({ projectRoot }: { projectRoot: string }) {
   const { plugins } = useAppStore();
   const [search, setSearch] = useState('');
   const [pluginFilter, setPluginFilter] = useState('all');
@@ -59,7 +59,7 @@ export function HistoryPage() {
       try {
         const res = await historyBridge.request<HistoryListResult>({
           action: 'list',
-          project: '',
+          project: projectRoot,
           pluginId: pluginFilter === 'all' ? undefined : pluginFilter,
           status: statusFilter === 'all' ? '' : statusFilter,
           search: search.trim(),
@@ -77,13 +77,13 @@ export function HistoryPage() {
         setLoading(false);
       }
     },
-    [page, pluginFilter, search, statusFilter],
+    [page, pluginFilter, search, statusFilter, projectRoot],
   );
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(0), 160);
     return () => window.clearTimeout(timer);
-  }, [search, pluginFilter, statusFilter]);
+  }, [search, pluginFilter, statusFilter, projectRoot]);
 
   const handleRequestRestore = async (row: OperationEntry) => {
     setActing(true);
@@ -144,7 +144,7 @@ export function HistoryPage() {
     try {
       const res = await historyBridge.request<{ path: string; count: number }>({
         action: 'export-file',
-        project: '',
+        project: projectRoot,
         pluginId: pluginFilter === 'all' ? undefined : pluginFilter,
         status: statusFilter === 'all' ? '' : statusFilter,
         search: search.trim(),

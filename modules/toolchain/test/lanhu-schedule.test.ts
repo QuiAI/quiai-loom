@@ -17,6 +17,12 @@ const ten = { enabled: true, minutes: 10 };
 const interval = 600_000;
 
 test('desktop catalog IPC advertises schedule support and round-trips the 30 minute preset', async t => {
+  const original = process.env.QUITEER_DESKTOP_MANAGED;
+  process.env.QUITEER_DESKTOP_MANAGED = '1';
+  t.after(() => {
+    if (original === undefined) delete process.env.QUITEER_DESKTOP_MANAGED;
+    else process.env.QUITEER_DESKTOP_MANAGED = original;
+  });
   const root = temp(t);
   const projectRoot = path.join(root, 'project');
   fs.mkdirSync(projectRoot);
@@ -33,9 +39,10 @@ test('desktop catalog IPC advertises schedule support and round-trips the 30 min
   });
   await save(30);
   await assert.rejects(save(9), /最低 10/);
-  const { schedule } = await ipc.call<{ schedule: typeof ten }>('lanhu_catalog', { alias: source.alias, action: 'get' });
+  const { schedule } = await ipc.call<{ schedule: typeof ten & { paused: boolean } }>('lanhu_catalog', { alias: source.alias, action: 'get' });
   assert.equal(schedule.enabled, true);
   assert.equal(schedule.minutes, 30);
+  assert.equal(schedule.paused, false, 'desktop-managed daemons must arm enabled schedules');
 });
 
 function temp(t: TestContext) {
@@ -162,4 +169,51 @@ test('manual and scheduled pulls share a lock and automated refresh preserves th
   const syncing = manageCatalog(root, other, { alias: 'other', action: 'sync' }, host);
   await assert.rejects(scheduledCatalog(root, other, host, () => true), /正在进行/);
   await syncing;
+});
+
+test('wall clock wake runs a single overdue pull and long work does not shift the next slot', async t => {
+  const dir = temp(t);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  let count = 0;
+  let finish!: () => void;
+  const scheduler = new LanhuScheduler(dir, async () => {
+    count++;
+    await new Promise<void>(resolve => { finish = resolve; });
+    return '已同步';
+  });
+  scheduler.setActive(true);
+  scheduler.configure(key, ten);
+  t.mock.timers.setTime(1000 + 5 * interval);
+  t.mock.timers.tick(30_000);
+  assert.equal(count, 1);
+  const started = Date.now();
+  assert.equal(scheduler.status(key).lastAttemptAt, started);
+  t.mock.timers.tick(105_000);
+  finish();
+  await setImmediate();
+  assert.equal(scheduler.status(key).nextRunAt, started + interval);
+  assert.equal(scheduler.status(key).lastSyncAt, Date.now());
+  scheduler.setActive(false);
+});
+
+test('scheduled refresh respects the saved page cooldown and restarts only once after downtime', async t => {
+  const dir = temp(t);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const first = new LanhuScheduler(dir, async () => 'unreachable');
+  first.configure(key, ten);
+  t.mock.timers.tick(5 * interval);
+  let calls = 0;
+  const nextPullAt = Date.now() + interval + 42_000;
+  const restored = new LanhuScheduler(dir, async () => {
+    calls++;
+    return { message: '已同步', nextPullAt };
+  });
+  restored.setActive(true);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.equal(calls, 1);
+  assert.equal(restored.status(key).nextRunAt, nextPullAt);
+  t.mock.timers.tick(interval);
+  assert.equal(calls, 1);
+  restored.setActive(false);
 });

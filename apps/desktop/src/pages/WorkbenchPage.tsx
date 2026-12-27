@@ -5,13 +5,15 @@ import {
   ArrowRight,
   Check,
   Power,
-  Plus,
+  CircleCheck,
   RefreshCw,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { monitorBridge, type TelemetryEventItem } from '@/bridge/monitor';
 import { pluginsBridge } from '@/bridge/plugins';
 import { bridge } from '@/bridge/tauri';
+import { SpotlightCard } from '@/components/react-bits/SpotlightCard';
+import { WorkbenchOverview } from '@/components/WorkbenchOverview';
 import { PluginIcon } from '@/components/PluginIcon';
 import { PluginUsagePanel } from '@/components/PluginUsagePanel';
 import { TodoComposerModal, type TodoDraft } from '@/components/TodoComposerModal';
@@ -110,30 +112,77 @@ export function WorkbenchPage() {
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
-      <header className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] p-5 shadow-[var(--card-shadow)]">
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[var(--neon)]/60 to-transparent" />
-        <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-[var(--neon-soft)] blur-2xl" />
-        <div className="relative flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">工作台</h1>
-            <p className="mt-1 text-xs text-[var(--fg-muted)]">{enabledPlugins.length} 个插件已启用</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="primary" size="sm" onClick={() => setComposeOpen(true)}>
-              <Plus className="h-3.5 w-3.5" />
-              新建待办
-            </Button>
-          </div>
-        </div>
-      </header>
+      <WorkbenchOverview newTodo={() => setComposeOpen(true)}
+        pending={todos.status === 'ready' || todos.status === 'empty' ? pendingTodos.length : undefined}
+        enabled={plugins.status === 'ready' || plugins.status === 'empty' ? enabledPlugins.length : undefined} />
 
-      {/* Section 1: Per-Plugin Real Value, Work Done & 1-Click Disable for Idle Plugins */}
+      <Card className="space-y-3 p-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold">待办清单</h2>
+            {(todos.status === 'ready' || todos.status === 'empty') && <Badge tone="neutral">{pendingTodos.length}</Badge>}
+          </div>
+          <Link
+            to="/todos"
+            className="inline-flex items-center gap-1 text-xs text-[var(--fg-muted)] hover:text-[var(--fg)]"
+          >
+            全部待办 <ArrowRight className="h-3 w-3" />
+          </Link>
+        </div>
+        {todos.status === 'error' && <StateBanner kind="error" message={todos.error} />}
+        {todos.status === 'loading' && <StateBanner kind="loading" message="加载待办队列…" />}
+        {pendingTodos.length > 0 && (
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            {pendingTodos.slice(0, 5).map((t) => (
+              <div
+                key={t.id}
+                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-xs"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label={`完成待办 ${t.title}`}
+                    onClick={() => void handleToggleTodo(t.id, t.done, t.revision)}
+                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--border-strong)] hover:border-[var(--neon)] cursor-pointer"
+                  >
+                    {t.done && <Check className="h-3 w-3" />}
+                  </button>
+                  <span className="truncate font-medium">{t.title}</span>
+                </div>
+                {t.priority === 'high' && <Badge tone="danger">高优先</Badge>}
+              </div>
+            ))}
+          </div>
+        )}
+        {(todos.status === 'empty' || (todos.status === 'ready' && !pendingTodos.length)) && (
+          <div className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--border-strong)] py-5 text-xs text-[var(--fg-muted)]">
+            <CircleCheck className="size-4 text-[var(--ok-fg)]" />
+            当前没有待处理事项
+          </div>
+        )}
+      </Card>
+
+      {roots.length === 0 && enabledPlugins.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-sm font-semibold">已启用插件</h2>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+            {enabledPlugins.map(plugin => (
+              <Link key={plugin.id} to={`/tools/${encodeURIComponent(plugin.id)}`} className="rounded-xl">
+                <SpotlightCard className="flex items-center gap-3">
+                  <PluginIcon pluginId={plugin.id} />
+                  <span className="truncate text-[13px] font-medium">{plugin.name}</span>
+                  <ArrowRight className="ml-auto size-3.5 shrink-0 text-[var(--fg-muted)]" />
+                </SpotlightCard>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
       {roots.length > 0 && (
         <Card className="space-y-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold">已启用插件的调用记录（近 14 天）</h2>
-              <Badge tone="neutral">{pluginStats.length} 个已启用</Badge>
+              <h2 className="text-sm font-semibold">插件调用 · 近 14 天</h2>
               {zombieCount > 0 && <Badge tone="warning">{zombieCount} 个暂无记录</Badge>}
             </div>
             <div className="flex items-center gap-2">
@@ -143,7 +192,7 @@ export function WorkbenchPage() {
               >
                 全部插件 <ArrowRight className="h-3 w-3" />
               </Link>
-              <Button variant="outline" size="sm" disabled={loadingEvents} onClick={() => void loadUsage()}>
+              <Button variant="outline" size="sm" aria-label="刷新插件调用记录" disabled={loadingEvents} onClick={() => void loadUsage()}>
                 <RefreshCw className={`h-3.5 w-3.5 ${loadingEvents ? 'animate-spin' : ''}`} />
               </Button>
             </div>
@@ -157,7 +206,7 @@ export function WorkbenchPage() {
                 const isZombie = tier === 'zombie';
                 const isMvp = tier === 'mvp';
                 return (
-                  <div
+                  <SpotlightCard
                     key={plugin.id}
                     className={`flex flex-col justify-between gap-2.5 rounded-xl border p-3.5 transition ${
                       isZombie
@@ -225,7 +274,7 @@ export function WorkbenchPage() {
                         </div>
                       </div>
                     </div>
-                  </div>
+                  </SpotlightCard>
                 );
               })}
             </div>
@@ -233,51 +282,7 @@ export function WorkbenchPage() {
         </Card>
       )}
 
-      {/* Section 2: Recent Caller & Plugin Activity Feed */}
       {roots.length > 0 && <PluginUsagePanel compact mergedEvents={events} loading={loadingEvents} load={loadUsage} />}
-
-      {/* Section 3: Pending Todos Quick View */}
-      <Card className="space-y-3 p-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold">进行中待办</h2>
-            {(todos.status === 'ready' || todos.status === 'empty') && <Badge tone="neutral">{pendingTodos.length}</Badge>}
-          </div>
-          <Link
-            to="/todos"
-            className="inline-flex items-center gap-1 text-xs text-[var(--fg-muted)] hover:text-[var(--fg)]"
-          >
-            全部待办 <ArrowRight className="h-3 w-3" />
-          </Link>
-        </div>
-        {todos.status === 'error' && <StateBanner kind="error" message={todos.error} />}
-        {todos.status === 'loading' && <StateBanner kind="loading" message="加载待办队列…" />}
-        {pendingTodos.length > 0 && (
-          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-            {pendingTodos.slice(0, 5).map((t) => (
-              <div
-                key={t.id}
-                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-xs"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleTodo(t.id, t.done, t.revision)}
-                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--border-strong)] hover:border-[var(--neon)] cursor-pointer"
-                  >
-                    {t.done && <Check className="h-3 w-3" />}
-                  </button>
-                  <span className="truncate font-medium">{t.title}</span>
-                </div>
-                {t.priority === 'high' && <Badge tone="danger">高优先</Badge>}
-              </div>
-            ))}
-          </div>
-        )}
-        {(todos.status === 'empty' || (todos.status === 'ready' && !pendingTodos.length)) && (
-          <p className="py-3 text-center text-xs text-[var(--fg-muted)]">当前没有待处理事项</p>
-        )}
-      </Card>
 
       <TodoComposerModal open={composeOpen} onClose={() => setComposeOpen(false)} onSubmit={handleCreateTodo} />
     </div>

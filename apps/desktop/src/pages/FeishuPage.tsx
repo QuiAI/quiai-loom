@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import type { DirectoryWorkspace } from '@quiai/loom-protocol';
+import { folderLabel } from '@/lib/workspaceReads';
+import { FeishuWebTasksPanel, PasteWebGrid } from '@/components/FeishuWebData';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Copy,
   ExternalLink,
   Loader2,
   LogOut,
@@ -17,13 +19,14 @@ import {
 import { toast } from 'sonner';
 import {
   feishuBridge,
+  feishuAuthError,
+  openFeishuAuthorization,
   type FeishuProgress,
   type FeishuRow,
   type FeishuSessionState,
   type FeishuTable,
 } from '@/bridge/feishu';
 import { SourceWorkbench } from '@/pages/SourceWorkbench';
-import { sourcesBridge } from '@/bridge/sources';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import {
   Dialog,
@@ -34,7 +37,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { FeishuTasksPanel } from '@/components/FeishuTasksPanel';
-import { usePluginDirectory } from '@/stores/useAppStore';
 
 /** Cell display: unwrap Feishu person/link/text objects instead of dumping JSON. */
 function displayValue(value: unknown): string {
@@ -47,19 +49,31 @@ function displayValue(value: unknown): string {
   return String(value);
 }
 
-export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
-  const projectRoot = usePluginDirectory('quiteer-plugin-feishu-tables');
+export function FeishuPage({ projectRoot, group, onConnected }: { projectRoot: string; group?: DirectoryWorkspace; onConnected?: () => void }) {
   const [session, setSession] = useState<FeishuSessionState>({ loggedIn: false });
-  const [loadingSession, setLoadingSession] = useState(false);
-  const [loginBusy, setLoginBusy] = useState(false);
-  const [{ stage: authStage, qr: authQr, url: authUrl, message: authMessage }, setAuthProgress]
-    = useState({ stage: '', qr: '', url: '', message: '' });
+  const [loadingSession, setLoadingSession] = useState(true);
+  const [mode, setMode] = useState<'web' | 'browser' | 'lark-cli' | 'self-built'>();
+  const loginBusy = Boolean(mode);
+  const webOnly = session.authMode === 'web';
+  const [opening, setOpening] = useState(false);
+  const [offerBrowser, setOfferBrowser] = useState(false);
+  const [progress, setProgress] = useState<FeishuProgress>({});
+  const [authError, setAuthError] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  const generation = useRef(0);
   const [showSelfBuilt, setShowSelfBuilt] = useState(false);
   const [appId, setAppId] = useState('');
   const [appSecret, setAppSecret] = useState('');
 
+  const [filter, setFilter] = useState('');
+  const [limit, setLimit] = useState(100);
+  const [tableRoot, setTableRoot] = useState(projectRoot);
   const [tableUrl, setTableUrl] = useState('');
   const [table, setTable] = useState<FeishuTable | null>(null);
+  const visibleRows = table?.rows.filter(row => !webOnly || !filter.trim() ||
+    Object.values(row.values).some(value => displayValue(value).toLowerCase().includes(filter.trim().toLowerCase()))) ?? [];
   const [loadingTable, setLoadingTable] = useState(false);
   const [tableError, setTableError] = useState('');
 
@@ -71,100 +85,159 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
   const [confirmDeleteRow, setConfirmDeleteRow] = useState<FeishuRow | null>(null);
 
   const loadSession = useCallback(async () => {
+    const request = ++generation.current;
     setLoadingSession(true);
-    try {
-      const st = await feishuBridge.getSessionStatus();
-      setSession(st);
-    } finally {
-      setLoadingSession(false);
-    }
+    setAuthError('');
+    const status = await feishuBridge.getSessionStatus();
+    if (request !== generation.current) return;
+    setSession(status);
+    setLoadingSession(false);
   }, []);
 
   useEffect(() => {
     void loadSession();
+    return () => {
+      generation.current++;
+      pending.current?.abort();
+    };
   }, [loadSession]);
 
-  const STAGE_LABELS: Record<string, string> = {
-    install: '正在高速安装飞书官方 CLI（lark-cli）…',
-    setup: '正在初始化飞书应用绑定，请扫码或打开链接确认…',
-    authorize: '请使用手机飞书扫描下方二维码完成个人授权',
-  };
-
-  const handleQrLogin = async (mode: 'oauth-qr' | 'lark-cli' | 'self-built') => {
-    setLoginBusy(true);
-    setAuthProgress({
-      stage: mode === 'self-built' ? 'authorize' : session.cliInstalled ? 'setup' : 'install',
-      qr: '',
-      url: '',
-      message: mode === 'self-built' ? '正在校验自建应用凭证…' : '',
-    });
+  const startLogin = async (method: 'web' | 'browser' | 'lark-cli' | 'self-built') => {
+    if (pending.current || (loadingSession && method !== 'web' && method !== 'browser')) return;
+    setLoadingSession(false);
+    setOfferBrowser(false);
+    const controller = new AbortController();
+    pending.current = controller;
+    const request = ++generation.current;
+    setMode(method);
+    setSession(previous => ({ ...previous, error: undefined }));
+    setAuthError('');
+    setProgress({});
     try {
-      const res = await feishuBridge.startLogin({
-        mode,
-        appId: mode === 'self-built' ? appId.trim() : undefined,
-        appSecret: mode === 'self-built' ? appSecret.trim() : undefined,
-        onProgress: (p: FeishuProgress) => setAuthProgress((previous) => {
-          const stage = p.stage || previous.stage;
-          const nextQr = [p.qr, p.qrUrl].find((value) => value?.startsWith('data:image/png;base64,'));
-          const nextUrl = [p.url, p.qrUrl].find((value) => value && /^https:\/\//i.test(value));
-          const newChallenge = stage !== previous.stage || Boolean(nextUrl && nextUrl !== previous.url);
-          return {
-            stage,
-            qr: nextQr || (newChallenge ? '' : previous.qr),
-            url: nextUrl || (newChallenge ? '' : previous.url),
-            message: p.message || (newChallenge ? '' : previous.message),
-          };
-        }),
+      const result = await feishuBridge.startLogin({
+        mode: method,
+        signal: controller.signal,
+        appId: method === 'self-built' ? appId.trim() : undefined,
+        appSecret: method === 'self-built' ? appSecret.trim() : undefined,
+        onProgress: event => {
+          setProgress(event);
+          if (method === 'web' && event.stage === 'authorize') setOfferBrowser(true);
+        },
       });
-      setSession(res);
-      if (res.loggedIn) onConnected?.();
-      setAuthProgress({ stage: '', qr: '', url: '', message: '' });
-      toast.success(`飞书已连接${res.userName ? `：${res.userName}` : ''}`);
-    } catch (err) {
-      setAuthProgress({ stage: '', qr: '', url: '', message: '' });
-      toast.error(err instanceof Error ? err.message : String(err));
+      if (request !== generation.current) return;
+      setSession(result);
+      setTable(null);
+      setTableError('');
+      setOfferBrowser(false);
+      setAuthError('');
+      setAppSecret('');
+      setShowSelfBuilt(false);
+      toast.success(`飞书已连接${result.userName ? `：${result.userName}` : ''}`);
+      onConnected?.();
+    } catch (error) {
+      if (request !== generation.current) return;
+      const message = feishuAuthError(error);
+      setAuthError(message);
+      setProgress({});
+      if (method === 'web' || method === 'browser') return;
+      // Approval can win a race with cancellation. Reconcile with the actual profile.
+      const status = await feishuBridge.getSessionStatus();
+      if (request === generation.current) setSession(status);
     } finally {
-      setLoginBusy(false);
+      pending.current = null;
+      if (request === generation.current) {
+        setMode(undefined);
+        setCancelling(false);
+        setProgress({});
+      }
     }
   };
 
-  const handleCopyAuthUrl = async () => {
-    if (!authUrl) return;
+  const reopenAuthorization = async () => {
+    if (!progress.url) return;
+    const current = pending.current;
+    let message: string | undefined;
     try {
-      await navigator.clipboard.writeText(authUrl);
-      toast.success('授权链接已复制到剪贴板');
-    } catch {
-      toast.error('复制失败，请点击「在浏览器打开授权页」');
+      await openFeishuAuthorization(progress.url);
+    } catch (error) {
+      message = feishuAuthError(error);
+    }
+    if (current === pending.current) {
+      setProgress(previous => previous.url === progress.url && previous.stage === progress.stage
+        ? { ...previous, message } : previous);
+    }
+  };
+
+  const cancelLogin = async () => {
+    if (!progress.loginId) return;
+    const current = pending.current;
+    setCancelling(true);
+    try {
+      await feishuBridge.cancelLogin(progress.loginId);
+    } catch (error) {
+      if (current !== pending.current) return;
+      setCancelling(false);
+      setAuthError(feishuAuthError(error));
     }
   };
 
   const handleLogout = async () => {
+    setLoadingSession(true);
+    setAuthError('');
     try {
       await feishuBridge.logout();
-      setSession({ loggedIn: false });
+      setTable(null);
+      setTableUrl('');
+      setTableError('');
+      setDraftValues({});
+      setInitialDraft({});
+      setEditingRowId(null);
+      setCreating(false);
+      const status = webOnly || session.authMode === 'oauth-qr' ? { loggedIn: false, error: '' } : await feishuBridge.getSessionStatus();
+      setSession(status);
+      if (status.loggedIn || status.error) throw new Error(status.error || '飞书仍处于登录状态，请重试。');
       toast.success('已退出飞书登录');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+    } catch (error) {
+      setAuthError(feishuAuthError(error));
+    } finally {
+      setConfirmLogout(false);
+      setLoadingSession(false);
     }
   };
 
-  const handleLoadTable = async (urlToLoad = tableUrl) => {
+  const openWeb = async () => {
+    if (opening || !tableUrl.trim()) return;
+    setOpening(true);
+    setTableError('');
+    try { await feishuBridge.openWeb(tableUrl.trim()); }
+    catch (error) { setTableError(feishuAuthError(error)); }
+    finally { setOpening(false); }
+  };
+
+  const handleLoadTable = async (urlToLoad = tableUrl, owner = tableRoot) => {
+    if (loadingTable || mutating || opening || (webOnly && !session.loggedIn)) return;
     const clean = urlToLoad.trim();
     if (!clean) {
       toast.error('请先输入飞书多维表格 / 电子表格 / 文档链接');
       return;
     }
     setTableUrl(clean);
+    setTableRoot(owner);
+    setFilter('');
+    setLimit(100);
+    setTable(null);
     setLoadingTable(true);
     setTableError('');
     setEditingRowId(null);
     setCreating(false);
     try {
-      const data = await feishuBridge.listTable(clean, projectRoot || undefined);
+      const data = webOnly ? await feishuBridge.readWeb(clean) : await feishuBridge.listTable(clean, owner || undefined);
       setTable(data);
     } catch (err) {
       setTable(null);
-      setTableError(err instanceof Error ? err.message : String(err));
+      const message = webOnly ? feishuAuthError(err) : err instanceof Error ? err.message : String(err);
+      setTableError(message);
+      if (webOnly && message.includes('失效')) setSession({ loggedIn: false, authMode: 'web', error: message });
     } finally {
       setLoadingTable(false);
     }
@@ -218,7 +291,7 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
   };
 
   const handleSaveRow = async () => {
-    if (!table) return;
+    if (!table || webOnly) return;
     setMutating(true);
     try {
       if (creating) {
@@ -227,7 +300,7 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
           tableUrl,
           { tableId: table.id, fields: buildPayloadFields() },
           true,
-          projectRoot || undefined,
+          tableRoot || undefined,
         );
         toast.success('已新增飞书记录');
       } else if (editingRowId) {
@@ -243,7 +316,7 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
           tableUrl,
           { tableId: table.id, id: editingRowId, fields: changedFields, stamp: existing?.stamp },
           true,
-          projectRoot || undefined,
+          tableRoot || undefined,
         );
         toast.success('已更新飞书记录');
       }
@@ -258,7 +331,7 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
   };
 
   const handleDeleteRow = (row: FeishuRow) => {
-    if (!table) return;
+    if (!table || webOnly) return;
     setConfirmDeleteRow(row);
   };
 
@@ -272,7 +345,7 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
         tableUrl,
         { tableId: table.id, id: row.id, stamp: row.stamp },
         true,
-        projectRoot || undefined,
+        tableRoot || undefined,
       );
       toast.success('已删除飞书记录');
       setConfirmDeleteRow(null);
@@ -290,10 +363,10 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
         <div>
           <h1 className="text-lg font-semibold tracking-tight">飞书连接与多维表格</h1>
           <p className="text-xs text-[var(--fg-muted)]">
-            真实扫码授权 / 自建应用凭证登录，直接读写飞书多维表格、电子表格与云文档
+            通过飞书 CLI 授权后，可读写多维表格、电子表格与云文档
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={() => void loadSession()} disabled={loadingSession}>
+        <Button variant="outline" size="sm" onClick={() => void loadSession()} disabled={loadingSession || loginBusy}>
           <RefreshCw className={`h-3.5 w-3.5 ${loadingSession ? 'animate-spin' : ''}`} />
           刷新状态
         </Button>
@@ -303,101 +376,61 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Badge tone={session.loggedIn ? 'success' : 'warning'}>
-              {session.loggedIn ? '已连接' : '未登录'}
+              {loadingSession ? '检查中…' : session.loggedIn ? (webOnly ? '网页会话已保存' : '已连接') : loginBusy ? '登录中' : '未登录'}
             </Badge>
-            <span className="text-sm font-medium">
-              {session.loggedIn
-                ? `${session.userName ?? '飞书账号'} (${session.authMode ?? 'oauth-qr'})`
-                : '尚未建立飞书会话'}
-            </span>
+            {session.loggedIn && !webOnly && <span className="text-sm font-medium">{session.userName ?? '飞书账号'} ({session.authMode})</span>}
             {session.cliInstalled && <Badge tone="neutral">lark-cli 已就绪</Badge>}
           </div>
-          {session.loggedIn ? (
-            <Button variant="outline" size="sm" onClick={() => void handleLogout()}>
-              <LogOut className="h-3.5 w-3.5" />
-              退出登录
+          {session.loggedIn || webOnly ? (
+            <Button variant="outline" size="sm" disabled={loadingSession || loadingTable || mutating || opening} onClick={() => setConfirmLogout(true)}>
+              <LogOut className="h-3.5 w-3.5" />退出登录
             </Button>
           ) : (
-            <div className="flex flex-wrap items-center gap-2">
-              {!session.cliInstalled && !loginBusy && (
-                <span className="text-[11px] text-[var(--fg-muted)]">首次登录将自动安装 lark-cli</span>
-              )}
-              <Button variant="primary" size="sm" disabled={loginBusy} onClick={() => void handleQrLogin('lark-cli')}>
-                {loginBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />}
-                {loginBusy ? '等待扫码授权…' : session.cliInstalled ? '飞书扫码登录' : '一键安装飞书 CLI 并扫码登录'}
-              </Button>
-            </div>
+            <Button variant="primary" size="sm" disabled={loginBusy || loadingSession} onClick={() => void startLogin('lark-cli')}>
+              <QrCode className="h-3.5 w-3.5" />
+              {session.cliInstalled === false ? '安装飞书 CLI 并扫码授权' : '飞书 CLI 扫码授权'}
+            </Button>
           )}
         </div>
-
-        {(loginBusy || authQr || authUrl) && !session.loggedIn && (
-          <div className="space-y-3 rounded-xl border border-[var(--neon-border)] bg-[var(--bg)]/80 p-4">
+        {webOnly && session.loggedIn && (
+          <p className="text-xs text-[var(--fg-muted)]">可只读查看多维表格、云文档和任务。修改记录或评论任务需要 API 授权。</p>
+        )}
+        {!loginBusy && !session.loggedIn && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--fg-muted)]">
+            <span>{webOnly ? '请重新登录网页版，或退出后切换到 CLI。' : '首次授权请用手机飞书扫码，连接后可自动恢复。'}</span>
+            <button type="button" className="inline-flex items-center gap-1 py-1 hover:text-[var(--fg)] hover:underline"
+              onClick={() => void startLogin(offerBrowser || webOnly ? 'browser' : 'web')}>
+              {offerBrowser ? '改用独立浏览器登录' : '使用网页登录'}<ExternalLink className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+        {(authError || session.error) && <StateBanner kind="error" message={authError || session.error} />}
+        {loginBusy && (
+          <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-medium">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--neon)]" />
-                <span>{STAGE_LABELS[authStage] || authMessage || '正在准备飞书授权…'}</span>
+              <div role="status" className="flex items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {cancelling ? '正在取消登录…' : mode === 'self-built' ? '正在校验自建应用凭证…'
+                  : progress.stage === 'browser' ? '请在独立浏览器中登录飞书并进入云文档首页。验证成功后会自动保存会话。'
+                  : progress.stage === 'install' ? '正在安装飞书官方 CLI…'
+                  : progress.stage === 'verify' ? '正在核验飞书个人会话…'
+                  : progress.stage === 'setup' ? '首次登录，请确认绑定飞书官方 CLI 应用'
+                  : progress.stage === 'authorize' ? '等待飞书个人账号授权…' : '正在准备飞书授权…'}
               </div>
-              <div className="flex items-center gap-1.5 text-[10px] font-mono">
-                {(['install', 'setup', 'authorize'] as const).map((step, i) => {
-                  const labels = ['1. 安装 CLI', '2. 绑定应用', '3. 扫码授权'];
-                  const order = { install: 0, setup: 1, authorize: 2 };
-                  const curIdx = order[authStage as keyof typeof order] ?? 0;
-                  const active = i === curIdx;
-                  const done = i < curIdx;
-                  return (
-                    <span
-                      key={step}
-                      className={`rounded px-1.5 py-0.5 ${
-                        active
-                          ? 'bg-[var(--neon-soft)] text-[var(--ok-fg)] border border-[var(--neon-border)]'
-                          : done
-                            ? 'text-emerald-500'
-                            : 'text-[var(--fg-muted)] opacity-60'
-                      }`}
-                    >
-                      {labels[i]}
-                    </span>
-                  );
-                })}
-              </div>
+              {progress.loginId && (
+                <Button variant="outline" size="sm" disabled={cancelling} onClick={() => void cancelLogin()}>取消登录</Button>
+              )}
             </div>
-
-            {(authQr || authUrl) && (
-              <div className="flex flex-col items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 sm:flex-row sm:items-start">
-                {authQr ? (
-                  <div className="shrink-0 rounded-xl bg-white p-2.5 shadow-sm">
-                    <img src={authQr} alt="飞书扫码授权二维码" className="h-44 w-44 object-contain" />
-                  </div>
-                ) : (
-                  <div className="flex h-36 w-36 shrink-0 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--border)] bg-[var(--bg)] text-[11px] text-[var(--fg-muted)]">
-                    <QrCode className="h-6 w-6 opacity-60" />
-                    <span>二维码生成中…</span>
-                  </div>
-                )}
-                <div className="min-w-0 flex-1 space-y-2.5 text-xs">
-                  <div className="font-medium">
-                    {authStage === 'setup'
-                      ? '第 1 次扫码：绑定飞书官方 CLI 应用'
-                      : '请打开手机飞书扫一扫，确认授权后将自动完成登录'}
-                  </div>
-                  <p className="text-[11px] leading-relaxed text-[var(--fg-muted)]">
-                    如果手机扫码不方便，也可以直接点下方按钮在电脑浏览器里一键确认授权。
-                  </p>
-                  {authUrl && (
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        onClick={() => void sourcesBridge.openUrl(authUrl)}
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        在浏览器打开授权页
-                      </Button>
-                      <Button variant="outline" size="sm" onClick={() => void handleCopyAuthUrl()}>
-                        <Copy className="h-3.5 w-3.5" />
-                        复制授权链接
-                      </Button>
-                    </div>
+            {!cancelling && (progress.url || progress.qr) && (
+              <div className="flex flex-wrap items-center gap-3">
+                {progress.qr && <img src={progress.qr} alt="飞书扫码授权二维码" className="h-44 w-44 rounded-lg bg-white p-2" />}
+                <div className="space-y-2">
+                  <p>{mode === 'web' ? '请在系统浏览器确认授权，完成后返回此页。' : '请用手机飞书扫码确认。'}</p>
+                  {progress.message && <StateBanner kind="error" message={progress.message} />}
+                  {progress.url && (
+                    <Button variant="ghost" size="sm" className="text-[var(--fg-muted)]" onClick={() => void reopenAuthorization()}>
+                      <ExternalLink className="h-3.5 w-3.5" />{mode === 'web' ? '重新打开授权页' : '在浏览器打开本次授权'}
+                    </Button>
                   )}
                 </div>
               </div>
@@ -405,7 +438,7 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
           </div>
         )}
 
-        {!session.loggedIn && (
+        {!session.loggedIn && !webOnly && !loginBusy && (
           <div className="border-t border-[var(--border)] pt-2.5">
             <button
               type="button"
@@ -433,8 +466,8 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={loginBusy || !appId.trim() || !appSecret.trim()}
-                  onClick={() => void handleQrLogin('self-built')}
+                  disabled={loadingSession || !appId.trim() || !appSecret.trim()}
+                  onClick={() => void startLogin('self-built')}
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   保存自建应用凭证
@@ -448,23 +481,32 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
       <Card className="space-y-3 p-4">
         <div className="flex flex-wrap items-center gap-2">
           <Table2 className="h-4 w-4 text-[var(--fg-muted)]" />
-          <span className="text-sm font-medium">飞书多维表格 / 电子表格 / 文档读写</span>
+          <span className="text-sm font-medium">{webOnly ? '飞书网页资料' : '飞书多维表格 / 电子表格 / 文档读写'}</span>
         </div>
 
-        <SourceWorkbench key={projectRoot} section="feishu" onOpen={url => void handleLoadTable(url)} />
+        <SourceWorkbench projectRoot={projectRoot} group={group} key={projectRoot} section="feishu" onOpen={(url, root) => void handleLoadTable(url, root)} />
+        {group && tableRoot && <p className="text-xs text-[var(--fg-muted)]">当前链接所属仓库 · {folderLabel(tableRoot, group.folders)}</p>}
 
         <div className="flex gap-2">
           <input
             value={tableUrl}
-            onChange={(e) => setTableUrl(e.target.value)}
+            disabled={loadingTable || mutating}
+            onChange={(e) => { setTableUrl(e.target.value); setTableRoot(projectRoot); setTable(null); }}
             placeholder="粘贴飞书多维表格 / 电子表格 / 云文档 URL…"
             className="h-8 flex-1 rounded-md border border-[var(--border)] bg-transparent px-2.5 text-xs"
           />
-          <Button variant="primary" size="sm" disabled={loadingTable} onClick={() => void handleLoadTable()}>
-            {loadingTable ? '加载中…' : '打开'}
+          <Button variant="primary" size="sm" disabled={loadingTable || opening || (webOnly && !session.loggedIn)} onClick={() => void handleLoadTable()}>
+            {loadingTable ? '加载中…' : webOnly ? '读取资料' : '打开'}
           </Button>
+          {webOnly && <Button size="sm" variant="outline" disabled={opening || !tableUrl.trim() || loadingTable || !session.loggedIn} onClick={() => void openWeb()}>
+            <ExternalLink className="h-3.5 w-3.5" />{opening ? '请关闭网页后返回' : '在网页版查看'}
+          </Button>}
         </div>
 
+        {webOnly && session.loggedIn && !loadingTable && <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--fg-muted)]">
+          <span>读取链接指定的表格视图。无法自动读取时，可粘贴有权复制的选区。</span>
+          <PasteWebGrid onRead={grid => { setFilter(''); setLimit(100); setTableError(''); setTable(grid); }} />
+        </div>}
         {tableError && <StateBanner kind="error" title="读取飞书数据失败" description={tableError} />}
 
         {table && (
@@ -472,12 +514,12 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold">{table.title || table.id}</span>
-                <Badge tone="neutral">{table.kind}</Badge>
-                <span className="text-xs text-[var(--fg-muted)]">
+                <Badge tone="neutral">{webOnly ? table.kind === 'web' ? '云文档' : '表格只读' : table.kind}</Badge>
+                {table.kind !== 'web' && <span className="text-xs text-[var(--fg-muted)]">
                   {table.rows.length} 行 · {table.fields.length} 列
-                </span>
+                </span>}
               </div>
-              {(table.kind === 'bitable' || table.kind === 'sheets') && (
+              {!webOnly && (table.kind === 'bitable' || table.kind === 'sheets') && (
                 <Button variant="outline" size="sm" onClick={startCreate} disabled={mutating}>
                   <Plus className="h-3.5 w-3.5" />
                   新增记录
@@ -485,7 +527,11 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
               )}
             </div>
 
-            {(creating || editingRowId) && (
+            {table.warnings?.map((warning, i) => <p key={i} className="text-xs text-[var(--fg-muted)]">{warning}</p>)}
+            {webOnly && table.fields.length > 0 && <input aria-label="搜索表格内容" placeholder="搜索表格内容"
+              className="h-8 w-full rounded-md border border-[var(--border)] bg-transparent px-2.5 text-xs"
+              value={filter} onChange={e => { setFilter(e.target.value); setLimit(100); }} />}
+            {!webOnly && (creating || editingRowId) && (
               <div className="space-y-2 rounded-md border border-[var(--border)] bg-[var(--surface)]/40 p-3">
                 <div className="text-xs font-medium">{creating ? '新增记录' : `编辑记录 ${editingRowId}`}</div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -543,20 +589,20 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
                 {table.content}
               </pre>
             ) : (
-              <div className="overflow-x-auto rounded-md border border-[var(--border)]">
+              <div className="max-h-96 overflow-auto rounded-md border border-[var(--border)]">
                 <table className="w-full border-collapse text-left text-xs">
-                  <thead>
+                  <thead className="sticky top-0 bg-[var(--surface)]">
                     <tr className="border-b border-[var(--border)] bg-[var(--surface)]/50">
                       {table.fields.map((f) => (
                         <th key={f.key} className="whitespace-nowrap px-2.5 py-2 font-medium">
                           {f.label}
                         </th>
                       ))}
-                      <th className="w-24 px-2.5 py-2 font-medium">操作</th>
+                      {!webOnly && <th className="w-24 px-2.5 py-2 font-medium">操作</th>}
                     </tr>
                   </thead>
                   <tbody>
-                    {table.rows.map((row) => (
+                    {(webOnly ? visibleRows.slice(0, limit) : table.rows).map((row) => (
                       <tr key={row.id} className="border-b border-[var(--border)] last:border-0">
                         {table.fields.map((f) => {
                           const text = displayValue(row.values[f.key]);
@@ -566,7 +612,7 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
                             </td>
                           );
                         })}
-                        <td className="whitespace-nowrap px-2.5 py-2">
+                        {!webOnly && <td className="whitespace-nowrap px-2.5 py-2">
                           <div className="flex items-center gap-1">
                             <Button variant="outline" size="sm" onClick={() => startEdit(row)}>
                               编辑
@@ -575,18 +621,36 @@ export function FeishuPage({ onConnected }: { onConnected?: () => void } = {}) {
                               <Trash2 className="h-3 w-3" />
                             </Button>
                           </div>
-                        </td>
+                        </td>}
                       </tr>
                     ))}
                   </tbody>
                 </table>
+                {webOnly && !visibleRows.length && <p className="p-4 text-center text-xs">{filter ? '没有匹配的记录' : '当前视图没有记录'}</p>}
+                {webOnly && visibleRows.length > limit && <Button variant="ghost" className="w-full" onClick={() => setLimit(n => n + 100)}>加载更多</Button>}
               </div>
             )}
           </div>
         )}
       </Card>
-      <FeishuTasksPanel />
+      {session.loggedIn && !loadingSession && !loginBusy && (webOnly ? <FeishuWebTasksPanel onExpired={message => {
+        setTable(null);
+        setSession({ loggedIn: false, authMode: 'web', error: message });
+      }} /> : <FeishuTasksPanel />)}
     
+      <Dialog open={confirmLogout} onOpenChange={open => !loadingSession && setConfirmLogout(open)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>退出飞书登录？</DialogTitle>
+            <DialogDescription>{session.authMode === 'oauth-qr' ? '将清除本机保存的飞书 OAuth 授权。' : webOnly ? '将清除本机保存的飞书网页会话。CLI 和其他浏览器中的账号保持不变。' :
+              '将清除本机飞书连接。使用同一授权的 CLI 也会退出。'}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" size="sm" disabled={loadingSession} onClick={() => setConfirmLogout(false)}>取消</Button>
+            <Button variant="destructive" size="sm" disabled={loadingSession} onClick={() => void handleLogout()}>确认退出</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={Boolean(confirmDeleteRow)} onOpenChange={(next) => !next && !mutating && setConfirmDeleteRow(null)}>
         <DialogContent className="max-w-sm">
           <DialogHeader>

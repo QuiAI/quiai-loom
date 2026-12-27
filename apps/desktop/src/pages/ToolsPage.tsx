@@ -8,7 +8,8 @@ import { marketEntries } from '@/lib/graphEngines';
 import { serviceEnabled, services, type Service } from '@/lib/sourceSections';
 import { ServicePin } from '@/components/ServicePin';
 import { PluginIcon } from '@/components/PluginIcon';
-import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
+import { SpotlightCard } from '@/components/react-bits/SpotlightCard';
+import { Badge, Button, StateBanner } from '@/components/ui/primitives';
 import { useAppStore } from '@/stores/useAppStore';
 
 export function ToolsPage() {
@@ -100,7 +101,7 @@ export function ToolsPage() {
 
         {filtered.map((p) => (
           <Link key={p.id} to={`/tools/${encodeURIComponent(p.id)}`}>
-            <Card className="flex h-full items-start gap-3 transition hover:border-[var(--fg-muted)]">
+            <SpotlightCard className="flex h-full items-start gap-3">
               <PluginIcon pluginId={p.id} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
@@ -112,7 +113,7 @@ export function ToolsPage() {
                 </div>
                 <p className="mt-1 line-clamp-2 text-xs text-[var(--fg-muted)]">{p.description ?? p.id}</p>
               </div>
-            </Card>
+            </SpotlightCard>
           </Link>
         ))}
       </div>

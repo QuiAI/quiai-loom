@@ -11,5 +11,5 @@ if (project) requireHarnessPlugin(project);
 const adapter = await loadAiHarness();
 const report = await adapter.configureHarness({ ...await harnessHost(), desktopAgents: JSON.parse(detected),
   desktopClient: selected ? { agent: selected[2], disconnect: selected[1] === 'disconnect' } : undefined },
-  action, project, binary, disabled.split(',').filter(Boolean));
+  action, project || undefined, binary, disabled ? disabled.split(',').filter(Boolean) : undefined);
 console.log(JSON.stringify(report));

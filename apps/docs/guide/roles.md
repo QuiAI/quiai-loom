@@ -1,6 +1,6 @@
 # 按岗位使用
 
-7 类岗位用法共用 5 组预设。可以先按工作内容选一组，再按项目增减插件。首次引导展示下表前 4 组，第 5 组「跨端客户端」可在「插件市场」的「管理范围」中选择工作区后，从岗位预设中选择。
+7 类岗位用法共用 5 组预设。可以先按工作内容选一组，再按项目增减插件。首次引导提供下表中的 5 组预设。AI 客户端在启动时自动接入，可在设置中管理。
 
 ## 5 组预设
 
@@ -8,11 +8,11 @@
 | --- | --- | --- |
 | 通用办公 / 产品 | `general-product` | 飞书 CLI、蓝湖原型 |
 | 测试验收 | `qa-verify` | 飞书 CLI、蓝湖原型、Web / Electron 验证、端口雷达 |
-| 前端开发 | `frontend` | 端口雷达、Git 安全、AI 接入、Context7、蓝湖原型、Sentry |
-| 后端 / 全栈 | `backend-fullstack` | DBHub、端口雷达、Git 安全、AI 接入、Context7、Sentry |
-| 跨端客户端 | `client-cross` | Flutter / Dart、Web / Electron 验证、端口雷达、Git 安全、AI 接入 |
+| 前端开发 | `frontend` | 端口雷达、Git 安全、Context7、蓝湖原型、Sentry |
+| 后端 / 全栈 | `backend-fullstack` | DBHub、端口雷达、Git 安全、Context7、Sentry |
+| 跨端客户端 | `client-cross` | Flutter / Dart、Web / Electron 验证、端口雷达、Git 安全 |
 
-预设保留当前工作区的图谱选择。需要时可在[代码图谱](../plugins/#代码图谱)中选择 CodeGraph CLI 或 Graphify。外部账号授权、数据库连接和调试环境需要分别准备。[查看每个插件的依赖与权限](../plugins/)
+预设保留已有图谱选择。需要时可在[代码图谱](../plugins/#代码图谱)中选择 CodeGraph CLI 或 Graphify。外部账号授权、数据库连接和调试环境需要分别准备。[查看每个插件的依赖与权限](../plugins/)
 
 ## 7 类岗位用法
 

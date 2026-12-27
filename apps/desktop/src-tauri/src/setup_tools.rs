@@ -350,7 +350,7 @@ pub fn pick_workspace_directory(initial_dir: Option<&str>) -> Result<String, Str
     let output = Command::new("osascript")
         .args([
             "-e",
-            "POSIX path of (choose folder with prompt \"选择 QuiAI Loom 插件目录\")",
+            "POSIX path of (choose folder with prompt \"选择 QuiAI Loom 目录\")",
         ])
         .output()
         .map_err(|e| format!("无法打开 macOS 目录选择器: {}", e))?;
@@ -362,7 +362,7 @@ pub fn pick_workspace_directory(initial_dir: Option<&str>) -> Result<String, Str
             r#"
             Add-Type -AssemblyName System.Windows.Forms
             $f = New-Object System.Windows.Forms.FolderBrowserDialog
-            $f.Description = '选择 QuiAI Loom 插件目录'
+            $f.Description = '选择 QuiAI Loom 目录'
             if ($f.ShowDialog() -eq 'OK') {{ {WRITE_SELECTED_PATH} }}
             "#
         ))
@@ -371,7 +371,7 @@ pub fn pick_workspace_directory(initial_dir: Option<&str>) -> Result<String, Str
 
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     let output = Command::new("zenity")
-        .args(["--file-selection", "--directory", "--title=选择插件目录"])
+        .args(["--file-selection", "--directory", "--title=选择目录"])
         .arg(format!(
             "--filename={}/",
             initial_dir
@@ -576,6 +576,10 @@ pub fn feishu_table(
     confirmed: bool,
     project: Option<String>,
 ) -> Result<String, String> {
+    if matches!(action.as_str(), "web-read" | "web-open" | "web-tasks") {
+        let input = serde_json::json!({ "url": url }).to_string();
+        return run_feishu_args(&[action.as_str(), "--input", "-"], Some(&input), None);
+    }
     if !matches!(action.as_str(), "list" | "create" | "update" | "delete") {
         return Err("未知的飞书表格操作".to_string());
     }
@@ -661,27 +665,32 @@ pub fn start_feishu_qr_login(
     let m = mode.unwrap_or_else(|| "oauth".to_string());
     let id = app_id.unwrap_or_default();
     let sec = app_secret.unwrap_or_default();
-    if id.trim().is_empty() || sec.trim().is_empty() {
-        let args = if progress.is_some() {
-            vec!["qr-login", "--progress"]
-        } else {
-            vec!["qr-login"]
-        };
+    if m.starts_with("cancel:") {
+        return run_feishu_args(&["login", "--mode", &m], None, None);
+    }
+    if matches!(m.as_str(), "web" | "browser") {
+        let mut args = vec!["login", "--mode", &m];
+        if progress.is_some() {
+            args.push("--progress");
+        }
         return run_feishu_args(&args, None, progress);
     }
-    run_feishu_args(
-        &[
-            "login",
-            "--mode",
-            &m,
-            "--app-id",
-            id.trim(),
-            "--app-secret",
-            sec.trim(),
-        ],
-        None,
-        None,
-    )
+    if m == "self-built" || !id.trim().is_empty() || !sec.trim().is_empty() {
+        if id.trim().is_empty() || sec.trim().is_empty() {
+            return Err("请填写飞书应用的 App ID 与 App Secret".into());
+        }
+        let input = format!(
+            r#"{{"appId":{},"appSecret":{}}}"#,
+            escape_json_string(id.trim()),
+            escape_json_string(sec.trim())
+        );
+        return run_feishu_args(&["login", "--mode", &m, "--input", "-"], Some(&input), None);
+    }
+    let mut args = vec!["qr-login"];
+    if progress.is_some() {
+        args.push("--progress");
+    }
+    run_feishu_args(&args, None, progress)
 }
 
 pub fn logout_feishu_session() -> Result<String, String> {

@@ -1,17 +1,17 @@
 # DeepSeek Harness（DSH）
 
-使用 DSH web 时，可以让 Loom 自动提供当前活动工作区，也可以指定一个仓库启动。需要同时处理多个项目或固定工作树时，为每个项目生成独立启动命令。
+使用 DSH web 时，可以让 Loom 自动识别调用目录所在的 Git 仓库，也可以指定一个仓库启动。需要同时处理多个项目或固定工作树时，为每个项目生成独立启动命令。
 
 | 接入方式 | 配置位置 | 如何选项目 |
 | --- | --- | --- |
-| [自动接入](/guide/harness-startup) | `DSH_HOME/cordis.patch.yml`，默认 `~/.dsh/cordis.patch.yml` | 连接 Loom 的当前工作区，切换项目后重连 |
+| [自动接入](/guide/harness-startup) | `DSH_HOME/cordis.patch.yml`，默认 `~/.dsh/cordis.patch.yml` | 默认跟随调用目录所在的 Git 仓库，切换项目后重连 |
 | 项目启动配置 | 项目影子目录下的 `config/deepseek-harness.cordis.yml` | 使用该项目自己的 `dsh web --patch …` 命令启动 |
 
 ## 生成项目启动命令
 
 先确认 `dsh` 已安装，项目终端能找到该可执行文件。Loom 使用 DSH 提供的 stdio MCP 客户端，模型账号、API Key 与权限由 DSH 管理。
 
-在桌面工作台选择目标仓库，确认「插件市场 → AI 接入」已启用，并在插件配置中检查「允许生成 DeepSeek 项目启动配置」。进入「AI 接入 → MCP 端点 → DeepSeek Harness」，核对项目目录，点击「生成 DSH 启动配置」和「复制启动命令」。首次验证只需 Loom 核心能力，可关闭尚未配置的外部 MCP 选项。
+打开「设置 → AI 接入」，在「项目设置」中直接选择项目目录或从工作区下拉框选择。核对路径后，在「DeepSeek 独立启动命令」点击「生成并复制启动命令」。
 
 也可以在项目根目录执行以下命令。`plugin config get` 返回的 `result.values.deepseekProjectOverlay` 控制能否生成项目配置，默认开启。
 

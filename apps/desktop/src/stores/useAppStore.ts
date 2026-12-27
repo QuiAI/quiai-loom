@@ -104,6 +104,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().plugins.status !== 'ready') set({ plugins: { status: 'loading' } });
     const plugins = await pluginsBridge.list('');
     if (plugins.status === 'ready') {
+      // AI integration is managed in Settings, independently of marketplace switches.
+      plugins.data = plugins.data.filter(plugin => plugin.id !== 'ai-harness');
       // A directory may serve several plugins. Read it once and only adopt the requested rows.
       const roots = new Set(plugins.data.map(p => pluginDirectory(directories, p.id)).filter(Boolean));
       const lists = new Map(await Promise.all([...roots].map(async root =>

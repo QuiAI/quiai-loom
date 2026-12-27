@@ -3,9 +3,19 @@ on:
   pull_request:
     paths:
       - .github/workflows/live-source-compat.yml
-      - apps/desktop/src/components/SourceLibraryPage.vue
-      - apps/desktop/src/modules/source-pages.ts
-      - apps/desktop/test/source-navigation.mjs
+      - apps/desktop/src/pages/SourceWorkbench.tsx
+      - apps/desktop/src/pages/FeishuPage.tsx
+      - apps/desktop/src/components/Source*.tsx
+      - apps/desktop/src/components/Feishu*.tsx
+      - apps/desktop/src/components/Workspace*.tsx
+      - apps/desktop/src/lib/sourceSections.ts
+      - apps/desktop/src/bridge/sources.ts
+      - apps/desktop/src/bridge/feishu.ts
+      - apps/desktop/test/**
+      - scripts/test-desktop-workspaces.mjs
+      - scripts/test-desktop-source-login.mjs
+      - modules/toolchain/src/cli/feishu-web*.ts
+      - modules/toolchain/src/tools/lanhu-*.ts
       - modules/toolchain/src/mcp/**
       - modules/toolchain/src/ipc/**
       - modules/toolchain/src/daemon/daemon.ts
@@ -16,9 +26,6 @@ on:
       - modules/toolchain/test/git-scan-regressions.test.ts
       - plugins/git-safety/**
       - plugins/port-radar/**
-      - modules/toolchain/src/tools/lanhu-reader.ts
-      - modules/toolchain/src/tools/lanhu-policy.ts
-      - modules/toolchain/src/tools/lanhu-catalog.ts
       - modules/toolchain/test/lanhu-design-plugin.test.ts
       - modules/toolchain/src/tools/document-session.ts
       - modules/toolchain/src/tools/source-awareness.ts
@@ -76,7 +83,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
           npm --workspace @quiai/loom-desktop run build
-          node apps/desktop/test/source-navigation.mjs
+          CHROMIUM_PATH="$QUITEER_BROWSER_PATH" node --import tsx --test --test-concurrency=2 \
+            apps/desktop/test/*.test.* apps/desktop/test/source-navigation.mjs \
+            scripts/test-desktop-workspaces.mjs scripts/test-desktop-source-login.mjs
           cargo build --release -p quiai-loom-check
           node scripts/prepare-sidecars.mjs --strict
           cargo test --workspace

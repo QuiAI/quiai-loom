@@ -10,10 +10,8 @@ import {
   type SkillScope,
 } from '@/bridge/skills';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
-import { usePluginDirectory } from '@/stores/useAppStore';
 
-export function SkillsPage() {
-  const projectRoot = usePluginDirectory('ai-harness');
+export function SkillsPage({ projectRoot }: { projectRoot: string }) {
   const [scope, setScope] = useState<SkillScope>('global');
   const [tab, setTab] = useState<'installed' | 'catalog'>('installed');
   const [query, setQuery] = useState('');
