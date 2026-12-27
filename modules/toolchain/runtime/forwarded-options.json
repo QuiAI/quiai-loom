@@ -1,5 +1,5 @@
 {
-  "workspaces": { "flags": ["--yes"], "values": [], "inline": [] },
+  "workspaces": { "flags": ["--yes", "--overview"], "values": [], "inline": [] },
   "harness": {
     "flags": [],
     "values": ["--project", "--sidecar"],

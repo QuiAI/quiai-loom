@@ -1,17 +1,7 @@
-export function folderLabel(path: string, folders: string[]) {
-  const parts = path.split(/[\\/]/);
-  const separator = path.includes('\\') ? '\\' : '/';
-  let label = parts.pop() || path;
-  while (parts.length && folders.some(other => other !== path && other.endsWith(separator + label))) {
-    label = parts.pop() + separator + label;
-  }
-  return label;
-}
-
 // Bound native calls when a workspace contains many repositories. Preserve the
 // configured order even if one repository is slow, inaccessible or missing.
 export async function readWorkspace<T>(folders: string[], read: (root: string) => Promise<T>, signal: AbortSignal) {
-  const results: ({ root: string; data: T } | { root: string; error: unknown })[] = [];
+  const results: ({ root: string; data: T } | { root: string; error: unknown; data?: never })[] = [];
   let next = 0;
   async function worker() {
     while (!signal.aborted && next < folders.length) {

@@ -10,7 +10,8 @@ import {
   type RuntimePrereqs,
 } from '@/bridge/ops';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
-import { DirectoryScope } from '@/components/WorkspacePicker';
+import type { DirectoryWorkspace } from '@quiai/loom-protocol';
+import { WorkspacePicker } from '@/components/WorkspacePicker';
 import { Badge, Button, Card } from '@/components/ui/primitives';
 
 const AGENT_LABELS: Record<AgentAdapterId, string> = {
@@ -118,7 +119,7 @@ export function HarnessPage() {
           </div>
         </div>
         {harness?.enabled && <p className="break-all text-xs text-[var(--fg-muted)]">
-          {harness.project ? '已指定项目：' + harness.project : '按客户端的工作目录识别 Git 仓库。更新配置后，请重连 MCP。'}
+          {harness.project ? '已由 CLI 指定项目' : '按客户端的工作目录识别 Git 仓库。更新配置后，请重连 MCP。'}
         </p>}
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -185,11 +186,22 @@ export function HarnessPage() {
 
       <div>
         <h2 className="mb-1 text-sm font-semibold">项目设置</h2>
-        <p className="mb-3 text-xs text-[var(--fg-muted)]">所选目录仅用于预检、规则同步和 DeepSeek 启动命令。</p>
-        <DirectoryScope area="harness">{root => <ProjectSettings projectRoot={root} />}</DirectoryScope>
+        <p className="mb-3 text-xs text-[var(--fg-muted)]">所选工作区仅用于预检、规则同步和 DeepSeek 启动命令。</p>
+        <WorkspaceSettings />
       </div>
     </div>
   );
+}
+
+function WorkspaceSettings() {
+  const [group, choose] = useState<DirectoryWorkspace>();
+  return <>
+    <WorkspacePicker selected={group} onGroup={choose} />
+    {group?.folders.map((root,index)=><section className="mt-3" key={root}>
+      <h3 className="mb-2 text-sm font-medium">{group.name}{group.folders.length>1 && ' · '+(index+1)}</h3>
+      <ProjectSettings projectRoot={root} />
+    </section>)}
+  </>;
 }
 
 function ProjectSettings({ projectRoot }: { projectRoot: string }) {
@@ -328,7 +340,7 @@ function ProjectSettings({ projectRoot }: { projectRoot: string }) {
                       checked={selectedTargets.includes(f.path)}
                       onChange={() => toggleTarget(f.path)}
                     />
-                    <span className="font-mono">{f.path}</span>
+                    <span className="font-mono">{f.path.split(/[\\/]/).pop()}</span>
                     {f.exists && <CheckCircle2 className="h-3 w-3 text-emerald-500" />}
                   </label>
                 ))}
@@ -357,7 +369,7 @@ function ProjectSettings({ projectRoot }: { projectRoot: string }) {
         </div>
         {dsCmd && (
           <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-xs">
-            <span className="truncate">{dsCmd}</span>
+            <span className="truncate">启动命令已生成</span>
             <Button
               variant="ghost"
               size="sm"

@@ -1,4 +1,4 @@
-import { DirectoryScope } from '@/components/WorkspacePicker';
+import { SourceScope } from '@/components/SourceScope';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AppShell } from '@/layout/AppShell';
@@ -18,7 +18,7 @@ function ServicePage({ service }: { service: Service }) {
   if (plugins.status === 'idle' || plugins.status === 'loading') return null;
   if (plugins.status !== 'ready' || !serviceEnabled(service, plugins.data)) return <Navigate to="/tools" replace />;
   return service === 'feishu'
-    ? <DirectoryScope area="sources" plugin="quiteer-plugin-feishu-tables">{(root, group) => <FeishuPage group={group} projectRoot={root} />}</DirectoryScope>
+    ? <SourceScope>{(root, workspace) => <FeishuPage projectRoot={root} workspace={workspace} />}</SourceScope>
     : <LibraryHubPage section="lanhu" />;
 }
 

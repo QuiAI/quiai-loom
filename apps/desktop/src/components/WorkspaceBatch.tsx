@@ -107,7 +107,7 @@ async function execute(root: string, id: string, action: Action, arg: string, si
   if (action === 'worktrees') {
     const trees = await opsBridge.listGitWorktrees(root);
     if (!trees.length) return result('未读取到工作树，请在桌面端检查 Git 仓库目录。', true);
-    return result(list(trees, '个工作树', tree => `${tree.branch} · ${tree.path}`));
+    return result(list(trees, '个工作树', tree => tree.branch || '游离分支'));
   }
 
   const plugins = await pluginsBridge.list(root);
@@ -224,13 +224,13 @@ function Batch({ group: { name, folders }, plugin }: { group: DirectoryWorkspace
         <ol aria-label="逐仓结果" className="max-h-[50vh] divide-y divide-[var(--border)] overflow-auto">
           {folders.map((root, i) => {
             const row = rows[i];
-            return <li key={root} data-root={root} data-state={row?.tone ?? (i === rows.length ? 'running' : 'pending')}
+            return <li key={root} data-state={row?.tone ?? (i === rows.length ? 'running' : 'pending')}
               className="space-y-1 py-2">
               <div className="flex items-start gap-2">
                 <Badge tone={row?.tone ?? 'neutral'}>{row ? tones[row.tone] : i === rows.length ? '执行中' : '等待中'}</Badge>
-                <span className="break-all font-mono">{root}</span>
+                <span className="break-all font-mono">{name} · {i+1}</span>
               </div>
-              {row && <div className="max-h-44 overflow-auto whitespace-pre-wrap break-all leading-relaxed">{row.text}</div>}
+              {row && <div className="max-h-44 overflow-auto whitespace-pre-wrap break-all leading-relaxed">{folders.reduce((text,path) => text.replaceAll(path,name),row.text)}</div>}
             </li>;
           })}
         </ol>
@@ -239,14 +239,14 @@ function Batch({ group: { name, folders }, plugin }: { group: DirectoryWorkspace
         <DialogContent>
           {confirm === 'enable' ? <>
             <DialogTitle>批量启用插件？</DialogTitle>
-            <DialogDescription className="break-all">将在「{name}」的 {folders.length} 个目录中启用 {id}。已启用或存在冲突的目录会跳过。</DialogDescription>
+            <DialogDescription className="break-all">将在「{name}」中启用 {id}。已启用或存在冲突的项目会跳过。</DialogDescription>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setConfirm(undefined)}>取消</Button>
               <Button type="button" onClick={() => void run('enable')}>确认启用</Button>
             </DialogFooter>
           </> : <>
             <DialogTitle>为全部仓库创建快照？</DialogTitle>
-            <DialogDescription className="break-all">将依次为「{name}」的 {folders.length} 个目录创建 Git 安全快照。快照只包含已跟踪文件，请单独备份未跟踪文件。</DialogDescription>
+            <DialogDescription className="break-all">将依次为「{name}」创建 Git 安全快照。快照只包含已跟踪文件，请单独备份未跟踪文件。</DialogDescription>
             <Input aria-label="快照标签" placeholder="快照标签（默认 workspace）" maxLength={32}
               value={label} onChange={e => setLabel(e.target.value)} />
             {/[^a-zA-Z0-9_-]/.test(label.trim()) && <p className="text-xs text-[var(--fg-muted)]">

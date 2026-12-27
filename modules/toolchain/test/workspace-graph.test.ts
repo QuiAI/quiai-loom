@@ -40,6 +40,11 @@ const identity = <T>(value: T) => value
   write(contacts, 'ignored.js', 'import {lookup} from "@oa/base"; lookup()');
   const status = () => folders.map(dir => git(dir, 'status', '--porcelain', '-uall'));
   const before = status();
+  const overview = analyzeWorkspace(group, '', true);
+  assert.ok(overview.files?.some(file => file.file === 'src/standalone.js'));
+  assert.ok(overview.relations.some(edge => edge.kind === 'call' && edge.from.repo !== edge.to.repo));
+  const single = analyzeWorkspace({ name: group.name, folders: [base] }, '', true);
+  assert.ok(single.relations.some(edge => edge.kind === 'export' && edge.to.file === 'src/contacts.ts'));
   const graph = analyzeWorkspace(group);
   assert.deepEqual(graph.issues, []);
   assert.deepEqual(graph.relations.filter(r => r.kind === 'call').map(({ from, to }) => [from, to]), [
@@ -57,6 +62,7 @@ const identity = <T>(value: T) => value
   const result = cli(['workspaces', 'graph', group.name, 'getContact', '--json']);
   assert.equal(result.status, 0, result.error);
   assert.equal(result.data.result.relations.length, 2);
+  assert.deepEqual(cli(['workspaces','graph',group.name,'--overview','--json']).data.result,JSON.parse(JSON.stringify(overview)));
   assert.deepEqual(cli(['history', '--input', '-'], { action: 'workspace-graph', workspace: group }).data, JSON.parse(JSON.stringify(graph)));
   assert.equal(cli(['history', '--input', '-'], { action: 'workspace-graph', workspace: { ...group, folders: [base] } }).status, 1);
   assert.equal(cli(['workspaces', 'run', group.name, 'git-safety', 'snapshot', 'label']).status, 1);

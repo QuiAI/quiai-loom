@@ -1,10 +1,11 @@
+import type { DirectoryWorkspace } from '@quiai/loom-protocol';
 import { scanEnabled } from './pluginHealth';
 import type { Service } from '@/lib/sourceSections';
 import { create } from 'zustand';
 import { pluginsBridge, type MarketplacePlugin } from '@/bridge/plugins';
 import { bridge } from '@/bridge/tauri';
 import type { AsyncState, DaemonHealth, TodoItem } from '@/bridge/types';
-import { configuredDirectories, directoryKey, directoryPrefix, pluginDirectory, type PluginDirectories } from '@/lib/pluginDirectories';
+import { directoryKey, pluginDirectory, type PluginDirectories } from '@/lib/pluginDirectories';
 
 type Theme = 'dark' | 'light';
 
@@ -14,7 +15,8 @@ interface AppState {
   setServicePinned: (service: Service, pinned: boolean) => Promise<void>;
   theme: Theme;
   directories: PluginDirectories;
-  setDirectory: (id: string, path: string) => Promise<void>;
+  workspaces: Record<string, DirectoryWorkspace | undefined>;
+  selectWorkspace: (id: string, group?: DirectoryWorkspace, service?: string) => Promise<void>;
   daemon: AsyncState<DaemonHealth>;
   todos: AsyncState<TodoItem[]>;
   plugins: AsyncState<MarketplacePlugin[]>;
@@ -54,6 +56,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   theme: 'dark',
   directories: {},
+  workspaces: {},
   daemon: { status: 'idle' },
   todos: { status: 'idle' },
   plugins: { status: 'idle' },
@@ -70,7 +73,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         lanhu: settings['sidebar.lanhu'] !== 'false',
       },
       theme: savedTheme,
-      directories: configuredDirectories(settings),
+
     });
 
     await get().refreshAll();
@@ -83,11 +86,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     void bridge.setSetting('theme', next).catch(() => {});
   },
 
-  setDirectory: async (id, path) => {
+  selectWorkspace: async (id, group, service) => {
     const key = directoryKey(id);
-    const value = path ? await bridge.validateDirectory(path) : '';
-    await bridge.setSetting(directoryPrefix + key, value);
-    set(state => ({ directories: { ...state.directories, [key]: value } }));
+    // Legacy per-project endpoints may only run for an unambiguous scope.
+    const value = service ?? (group?.folders.length === 1 ? group.folders[0] : '');
+    set(state => ({
+      workspaces: { ...state.workspaces, [key]: group },
+      directories: { ...state.directories, [key]: value },
+    }));
     await get().refreshPlugins(true);
   },
 

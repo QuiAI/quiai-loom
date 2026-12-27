@@ -47,7 +47,7 @@ export function QpilotEventsCard({
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async () => {
-    if (!projectRoot || !enabled) {
+    if (!enabled) {
       setData(null);
       return;
     }

@@ -44,7 +44,7 @@ export function CodeGraphPanel({ projectRoot }: { projectRoot: string }) {
   return (
     <Card className="space-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">建图与查询</h2>
+        <h2 className="text-sm font-semibold">高级索引工具</h2>
         <div className="flex gap-2">
           {(['status', 'build', 'sync'] as const).map(action => (
             <Button key={action} size="sm" variant="outline" disabled={!!pending} onClick={() => void run(action)}>
@@ -70,7 +70,7 @@ export function CodeGraphPanel({ projectRoot }: { projectRoot: string }) {
       {pending && <StateBanner kind="loading" message={actions[pending] + '…'} />}
       {error && <StateBanner kind="error" message={error} />}
       {result && ('built' in result ? (
-        !result.built ? <StateBanner kind="empty" message="当前项目目录还没有索引" /> :
+        !result.built ? <StateBanner kind="empty" message="当前工作区还没有索引" /> :
           <div className="text-xs">
             {result.stale ? '源码已变化，请同步' : '索引已就绪'} · {result.fileCount} 个文件 · {result.nodeCount} 个节点 · {result.edgeCount} 条关系
           </div>

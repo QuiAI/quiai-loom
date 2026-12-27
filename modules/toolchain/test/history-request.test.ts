@@ -235,14 +235,35 @@ test('workspace folder shortcuts are independent of legacy grants, plugin settin
   await assert.rejects(historyRequest({ action: 'directory-workspaces',
     edit: { op: 'delete', name: '原项目', confirmed: false } }), /确认/);
   assert.deepEqual(await read(), updated);
+  const resolve = async (name:string, folders:string[]) =>
+    await historyRequest({ action:'source-workspace', workspace:{name,folders} }) as {root:string;legacyRoots:string[]};
+  const monitored = async () => await historyRequest({action: 'monitored-workspaces'}) as {service?: string}[];
+  assert.ok((await monitored()).every(g => !g.service));
+  const space = await resolve('原项目',[a,b]);
+  assert.equal((await monitored())[0].service,space.root);
+  assert.equal((await monitored())[1].service,undefined);
+  assert.ok(space.root.startsWith(path.join(config,'source-workspaces')+path.sep));
+  assert.notEqual(space.root,(await resolve('客户端',[b,c])).root);
+  await cliWorkspaces(['source-root','原项目','--json']);
+  assert.equal(JSON.parse(response).result.root,space.root);
+  for (const project of [a,b,c,space.root]) {
+    await traceOperation(projectContext(project),'测试分组','scope',()=>true);
+  }
+  const scoped = await historyRequest({action:'list',workspace:expected[0]}) as {items:{project:string}[]};
+  assert.deepEqual(scoped.items.map(item=>item.project).sort(),[a,b,space.root].sort());
   await cli('add', '原项目', c);
+  await assert.rejects(resolve('原项目',[a,b]),/已变化/);
   await cli('rename', '原项目', '服务端');
+  assert.equal((await resolve('服务端',[a,b,c])).root,space.root);
   fs.rmdirSync(b);
   await cli('remove', '客户端', b, '--yes');
   await assert.rejects(historyRequest({ action: 'directory-workspaces',
     edit: { op: 'remove', name: '客户端', folder: c, confirmed: true } }), /保留/);
   await historyRequest({ action: 'directory-workspaces', edit: { op: 'delete', name: '服务端', confirmed: true } });
   assert.deepEqual(await cli('list'), [{ name: '客户端', folders: [c] }]);
+  await cli('create','原项目',a);
+  assert.notEqual((await resolve('原项目',[a])).root,space.root);
+  await cli('delete','原项目','--yes');
   await cli('delete', '客户端', '--yes');
   assert.deepEqual(await read(), []);
   const { directoryWorkspaces, ...rest } = JSON.parse(fs.readFileSync(prefs, 'utf8'));

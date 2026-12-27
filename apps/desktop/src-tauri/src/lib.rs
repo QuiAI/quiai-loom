@@ -759,12 +759,53 @@ async fn global_sources(
 }
 
 #[tauri::command]
-async fn query_sources(project_root: String) -> Result<String, String> {
+async fn query_sources(
+    state: State<'_, ManagedDaemons>,
+    project_root: String,
+) -> Result<String, String> {
+    list_workspace_sources(state.inner(), project_root).await
+}
+
+async fn list_workspace_sources(state: &ManagedDaemons, project_root: String) -> Result<String, String> {
     let req = format!(
         r#"{{"id":{},"method":"list_sources","params":{{"caller":"desktop"}}}}"#,
         escape_json_string(&next_id("sources"))
     );
-    ipc_call(project_root, req).await
+    // A new source workspace has no running daemon until its very first read.
+    workspace_archive_call(state, project_root, req).await
+}
+
+#[cfg(test)]
+#[test]
+fn cold_workspace_sources() {
+    // Run the integration check in a subprocess so parallel tests keep their own HOME.
+    use std::{env, fs, process::Command};
+    if let Some(home) = env::var_os("LOOM_COLD_SOURCE_TEST_HOME") {
+        let root = std::path::PathBuf::from(home).join("source-workspaces").join("sample");
+        fs::create_dir_all(&root).unwrap();
+        let state = ManagedDaemons::default();
+        let reply = tauri::async_runtime::block_on(list_workspace_sources(
+            &state,
+            root.to_str().unwrap().to_owned(),
+        ));
+        stop_all_managed_daemons(&state);
+        let result: serde_json::Value = serde_json::from_str(&reply.unwrap()).unwrap();
+        assert_eq!(result["result"]["sources"], serde_json::json!([]));
+        assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+        return;
+    }
+    let home = env::temp_dir().join(format!("loom-src-{}", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let status = Command::new(env::current_exe().unwrap())
+        .args(["--exact", "cold_workspace_sources"])
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("LOOM_COLD_SOURCE_TEST_HOME", &home)
+        .env("SHADOW_TOOLCHAIN_CACHE_DIR", home.join("cache"))
+        .env_remove("QUITEER_DAEMON_SCRIPT")
+        .status();
+    fs::remove_dir_all(home).unwrap();
+    assert!(status.unwrap().success());
 }
 
 #[tauri::command]

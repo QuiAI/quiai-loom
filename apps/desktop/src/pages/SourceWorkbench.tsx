@@ -1,5 +1,5 @@
-import type { DirectoryWorkspace } from '@quiai/loom-protocol';
-import { folderLabel, readWorkspace } from '@/lib/workspaceReads';
+import type { SourceWorkspace } from '@/components/SourceScope';
+import { readWorkspace } from '@/lib/workspaceReads';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sourceSection, sectionLabels, sourceKinds, type SourceSection } from '@/lib/sourceSections';
 import {
@@ -35,8 +35,6 @@ import {
   type LanhuCatalogState,
   type LanhuQueueState,
   type LanhuSchedule,
-  type LibrarySourceEntry,
-  type WorkspaceSourceItem,
 } from '@/bridge/sources';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 import {
@@ -85,10 +83,29 @@ function sourceUrl(s: UnifiedSource): string {
   return s.scope === 'workspace' ? s.item.url : s.entry.url;
 }
 
-function sourceTitle(s: UnifiedSource): string {
-  if (s.scope === 'global') return s.entry.label || s.entry.alias;
-  const title = s.item.label || s.item.alias;
-  return s.repository ? s.repository + ' · ' + title : title;
+type NamedSource = UnifiedSource & { title: string };
+
+function nameSources(sources: UnifiedSource[]): NamedSource[] {
+  const labels = sources.map(source => {
+    const item = source.scope === 'workspace' ? source.item : source.entry;
+    return item.label || item.alias;
+  });
+  // Reserve literal titles such as “接口（1）” before numbering duplicates.
+  const reserved = new Set<string>();
+  const next = new Map<string, number>();
+  for (const label of labels) {
+    if (reserved.has(label)) next.set(label, 1);
+    reserved.add(label);
+  }
+  return sources.map((source, index) => {
+    const label = labels[index];
+    let n = next.get(label);
+    if (n === undefined) return { ...source, title: label };
+    let title: string;
+    do { title = label + '（' + n++ + '）'; } while (reserved.has(title));
+    next.set(label, n);
+    return { ...source, title };
+  });
 }
 
 function sourceKind(s: UnifiedSource): SourceSection {
@@ -116,16 +133,15 @@ function buildPageGroups(pages: LanhuCatalogPage[]): PageGroup[] {
 
 const sourceKey = (root: string, alias: string) => JSON.stringify([root, alias]);
 
-export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, group }: {
-  group?: DirectoryWorkspace;
+export function SourceWorkbench({ section, onOpen, projectRoot: targetRoot, workspace }: {
+  workspace?: SourceWorkspace;
   projectRoot: string;
   section: SourceSection;
   onOpen?: (url: string, root: string) => void;
 }) {
-  const [wsSources, setWsSources] = useState<{ root: string; item: WorkspaceSourceItem }[]>([]);
-  const [targetRoot, setTargetRoot] = useState(singleRoot);
+  const [sources, setSources] = useState<UnifiedSource[]>([]);
+  const [canSave, setCanSave] = useState(false);
   const currentRead = useRef<AbortController | null>(null);
-  const [globalSources, setGlobalSources] = useState<LibrarySourceEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
@@ -183,25 +199,17 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [lightboxSrc]);
-  const [removeTarget, setRemoveTarget] = useState<UnifiedSource | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<NamedSource | null>(null);
   const [removing, setRemoving] = useState(false);
 
-  const allSources = useMemo<UnifiedSource[]>(
-    () => [
-      ...wsSources.map(({ root, item }) => ({ key: sourceKey(root, item.alias), scope: 'workspace' as const, root, item,
-        repository: group && folderLabel(root, group.folders) })),
-      ...globalSources.map((entry) => ({ key: `gl:${entry.id}`, scope: 'global' as const, entry })),
-    ].filter(s => sourceKind(s) === section),
-    [globalSources, wsSources, section, group],
-  );
+  const allSources = useMemo(() => nameSources(sources.filter(s => sourceKind(s) === section)), [sources, section]);
 
   const filteredSources = useMemo(() => {
     const q = sourceSearch.trim().toLowerCase();
-    return allSources.filter(s => `${sourceTitle(s)} ${sourceUrl(s)}`.toLowerCase().includes(q));
+    return allSources.filter(s => `${s.title} ${sourceUrl(s)}`.toLowerCase().includes(q));
   }, [allSources, sourceSearch]);
 
   const activeSource = allSources.find(s => s.key === selectedKey) ?? allSources[0] ?? null;
-  const projectRoot = activeSource?.scope === 'workspace' ? activeSource.root : singleRoot;
   const isLanhu = Boolean(activeSource && sourceKind(activeSource) === 'lanhu');
 
   const loadSources = useCallback(async () => {
@@ -209,19 +217,35 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
     const controller = new AbortController();
     currentRead.current = controller;
     setLoading(true);
-    const roots = group?.folders ?? (singleRoot ? [singleRoot] : []);
-    const [ws, gl] = await Promise.all([
-      readWorkspace(roots, root => sourcesBridge.querySources(root), controller.signal),
-      sourcesBridge.listGlobalSources().then(data => ({ data }), error => ({ error })),
-    ]);
-    if (controller.signal.aborted) return;
-    setWsSources(ws.flatMap(row => 'data' in row ? row.data.map(item => ({ root: row.root, item })) : []));
-    setGlobalSources('data' in gl ? gl.data : []);
-    const errors = ws.flatMap(row => 'error' in row ? [folderLabel(row.root, roots) + ' · ' + sourceMessage(row.error)] : []);
-    if ('error' in gl) errors.push(sourceMessage(gl.error));
-    setLoadError(errors.join(' · '));
+    setCanSave(false);
+    if (!workspace && !targetRoot) {
+      try {
+        const entries = await sourcesBridge.listGlobalSources();
+        if (controller.signal.aborted) return;
+        setSources(entries.map(entry => ({ key: 'gl:' + entry.id, scope: 'global', entry })));
+        setLoadError('');
+        setCanSave(true);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setSources([]);
+        setLoadError(sourceMessage(error));
+      }
+    } else {
+      // Only the primary registry accepts new links. Legacy entries retain their
+      // original owner for reads, sessions, schedules and confirmed removals.
+      const roots = [targetRoot, ...(workspace?.legacyRoots ?? [])];
+      const rows = await readWorkspace(roots, root => sourcesBridge.querySources(root), controller.signal);
+      if (controller.signal.aborted) return;
+      setSources(rows.flatMap(row => row.data ? row.data.map(item => ({
+        scope: 'workspace' as const, key: sourceKey(row.root, item.alias), root: row.root, item,
+      })) : []));
+      const writable = !!targetRoot.trim() && 'data' in rows[0];
+      setCanSave(writable);
+      setLoadError(!writable ? '无法读取工作区资料，请刷新后再添加链接。'
+        : rows.some(row => 'error' in row) ? '部分旧资料源未能加载，请刷新重试。' : '');
+    }
     setLoading(false);
-  }, [singleRoot, group]);
+  }, [targetRoot, workspace]);
 
   useEffect(() => {
     void loadSources();
@@ -247,7 +271,7 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
         const res =
           activeSource.scope === 'global'
             ? await sourcesBridge.inspectGlobalLanhu(activeSource.entry, action, opts)
-            : await sourcesBridge.manageLanhuCatalog(projectRoot, activeSource.item.alias, action, opts);
+            : await sourcesBridge.manageLanhuCatalog(activeSource.root, activeSource.item.alias, action, opts);
 
         if (stale()) return null;
         const fullCatalog = action === 'get' || action === 'sync';
@@ -289,7 +313,7 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
           else if (action === 'cancel') toast.success('已取消拉取队列');
           else if (action === 'schedule') {
             if (!res.schedule) throw new Error('后台未确认定时拉取计划，请刷新后重试。');
-            if (res.schedule.paused) toast.warning('计划已保存，项目调度处于暂停状态。');
+            if (res.schedule.paused) toast.warning('计划已保存，工作区调度处于暂停状态。');
             else toast.success(res.schedule.enabled ? '定时拉取已开启' : '定时拉取已关闭');
           }
           else if (action === 'confirm-blank') toast.success('已标记为空白页');
@@ -302,7 +326,7 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
         if (!silent && current === generation.current) setBusyAction(null);
       }
     },
-    [activeSource, projectRoot],
+    [activeSource],
   );
 
   const clearDocument = useCallback(() => {
@@ -320,7 +344,7 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
     setContentError('');
     try {
       const result = activeSource.scope === 'workspace'
-        ? await sourcesBridge.inspectDocument(projectRoot, activeSource.item.alias, action)
+        ? await sourcesBridge.inspectDocument(activeSource.root, activeSource.item.alias, action)
         : await sourcesBridge.inspectGlobalDocument(activeSource.entry, action);
       if (id !== docRequest.current) return;
       if (!result.compactText.trim()) throw new Error('未收到文档正文，请检查链接和访问权限。');
@@ -331,7 +355,7 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
     } finally {
       if (id === docRequest.current) setBusyAction(null);
     }
-  }, [activeSource, projectRoot, isLanhu, section]);
+  }, [activeSource, isLanhu, section]);
 
   const afterLogin = useCallback(() => {
     if (!isLanhu) void readDocument('refresh');
@@ -419,6 +443,7 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
   };
 
   const handleAddSource = async () => {
+    if (adding || loading || !canSave || (workspace && !targetRoot.trim())) return;
     const cleanUrl = newUrl.trim();
     const cleanAlias = newAlias.trim() || `src-${Date.now().toString(36)}`;
     if (!URL.canParse(cleanUrl) || !['https:', 'http:'].includes(new URL(cleanUrl).protocol)) {
@@ -436,12 +461,12 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
       toast.error('链接与当前分类不符，请在对应页面添加。');
       return;
     }
-    if (group && !group.folders.includes(targetRoot)) {
-      toast.error('请先选择要保存资料源的仓库');
-      return;
-    }
-    const existing = targetRoot ? wsSources.filter(row => row.root === targetRoot).map(row => row.item) : globalSources;
-    if (existing.some(item => item.alias.toLowerCase() === cleanAlias.toLowerCase())) {
+    const duplicate = sources.some(s => {
+      if (s.scope === 'workspace' && s.root !== targetRoot) return false;
+      const item = s.scope === 'workspace' ? s.item : s.entry;
+      return item.alias.toLowerCase() === cleanAlias.toLowerCase();
+    });
+    if (duplicate) {
       toast.error('已有同名资料源，请更换别名。');
       return;
     }
@@ -453,6 +478,7 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
         url: cleanUrl,
         kind: sourceKinds[section],
       });
+      if (currentRead.current?.signal.aborted) return;
       toast.success(`已添加资料源：${newLabel.trim() || cleanAlias}`);
       setNewAlias('');
       setNewLabel('');
@@ -462,7 +488,7 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
       await loadSources();
       setSelectedKey(globalId ? `gl:${globalId}` : sourceKey(targetRoot, cleanAlias));
     } catch (err) {
-      toast.error(sourceMessage(err));
+      if (!currentRead.current?.signal.aborted) toast.error(sourceMessage(err));
     } finally {
       setAdding(false);
     }
@@ -474,11 +500,12 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
     try {
       if (removeTarget.scope === 'global') await sourcesBridge.removeGlobalSource(removeTarget.entry);
       else await sourcesBridge.removeSource(removeTarget.root, removeTarget.item.alias);
-      toast.success(`已移除资料源：${sourceTitle(removeTarget)}`);
+      if (currentRead.current?.signal.aborted) return;
+      toast.success(`已移除资料源：${removeTarget.title}`);
       setRemoveTarget(null);
       await loadSources();
     } catch (err) {
-      toast.error(sourceMessage(err));
+      if (!currentRead.current?.signal.aborted) toast.error(sourceMessage(err));
     } finally {
       setRemoving(false);
     }
@@ -550,14 +577,17 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <h2 className="shrink-0 text-sm font-semibold">{sectionLabels[section]}{section === 'feishu' && '链接'}</h2>
-          <Select value={activeSource?.key ?? ''} onValueChange={setSelectedKey}>
+          <Select value={activeSource?.title ?? ''} onValueChange={title => {
+            const selected = allSources.find(source => source.title === title);
+            if (selected) setSelectedKey(selected.key);
+          }}>
             <SelectTrigger aria-label={`选择${sectionLabels[section]}资料源`} className="min-w-[220px] max-w-[360px] flex-1 font-medium">
               <SelectValue placeholder="暂无资料源…" />
             </SelectTrigger>
             <SelectContent>
               {allSources.map((s) => (
-                <SelectItem key={s.key} value={s.key}>
-                  {sourceTitle(s)}
+                <SelectItem key={s.key} value={s.title}>
+                  {s.title}
                   {s.scope === 'global' ? ' (全局)' : ''}
                 </SelectItem>
               ))}
@@ -567,7 +597,7 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {onOpen && activeSource && (
-            <Button size="sm" onClick={() => onOpen(sourceUrl(activeSource), projectRoot)}>打开链接</Button>
+            <Button size="sm" onClick={() => onOpen(sourceUrl(activeSource), activeSource.scope === 'workspace' ? activeSource.root : '')}>打开链接</Button>
           )}
           {isLanhu && (
             <>
@@ -753,12 +783,14 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
           {!schedule.paused && !schedule.running && schedule.nextRunAt && <span>下次执行 {new Date(schedule.nextRunAt).toLocaleString()}</span>}
           {schedule.message && !schedule.running && <span>{sourceMessage(schedule.message)}</span>}
           {schedule.paused && activeSource?.scope === 'workspace' && <Button variant="outline" size="sm" disabled={!!busyAction}
-            onClick={async () => { if (await runLanhuOp('resume-schedules')) await runLanhuOp('get'); }}>恢复项目调度</Button>}
+            onClick={async () => { if (await runLanhuOp('resume-schedules')) await runLanhuOp('get'); }}>
+            {workspace ? '恢复工作区调度' : '恢复项目调度'}
+          </Button>}
         </div>
       )}
       {activeSource && section !== 'feishu' && (
         <SourceLoginBar key={JSON.stringify([activeSource.key, sourceUrl(activeSource), activeSource.scope === 'global' && activeSource.entry.revision])}
-          source={activeSource} projectRoot={projectRoot} lanhu={isLanhu}
+          source={activeSource} workspaceName={workspace?.name} lanhu={isLanhu}
           accessError={/登录|权限|会话|401|403/.test(contentError)}
           disabled={busyAction !== null && busyAction !== 'read' && busyAction !== 'refresh'}
           onFinish={afterLogin} onForget={clearDocument} />
@@ -768,11 +800,9 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
       {/* Collapsible Add Source Panel */}
       {showAdd && (
         <Card className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-12 [&_input]:min-w-0">
-          {group ? <select aria-label="资料源保存仓库" className="min-w-0 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-xs sm:col-span-12 h-8"
-            disabled={adding} value={targetRoot} onChange={e => setTargetRoot(e.target.value)}>
-            <option value="">选择保存仓库</option>
-            {group.folders.map(dir => <option value={dir} key={dir}>{folderLabel(dir, group.folders)}</option>)}
-          </select> : <span className="self-center text-xs text-[var(--fg-muted)] sm:col-span-2">{sectionLabels[section]} · {singleRoot ? '当前项目' : '全局'}</span>}
+          <span className="self-center truncate text-xs text-[var(--fg-muted)] sm:col-span-2">
+            {workspace?.name ?? (targetRoot ? '当前工作区' : '全局资料')}
+          </span>
           <input
             value={newLabel}
             onChange={(e) => setNewLabel(e.target.value)}
@@ -791,8 +821,8 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
             placeholder={`粘贴${sectionLabels[section]}链接…`}
             className="h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs sm:col-span-4"
           />
-          <div className={`flex items-center justify-end gap-1.5 ${group ? 'sm:col-span-4' : 'sm:col-span-2'}`}>
-            <Button variant="primary" size="sm" disabled={adding || (!!group && !targetRoot)} onClick={() => void handleAddSource()}>
+          <div className="flex items-center justify-end gap-1.5 sm:col-span-2">
+            <Button variant="primary" size="sm" disabled={adding || loading || !canSave} onClick={() => void handleAddSource()}>
               保存
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setShowAdd(false)}>
@@ -842,7 +872,7 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
                     ) : (
                       <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                     )}
-                    <span className="truncate font-medium">{sourceTitle(s)}</span>
+                    <span className="truncate font-medium">{s.title}</span>
                   </div>
                   <button
                     type="button"
@@ -1238,7 +1268,7 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
         <Card className="flex min-h-0 flex-1 flex-col gap-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
             <div>
-              <div className="text-sm font-semibold">{sourceTitle(activeSource)}</div>
+              <div className="text-sm font-semibold">{activeSource.title}</div>
               <div className="text-xs text-[var(--fg-muted)]" role="status">
                 {readAt ? `${contentError ? '显示上次读取的正文 · ' : '读取于 '}${new Date(readAt).toLocaleTimeString()}`
                   : sourceOrigin(sourceUrl(activeSource))}
@@ -1278,7 +1308,7 @@ export function SourceWorkbench({ section, onOpen, projectRoot: singleRoot, grou
           <DialogHeader>
             <DialogTitle>确认移除资料源</DialogTitle>
             <DialogDescription>
-              将移除资料源「{removeTarget && sourceTitle(removeTarget)}」，本地已生成的对话记录不受影响。
+              将移除资料源「{removeTarget && removeTarget.title}」，本地已生成的对话记录不受影响。
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

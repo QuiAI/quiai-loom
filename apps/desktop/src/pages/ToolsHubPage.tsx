@@ -1,4 +1,4 @@
-import { DirectoryScope } from '@/components/WorkspacePicker';
+
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { Sparkles, Wrench } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -33,7 +33,7 @@ export function ToolsHubPage({ defaultTab = 'plugins' }: { defaultTab?: 'plugins
         <ToolsPage />
       </TabsContent>
       <TabsContent value="skills">
-        <DirectoryScope area="skills">{root => <SkillsPage projectRoot={root} />}</DirectoryScope>
+        <SkillsPage />
       </TabsContent>
     </Tabs>
   );

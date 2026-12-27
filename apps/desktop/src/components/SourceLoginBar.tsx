@@ -7,7 +7,7 @@ import {
 } from '@/components/ui/dialog';
 
 export type UnifiedSource =
-  | { key: string; scope: 'workspace'; root: string; repository?: string; item: WorkspaceSourceItem }
+  | { key: string; scope: 'workspace'; root: string; item: WorkspaceSourceItem }
   | { key: string; scope: 'global'; entry: LibrarySourceEntry };
 
 type LoginAction = 'status' | 'start' | 'finish' | 'forget';
@@ -16,21 +16,22 @@ export function sourceMessage(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   return message.replace(/https?:\/\/[^\s]+/gi, '[链接]')
     .replace(/(?:authorization|cookie|password|token|api[_-]?key|secret)["']?\s*[:=].*/gi, '[敏感信息已隐藏]')
-    .replace(/Bearer\s+\S+/gi, '[敏感信息已隐藏]').slice(0, 400);
+    .replace(/Bearer\s+\S+/gi, '[敏感信息已隐藏]')
+    .replace(/(?:[A-Za-z]:[\\/]|\\\\|\/[^/\s]+\/)[^\r\n，。]*/g, '[本地位置]').slice(0, 400);
 }
 
 export function sourceOrigin(url: string) {
   try { return new URL(url).origin; } catch { return '链接无效'; }
 }
 
-function login(source: UnifiedSource, projectRoot: string, action: LoginAction) {
-  if (source.scope === 'workspace') return sourcesBridge.inspectDocument(projectRoot, source.item.alias, action);
+function login(source: UnifiedSource, action: LoginAction) {
+  if (source.scope === 'workspace') return sourcesBridge.inspectDocument(source.root, source.item.alias, action);
   return sourcesBridge.inspectGlobalDocument(source.entry, action);
 }
 
-export function SourceLoginBar({ source, projectRoot, lanhu, disabled, accessError, onFinish, onForget }: {
+export function SourceLoginBar({ source, workspaceName, lanhu, disabled, accessError, onFinish, onForget }: {
   source: UnifiedSource;
-  projectRoot: string;
+  workspaceName?: string;
   lanhu: boolean;
   disabled: boolean;
   accessError: boolean;
@@ -44,7 +45,7 @@ export function SourceLoginBar({ source, projectRoot, lanhu, disabled, accessErr
   const [confirm, setConfirm] = useState(false);
   const request = useRef(0);
   const site = sourceOrigin(source.scope === 'global' ? source.entry.url : source.item.url);
-  const scope = source.scope === 'global' ? '全局资料库' : '当前项目';
+  const scope = source.scope === 'global' ? '全局资料库' : workspaceName || '当前工作区';
 
   const run = useCallback(async (action: LoginAction) => {
     const id = ++request.current;
@@ -54,7 +55,7 @@ export function SourceLoginBar({ source, projectRoot, lanhu, disabled, accessErr
     let failure = '';
     if (action !== 'status') {
       try {
-        const result = await login(source, projectRoot, action);
+        const result = await login(source, action);
         if (id !== request.current) return;
         if (!result.compactText.trim()) throw new Error('未收到登录操作结果，请检查状态。');
         if (action !== 'start') setFeedback(sourceMessage(result.compactText));
@@ -67,7 +68,7 @@ export function SourceLoginBar({ source, projectRoot, lanhu, disabled, accessErr
     }
     // Reconcile with the daemon even if the browser expired or verification failed.
     try {
-      const result = await login(source, projectRoot, 'status');
+      const result = await login(source, 'status');
       if (id !== request.current) return;
       if (!result.compactText.trim()) throw new Error('未收到站点登录状态');
       setStatus(sourceMessage(result.compactText));
@@ -78,7 +79,7 @@ export function SourceLoginBar({ source, projectRoot, lanhu, disabled, accessErr
     }
     setError(failure);
     setBusy(null);
-  }, [source, projectRoot, onFinish, onForget]);
+  }, [source, onFinish, onForget]);
 
   useEffect(() => {
     void run('status');

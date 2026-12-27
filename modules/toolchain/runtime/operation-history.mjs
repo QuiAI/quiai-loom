@@ -225,7 +225,7 @@ export function listHistory(ctx, filter = {}, unreadable) {
       unreadable.push(name);
       return [];
     }
-    if (!entry || (filter.project && entry.project !== filter.project)) return [];
+    if (!entry || (filter.projects && !filter.projects.includes(entry.project)) || (filter.project && entry.project !== filter.project)) return [];
     const row = publicEntry(entry);
     if (filter.pluginId && row.pluginId !== filter.pluginId) return [];
     if (filter.status && filter.status !== row.status) return [];

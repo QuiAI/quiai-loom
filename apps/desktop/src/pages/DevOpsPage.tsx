@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { readWorkspace } from '@/lib/workspaceReads';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Camera, GitBranch, Network, RefreshCw, Search, Skull } from 'lucide-react';
 import { toast } from 'sonner';
@@ -18,7 +18,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
-export function DevOpsPage({ projectRoot }: { projectRoot: string }) {
+export function DevOpsPage({ roots,name }: { roots: string[]; name?: string }) {
+  const [confirmSnapshot,setConfirmSnapshot] = useState(false);
+  const [failed,setFailed] = useState(false);
   const [ports, setPorts] = useState<ListeningPortEntry[]>([]);
   const [worktrees, setWorktrees] = useState<GitWorktreeEntry[]>([]);
   const [snapshots, setSnapshots] = useState<SafetySnapshotEntry[]>([]);
@@ -31,20 +33,20 @@ export function DevOpsPage({ projectRoot }: { projectRoot: string }) {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [pList, wtList, snapList] = await Promise.all([
-        opsBridge.scanListeningPorts(),
-        projectRoot ? opsBridge.listGitWorktrees(projectRoot) : Promise.resolve([]),
-        projectRoot ? opsBridge.listSafetySnapshots(projectRoot) : Promise.resolve([]),
+      const [ports, rows] = await Promise.all([
+        opsBridge.scanListeningPorts().catch(()=>null),
+        readWorkspace(roots,root=>Promise.allSettled([opsBridge.listGitWorktrees(root),opsBridge.listSafetySnapshots(root)]),new AbortController().signal)
       ]);
-      setPorts(pList);
-      setWorktrees(wtList);
-      setSnapshots(snapList);
+      setFailed(!ports || rows.some(row=>!row.data || row.data.some(item=>item.status==='rejected')));
+      setPorts(ports ?? []);
+      setWorktrees(rows.flatMap(r=>r.data?.[0].status==='fulfilled'?r.data[0].value:[]));
+      setSnapshots(rows.flatMap(r=>r.data?.[1].status==='fulfilled'?r.data[1].value:[]));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [projectRoot]);
+  }, [roots]);
 
   useEffect(() => {
     void loadAll();
@@ -83,15 +85,19 @@ export function DevOpsPage({ projectRoot }: { projectRoot: string }) {
   };
 
   const handleCreateSnapshot = async () => {
-    if (!projectRoot) {
-      toast.error('请先选择项目目录');
+    if (!roots.length) {
+      toast.error('请先选择工作区');
       return;
     }
     const label = snapshotLabel.trim() || `manual-${new Date().toISOString().slice(0, 16)}`;
     setBusy('snapshot');
     try {
-      const snap = await opsBridge.createSafetySnapshot(projectRoot, label);
-      toast.success(`已创建安全快照 ${snap.sha}`);
+      setConfirmSnapshot(false);
+      const results = await readWorkspace(roots, root=>opsBridge.createSafetySnapshot(root,label), new AbortController().signal);
+      const failures = results.filter(r=>'error' in r).length;
+      if (failures) toast.error(failures+' 项快照创建失败。');
+      else toast.success('已创建 '+results.length+' 个安全快照');
+      if (results.some(r=>r.data?.untrackedOmitted)) toast.warning('未跟踪文件未包含在快照中。');
       setSnapshotLabel('');
       await loadAll();
     } catch (err) {
@@ -103,6 +109,17 @@ export function DevOpsPage({ projectRoot }: { projectRoot: string }) {
 
   return (
     <div className="space-y-4">
+      {failed && <StateBanner kind="error" message="部分运维数据读取失败。" />}
+      <Dialog open={confirmSnapshot} onOpenChange={setConfirmSnapshot}>
+        <DialogContent>
+          <DialogTitle>创建工作区快照？</DialogTitle>
+          <DialogDescription>将为「{name ?? '全部工作区'}」创建快照，仅保存已跟踪文件。</DialogDescription>
+          <DialogFooter>
+            <Button variant="outline" onClick={()=>setConfirmSnapshot(false)}>取消</Button>
+            <Button onClick={()=>void handleCreateSnapshot()}>确认创建</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">运行运维 · 端口 / Worktree / 安全快照</h1>
@@ -179,18 +196,18 @@ export function DevOpsPage({ projectRoot }: { projectRoot: string }) {
             <GitBranch className="h-4 w-4 text-[var(--fg-muted)]" />
             Git Worktree ({worktrees.length})
           </div>
-          {!projectRoot ? (
-            <p className="text-xs text-[var(--fg-muted)]">请在上方选择目录，或在<Link to="/tools/git-safety" className="underline"> Git 安全插件详情 </Link>配置目录后查看 Worktree。</p>
+          {!roots.length ? (
+            <p className="text-xs text-[var(--fg-muted)]">请在设置中添加工作区。</p>
           ) : worktrees.length === 0 ? (
-            <p className="text-xs text-[var(--fg-muted)]">当前仓库无额外 Worktree。</p>
+            <p className="text-xs text-[var(--fg-muted)]">当前工作区无额外 Worktree。</p>
           ) : (
             <div className="space-y-1.5">
-              {worktrees.map((wt) => (
+              {worktrees.map((wt,i) => (
                 <div
-                  key={wt.path}
+                  key={i}
                   className="flex items-center justify-between gap-2 rounded border border-[var(--border)] px-2.5 py-2 text-xs"
                 >
-                  <span className="truncate font-mono">{wt.path}</span>
+                  <span className="truncate font-mono">工作树 {i+1}</span>
                   <Badge tone="neutral">{wt.branch}</Badge>
                 </div>
               ))}
@@ -215,16 +232,16 @@ export function DevOpsPage({ projectRoot }: { projectRoot: string }) {
             <Button
               variant="primary"
               size="sm"
-              disabled={!projectRoot || busy !== null}
-              onClick={() => void handleCreateSnapshot()}
+              disabled={!roots.length || busy !== null}
+              onClick={() => setConfirmSnapshot(true)}
             >
               创建快照
             </Button>
           </div>
           <div className="max-h-48 space-y-1.5 overflow-auto">
-            {snapshots.map((s) => (
+            {snapshots.map((s,i) => (
               <div
-                key={s.refName}
+                key={i}
                 className="flex items-center justify-between gap-2 rounded border border-[var(--border)] px-2.5 py-1.5 text-xs"
               >
                 <span className="truncate font-medium">{s.label || s.refName}</span>

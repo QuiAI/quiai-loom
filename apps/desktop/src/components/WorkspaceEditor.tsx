@@ -1,3 +1,4 @@
+import { useAppStore } from '@/stores/useAppStore';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type { DirectoryWorkspace, DirectoryWorkspaceEdit } from '@quiai/loom-protocol';
@@ -55,6 +56,12 @@ export function WorkspaceEditor() {
         if (added > 0) toast.success(`已添加 ${added} 个目录`);
       }
       setGroups(result);
+      const store = useAppStore.getState();
+      for (const [id, selected] of Object.entries(store.workspaces)) {
+        if (selected && !result.some(g => g.name === selected.name && JSON.stringify(g.folders) === JSON.stringify(selected.folders))) {
+          void store.selectWorkspace(id);
+        }
+      }
       setQuery('');
       focusGroup(edit.op === 'rename' ? edit.next.trim() : edit.op === 'delete' ? '' : edit.name.trim());
     } catch (err) {

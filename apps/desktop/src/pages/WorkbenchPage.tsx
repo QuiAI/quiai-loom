@@ -1,3 +1,4 @@
+import { useWorkspaces } from '@/stores/useWorkspaces';
 import { pluginDirectory } from '@/lib/pluginDirectories';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -24,7 +25,8 @@ import { useAppStore } from '@/stores/useAppStore';
 export function WorkbenchPage() {
   const { todos, plugins, directories, refreshTodos, refreshPlugins } = useAppStore();
   const [composeOpen, setComposeOpen] = useState(false);
-  const roots = useMemo(() => [...new Set(Object.values(directories).filter(Boolean))], [directories]);
+  const { groups } = useWorkspaces(true, true);
+  const roots = useMemo(() => [...new Set(groups.flatMap(group => group.service ? [...group.folders, group.service] : group.folders))], [groups]);
   const [events, setEvents] = useState<TelemetryEventItem[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -41,8 +43,8 @@ export function WorkbenchPage() {
         monitorBridge.dbQueryTelemetryHistory(root, 500),
       ]));
       const byId = new Map<string, TelemetryEventItem>();
-      for (const batch of batches) {
-        if (batch.status === 'fulfilled') for (const event of batch.value) if (event.id) byId.set(event.id, event);
+      for (const [index,batch] of batches.entries()) {
+        if (batch.status === 'fulfilled') for (const event of batch.value) if (event.id) byId.set(Math.floor(index/2) + ':' + event.id, event);
       }
       const merged = Array.from(byId.values()).sort(
         (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0),

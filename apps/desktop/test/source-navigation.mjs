@@ -17,7 +17,13 @@ after(async () => {
 
 const apple = '/tmp/Apple';
 const pear = '/tmp/Pear';
-const groups = [{ name: '水果', folders: [apple, pear] }, { name: '梨', folders: [pear] }];
+const fruitRoot = '/tmp/source-workspaces/fruit';
+const pearRoot = '/tmp/source-workspaces/pear';
+const groups = [{ name: '水果', folders: [apple, pear, '/tmp/Unused'] }, { name: '梨', folders: [pear] }];
+const spaces = {
+  水果: { root: fruitRoot, legacyRoots: [apple, pear] },
+  梨: { root: pearRoot, legacyRoots: [pear] },
+};
 const kinds = ['feishu-table', 'lanhu', 'api-doc', 'mastergo', 'scenario', 'custom'];
 const ok = result => JSON.stringify({ ok: true, result });
 
@@ -46,10 +52,12 @@ async function desktop(t, invoke, { userAgent, workspaces = groups } = {}) {
       case 'db_set_setting': settings[args.key] = args.value; return;
       case 'manage_operation_history': {
         const request = JSON.parse(args.request);
-        if (request.action === 'directory-workspaces' && !request.edit) return JSON.stringify(workspaces);
+        if (['directory-workspaces','monitored-workspaces'].includes(request.action) && !request.edit) return JSON.stringify(workspaces);
+        if (request.action === 'source-workspace') return JSON.stringify(spaces[request.workspace.name]);
         break;
       }
-      case 'validate_workspace_directory': return JSON.stringify({ path: args.path });
+      case 'query_telemetry': return ok({ totalCalls: 0, recentEvents: [] });
+      case 'db_query_telemetry_history': return '[]';
       case 'query_daemon_health': return ok({ pid: 1, projectHash: 'fixture' });
       case 'query_todos': return ok({ todos: [] });
       case 'plugin_list': return [
@@ -77,24 +85,35 @@ async function desktop(t, invoke, { userAgent, workspaces = groups } = {}) {
   const link = name => nav.getByRole('link', { name, exact: true });
   const button = name => page.getByRole('button', { name, exact: true });
   const text = name => page.getByText(name, { exact: true });
-  const pick = async (name, group = '水果') => {
-    await button('选择工作区').click();
-    await page.getByRole('group', { name: group, exact: true }).getByRole('menuitem', { name, exact: true }).click();
+  const pick = async name => {
+    const picker = button('选择工作区');
+    await picker.click();
+    await page.getByRole('menuitem', { name, exact: true }).click();
+    await picker.getByText(name, { exact: true }).waitFor();
+    assert.equal(await picker.innerText(), name);
   };
   await page.getByRole('heading', { name: '工作台', exact: true }).waitFor();
   await page.getByRole('link', { name: '工作区 ' + workspaces.length, exact: true }).waitFor();
   return { page, nav, link, button, text, pick, settings, calls };
 }
 
-function repositories() {
-  return Object.fromEntries([apple, pear].map(root => [root, kinds.map(kind => ({
+function sourceFixtures() {
+  const legacy = id => kinds.map(kind => ({
     kind, alias: kind, label: kind, releaseVersion: 'v1',
-    url: kind === 'feishu-table' ? 'https://demo.feishu.cn/base' + root : 'https://example.invalid' + root + '/' + kind,
-  }))]));
+    url: kind === 'feishu-table' ? 'https://demo.feishu.cn/base/' + id : 'https://example.invalid/' + id + '/' + kind,
+  }));
+  return { [fruitRoot]: [], [pearRoot]: [], [apple]: legacy('one'), [pear]: legacy('two') };
 }
 
-test('source categories keep equal aliases distinct and scope reads, login and edits to their owner', async t => {
-  const sources = repositories();
+async function assertNoRepositories(page) {
+  const main = page.locator('main');
+  assert.doesNotMatch(await main.innerText(), /仓库|选择目录|选择保存|当前项目|Apple|Pear|Unused|source-workspaces|\/tmp\//);
+  assert.equal(await main.locator('[title*="/tmp/"], [aria-label*="/tmp/"], [value*="/tmp/"]').count(), 0);
+  assert.equal(await page.getByLabel('资料源保存仓库').count(), 0);
+}
+
+test('source scopes isolate global links, keep legacy owners and save directly to the workspace', async t => {
+  const sources = sourceFixtures();
   const original = structuredClone(sources);
   const entries = [];
   const writes = [];
@@ -108,7 +127,8 @@ test('source categories keep equal aliases distinct and scope reads, login and e
         break;
       case 'pull_workspace_source': {
         const item = sources[projectRoot]?.find(source => source.alias === alias);
-        if (item) return ok({ compactText: projectRoot + ' / ' + item.label });
+        if (item) return ok({ compactText: item.url.includes('/one/') ? '第一份正文'
+          : item.url.includes('/two/') ? '第二份正文' : '新资料正文' });
         break;
       }
       case 'save_workspace_source': {
@@ -140,7 +160,7 @@ test('source categories keep equal aliases distinct and scope reads, login and e
   assert.deepEqual(await nav.locator('#library-pages').getByRole('link').allTextContents(), ['接口文档', 'MasterGo', '其他']);
   const picker = name => page.getByRole('combobox', { name: '选择' + name + '资料源', exact: true });
   const options = page.getByRole('listbox').getByRole('option');
-  const selectGroup = () => pick('选择整个工作区 水果');
+  const scope = button('选择工作区');
   const categories = [
     ['飞书', ['feishu-table']], ['蓝湖', ['lanhu']], ['MasterGo', ['mastergo']],
     ['其他', ['scenario', 'custom']], ['接口文档', ['api-doc']],
@@ -149,38 +169,48 @@ test('source categories keep equal aliases distinct and scope reads, login and e
     await link(name).click();
     const combo = picker(name);
     await combo.getByText('暂无资料源…').waitFor();
+    assert.equal(await scope.innerText(), '全局资料');
     assert.equal(await button('重置').count(), 0);
     assert.equal(await page.getByRole('heading', { name: '飞书连接与多维表格' }).count(), name === '飞书' ? 1 : 0);
     const start = calls.length;
-    await selectGroup();
-    await button('选择工作区').getByText('水果 · 全部 2 个目录').waitFor();
-    const expected = ['Apple', 'Pear'].flatMap(owner => category.map(kind => owner + ' · ' + kind));
+    await scope.click();
+    const menu = page.getByRole('menu');
+    await menu.getByRole('menuitem', { name: '水果', exact: true }).waitFor();
+    assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['全局资料', '水果', '梨']);
+    await menu.getByRole('menuitem', { name: '水果', exact: true }).click();
+    const expected = [1, 2].flatMap(n => category.map(kind => kind + '（' + n + '）'));
     await combo.getByText(expected[0], { exact: true }).waitFor();
-    assert.deepEqual(calls.slice(start).filter(([cmd]) => cmd === 'query_sources').map(([, args]) => args.projectRoot), [apple, pear]);
+    assert.equal(await scope.innerText(), '水果');
+    const requests = calls.slice(start);
+    assert.deepEqual(requests.filter(([cmd]) => cmd === 'manage_operation_history')
+      .map(([, args]) => JSON.parse(args.request)).filter(req => req.action === 'source-workspace'),
+      [{ action: 'source-workspace', workspace: groups[0] }]);
+    assert.deepEqual(requests.filter(([cmd]) => cmd === 'query_sources').map(([, args]) => args.projectRoot), [fruitRoot, apple, pear]);
     await combo.click();
     await options.first().waitFor();
     assert.deepEqual(await options.allTextContents(), expected);
     await page.keyboard.press('Escape');
     await combo.and(page.locator(':focus')).waitFor();
     await button('添加').click();
-    const target = page.getByLabel('资料源保存仓库');
-    assert.equal(await target.inputValue(), '');
-    assert.equal(await button('保存').isDisabled(), true);
-    assert.deepEqual(await target.locator('option').allTextContents(), ['选择保存仓库', 'Apple', 'Pear']);
+    await page.getByPlaceholder('别名（可选）').waitFor();
+    await assertNoRepositories(page);
+    assert.equal(await button('保存').isEnabled(), true);
     await button('取消').click();
-    await target.waitFor({ state: 'detached' });
+    await page.getByPlaceholder('别名（可选）').waitFor({ state: 'detached' });
   }
   assert.deepEqual(writes, []);
   const combo = picker('接口文档');
+  await text('水果 · 站点登录').waitFor();
+  await text('第一份正文').waitFor();
   await button('更多操作').click();
   await button('管理资料源 (2)').click();
-  const results = page.locator('div.grid').filter({ has: text('Pear · api-doc') });
-  assert.deepEqual(await results.locator('span').allTextContents(), ['Apple · api-doc', 'Pear · api-doc']);
-  await page.getByPlaceholder('筛选资料源…').fill('Pear');
-  assert.deepEqual(await results.locator('span').allTextContents(), ['Pear · api-doc']);
-  await results.getByText('Pear · api-doc').click();
-  await combo.getByText('Pear · api-doc').waitFor();
-  await text(pear + ' / api-doc').waitFor();
+  const results = page.locator('div.grid').filter({ has: text('api-doc（2）') });
+  assert.deepEqual(await results.locator('span').allTextContents(), ['api-doc（1）', 'api-doc（2）']);
+  await page.getByPlaceholder('筛选资料源…').fill('（2）');
+  assert.deepEqual(await results.locator('span').allTextContents(), ['api-doc（2）']);
+  await results.getByText('api-doc（2）').click();
+  await combo.getByText('api-doc（2）').waitFor();
+  await text('第二份正文').waitFor();
   await text('已保存本机登录').waitFor();
   const loginChecks = calls.filter(([cmd]) => cmd === 'workspace_document_login').length;
   await button('检查状态').click();
@@ -192,79 +222,139 @@ test('source categories keep equal aliases distinct and scope reads, login and e
     await button('移除当前资料源').click();
     await page.getByRole('dialog', { name: '确认移除资料源' }).getByText(label, { exact: false }).waitFor();
   };
-  await remove('Pear · api-doc');
+  await remove('api-doc（2）');
   await button('取消').click();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
   assert.deepEqual(writes, []);
-  await remove('Pear · api-doc');
+  await remove('api-doc（2）');
   await button('确认移除').click();
-  await combo.getByText('Apple · api-doc').waitFor();
+  await combo.getByText('api-doc', { exact: true }).waitFor();
+  await text('第一份正文').waitFor();
   await text('未保存登录').waitFor();
   assert.deepEqual(writes, [['remove_workspace_source', pear, 'api-doc']]);
   assert.deepEqual(sources[apple], original[apple]);
 
-  // Replace the removed source with the same alias as Apple's, explicitly targeting Pear.
+  // A legacy alias doesn't reserve the same alias in the new registry.
   const fill = async label => {
     await button('添加').click();
     await page.getByPlaceholder(/显示名称/).fill(label);
     await page.getByPlaceholder('别名（可选）').fill('api-doc');
     await page.getByPlaceholder('粘贴接口文档链接…').fill('https://example.invalid/openapi');
+    await assertNoRepositories(page);
   };
   await fill('新增接口');
-  const target = page.getByLabel('资料源保存仓库');
-  await target.selectOption(apple);
   await button('保存').click();
-  await text('已有同名资料源，请更换别名。').waitFor();
-  assert.equal(writes.length, 1);
-  await target.selectOption(pear);
-  await button('保存').click();
-  await combo.getByText('Pear · 新增接口').waitFor();
+  await combo.getByText('新增接口', { exact: true }).waitFor();
   const source = { alias: 'api-doc', label: '新增接口', url: 'https://example.invalid/openapi',
     kind: 'api-doc', pluginId: 'builtin-document', releaseVersion: 'unassigned' };
-  assert.deepEqual(writes[1], ['save_workspace_source', pear, { ...source, caller: 'desktop' }]);
+  assert.deepEqual(writes[1], ['save_workspace_source', fruitRoot, { ...source, caller: 'desktop' }]);
   assert.deepEqual(sources[apple], original[apple]);
-  assert.deepEqual(sources[pear], [...original[pear].filter(item => item.alias !== 'api-doc'), { ...source, caller: 'desktop' }]);
-  await text(pear + ' / 新增接口').waitFor();
+  assert.deepEqual(sources[pear], original[pear].filter(item => item.alias !== 'api-doc'));
+  await text('新资料正文').waitFor();
+  await fill('重复接口');
+  await button('保存').click();
+  await text('已有同名资料源，请更换别名。').waitFor();
+  assert.equal(writes.length, 2);
+  await button('取消').click();
   const refreshStart = calls.length;
   await button('刷新资料源').click();
-  assert.deepEqual(calls.slice(refreshStart).filter(([cmd]) => cmd === 'query_sources').map(([, args]) => args.projectRoot), [apple, pear]);
-  await text(pear + ' / 新增接口').waitFor();
-  await pick(apple);
-  await combo.getByText('api-doc', { exact: true }).waitFor();
-  await text(apple + ' / api-doc').waitFor();
-  await pick('选择整个工作区 梨', '梨');
-  await combo.getByText('Pear · 新增接口').waitFor();
-  await combo.click();
-  await options.first().waitFor();
-  assert.deepEqual(await options.allTextContents(), ['Pear · 新增接口']);
-  await page.keyboard.press('Escape');
-  await button('重置').click();
+  assert.deepEqual(calls.slice(refreshStart).filter(([cmd]) => cmd === 'query_sources').map(([, args]) => args.projectRoot),
+    [fruitRoot, apple, pear]);
+  await text('新资料正文').waitFor();
+  await pick('梨');
+  await text('暂无资料源，可点击「添加」登记链接。').waitFor();
+  await pick('全局资料');
   await text('暂无资料源，可点击「添加」登记链接。').waitFor();
   assert.deepEqual(settings, {});
   await fill('共享接口');
-  await text('接口文档 · 全局').waitFor();
   await button('保存').click();
   await combo.getByText('共享接口 (全局)').waitFor();
   await text('全局正文').waitFor();
   assert.deepEqual(writes[2], { action: 'save', entry: { source: { ...source, label: '共享接口' },
     global: true, projects: [], groups: [], agentProjects: [], agentGroups: [] } });
-  await selectGroup();
-  await combo.getByText('Apple · api-doc').waitFor();
+  await pick('水果');
+  await combo.getByText('新增接口').waitFor();
   await combo.click();
   await options.first().waitFor();
-  assert.deepEqual(await options.allTextContents(), ['Apple · api-doc', 'Pear · 新增接口', '共享接口 (全局)']);
-  await options.getByText('共享接口 (全局)').click();
+  assert.deepEqual(await options.allTextContents(), ['新增接口', 'api-doc']);
+  await page.keyboard.press('Escape');
+  await pick('全局资料');
   await text('全局资料库 · 站点登录').waitFor();
   await text('全局正文').waitFor();
   await remove('共享接口');
   await button('确认移除').click();
-  await combo.getByText('Apple · api-doc').waitFor();
+  await text('暂无资料源，可点击「添加」登记链接。').waitFor();
   assert.deepEqual(writes.slice(3), [{ action: 'remove', id: 'shared', revision: 7, confirmed: true }]);
   assert.deepEqual(settings, {});
 });
 
-test('Feishu links use the selected repository and task details survive closing the comment dialog', async t => {
-  const sources = repositories();
+test('unresolved and failed scopes never reuse a draft or fall back to global writes', async t => {
+  let resolveFirst;
+  const pending = new Promise(resolve => { resolveFirst = resolve; });
+  let attempt = 0;
+  const { page, link, button, pick, text, calls } = await desktop(t, (cmd, args) => {
+    if (cmd === 'manage_operation_history') {
+      const request = JSON.parse(args.request);
+      if (request.action !== 'source-workspace') return;
+      if (request.workspace.name === '水果') return pending;
+      attempt++;
+      if (attempt === 1) throw new Error('Cannot open ' + pearRoot);
+      if (attempt === 2) return JSON.stringify({ root: ' ', legacyRoots: [pear] });
+      return JSON.stringify(spaces.梨);
+    }
+    if (cmd === 'query_sources') {
+      if (args.projectRoot === pearRoot && attempt === 3) throw new Error('Cannot read ' + pearRoot);
+      return ok({ sources: [] });
+    }
+    if (cmd === 'save_workspace_source') {
+      return JSON.stringify({ ok: false, incomplete: true, error: { message: '保存失败 ' + args.projectRoot } });
+    }
+  });
+  await link('接口文档').click();
+  await text('暂无资料源，可点击「添加」登记链接。').waitFor();
+  await button('添加').click();
+  const url = page.getByPlaceholder('粘贴接口文档链接…');
+  await url.fill('https://example.invalid/unsaved');
+  await pick('水果');
+  await text('正在打开工作区资料…').waitFor();
+  assert.equal(await button('保存').count(), 0);
+  assert.equal(await button('添加').count(), 0);
+  await pick('梨');
+  const unavailable = text('无法打开工作区资料，请重试或重新选择工作区。');
+  await unavailable.waitFor();
+  await assertNoRepositories(page);
+  assert.equal(await button('添加').count(), 0);
+  await button('重试').click();
+  await unavailable.waitFor();
+  assert.equal(attempt, 2);
+  assert.equal(await button('添加').count(), 0);
+  assert.equal(calls.some(([cmd]) => cmd === 'query_sources'), false);
+  await button('重试').click();
+  await text('无法读取工作区资料，请刷新后再添加链接。').waitFor();
+  await button('添加').click();
+  assert.equal(await url.inputValue(), '');
+  assert.equal(await button('保存').isDisabled(), true);
+  await assertNoRepositories(page);
+  resolveFirst(JSON.stringify(spaces.水果));
+  await pick('全局资料');
+  await text('暂无资料源，可点击「添加」登记链接。').waitFor();
+  await pick('梨');
+  await text('暂无资料源，可点击「添加」登记链接。').waitFor();
+  await button('添加').click();
+  await url.fill('https://example.invalid/only-workspace');
+  await button('保存').click();
+  await page.getByText(/^保存失败 /).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /\/tmp\/|source-workspaces/);
+  assert.equal(await url.inputValue(), 'https://example.invalid/only-workspace');
+  assert.deepEqual(calls.filter(([cmd]) => cmd === 'query_sources').map(([, args]) => args.projectRoot),
+    [pearRoot, pear, pearRoot, pear]);
+  assert.deepEqual(calls.filter(([cmd]) => cmd === 'save_workspace_source').map(([, args]) => args.projectRoot), [pearRoot]);
+  assert.deepEqual(calls.filter(([cmd]) => cmd === 'global_sources').map(([, args]) => JSON.parse(args.requestJson).action),
+    ['list', 'list']);
+});
+
+test('Feishu links keep their original owner and task details survive closing the comment dialog', async t => {
+  const sources = sourceFixtures();
   let authMode;
   const { page, link, button, text, pick, calls, settings } = await desktop(t, (cmd, args) => {
     if (cmd === 'query_sources') return ok({ sources: sources[args.projectRoot] });
@@ -284,7 +374,7 @@ test('Feishu links use the selected repository and task details survive closing 
     }
   });
   await link('飞书').click();
-  await pick('选择整个工作区 水果');
+  await pick('水果');
   await button('飞书 CLI 扫码授权').waitFor();
   assert.equal(await button('刷新任务').count(), 0);
   assert.equal(calls.some(([cmd]) => cmd === 'feishu_tasks_read'), false);
@@ -293,12 +383,12 @@ test('Feishu links use the selected repository and task details survive closing 
   await text('已连接').waitFor();
   const combo = page.getByRole('combobox', { name: '选择飞书资料源' });
   await combo.click();
-  await page.getByRole('option', { name: 'Pear · feishu-table', exact: true }).click();
+  await page.getByRole('option', { name: 'feishu-table（2）', exact: true }).click();
   await button('打开链接').click();
   await text('梨项目进度').waitFor();
-  await text('当前链接所属仓库 · Pear').waitFor();
+  await assertNoRepositories(page);
   assert.deepEqual(calls.filter(([cmd]) => cmd === 'feishu_table').map(([, args]) => [args.action, args.projectRoot, args.url]),
-    [['list', pear, 'https://demo.feishu.cn/base/tmp/Pear']]);
+    [['list', pear, 'https://demo.feishu.cn/base/two']]);
   const title = text('任务弹窗测试');
   await text('详情正文').waitFor();
   await title.click();
@@ -314,7 +404,7 @@ test('Feishu links use the selected repository and task details survive closing 
     await close();
     await popup.waitFor({ state: 'hidden' });
     await text('查看评论').waitFor();
-    await combo.getByText('Pear · feishu-table').waitFor();
+    await combo.getByText('feishu-table（2）').waitFor();
   }
   assert.equal(calls.some(([cmd]) => cmd === 'feishu_tasks_comment'), false);
   authMode = 'web';
@@ -410,7 +500,7 @@ test('global todos, command palette, workspace settings and theme stay independe
   await tab('工作区').click();
   await page.waitForURL(origin + '/#/settings?tab=workspaces');
   await page.getByTitle('水果', { exact: true }).click();
-  await text('已添加目录 · 2').waitFor();
+  await text('已添加目录 · 3').waitFor();
   await link('工作台').click();
   await page.getByRole('heading', { name: '待办清单' }).waitFor();
   await button('完成待办 任务1').waitFor();
@@ -425,8 +515,8 @@ test('fresh desktop has no implicit workspace or preset and cancelling the role 
   assert.equal(await wizard.count(), 0);
   await link('接口文档').click();
   await button('选择工作区').click();
-  await page.getByText('请在「设置 → 工作区」添加目录。').waitFor();
-  assert.equal(await page.getByRole('menuitem').count(), 0);
+  await page.getByRole('link', { name: '前往设置添加工作区' }).waitFor();
+  assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['全局资料']);
   await page.keyboard.press('Escape');
   await link('插件').click();
   await button('角色向导').click();
@@ -476,8 +566,7 @@ for (const platform of ['Windows NT 10.0', 'Macintosh; Intel Mac OS X 10_15_7', 
       await text(name).waitFor();
     }
     assert.equal(await button('断开').count(), 6);
-    await pick(pear);
-    await page.getByTitle(pear, { exact: true }).waitFor();
+    await pick('梨');
     const codex = text('Codex CLI').locator('../..');
     await codex.getByRole('button', { name: '断开' }).click();
     await button('取消').click();

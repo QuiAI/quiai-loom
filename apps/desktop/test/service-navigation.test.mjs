@@ -39,6 +39,12 @@ test('exclusive graph engines, independent services, scoped library and live-onl
     window.activity = next => { calls = next; revision++; wake?.(); };
     const ok = result => JSON.stringify({ ok: true, result });
     window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, args) => {
+      if (cmd === 'manage_operation_history') {
+        const request=JSON.parse(args.request);
+        if(request.action==='source-workspace') return JSON.stringify({root:'/tmp/docs',legacyRoots:[]});
+        if(request.action==='workspace-graph') return JSON.stringify({repositories:[],relations:[],issues:[]});
+        return JSON.stringify([{name:'测试',folders:['/tmp/graph']}]);
+      }
       if (cmd === 'db_get_all_settings') return JSON.stringify({ ...directories, ...JSON.parse(localStorage.getItem('settings') || '{}') });
       if (cmd === 'db_set_setting') {
         const settings = JSON.parse(localStorage.getItem('settings') || '{}');
@@ -170,11 +176,21 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   await button('资料').click();
   await list.waitFor({ state: 'hidden' });
   await link('飞书').click();
+  async function pick() {
+    await button('选择工作区').click();
+    await page.getByRole('menuitem',{name:'测试'}).click();
+  }
+  async function advanced() {
+    await pick();
+    await page.getByText('高级工具 · 图谱引擎和索引').click();
+  }
   const sourcePicker = name => page.getByRole('combobox', { name: '选择' + name + '资料源', exact: true });
+  await pick();
   await sourcePicker('飞书').getByText('local-feishu-table', { exact: true }).waitFor();
   await button('取消固定飞书').click();
   await link('飞书').waitFor({ state: 'detached' });
   await page.reload();
+  await pick();
   await sourcePicker('飞书').getByText('local-feishu-table', { exact: true }).waitFor();
   assert.equal(await link('飞书').count(), 0);
   await link('蓝湖').click();
@@ -183,13 +199,14 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   await link('飞书').waitFor();
   await list.waitFor();
   for (const [name, root, kinds] of [
-    ['蓝湖', '/tmp/lanhu', ['local-lanhu', 'lanhuapp.com (全局)']],
-    ['飞书', '/tmp/feishu', ['local-feishu-table', 'feishu.cn (全局)']],
+    ['蓝湖', '/tmp/docs', ['local-lanhu']],
+    ['飞书', '/tmp/docs', ['local-feishu-table']],
     ['接口文档', '/tmp/docs', ['local-api-doc']],
     ['其他', '/tmp/docs', ['local-scenario', 'local-custom']],
-    ['MasterGo', '/tmp/docs', ['local-mastergo', 'mastergo.com (全局)']],
+    ['MasterGo', '/tmp/docs', ['local-mastergo']],
   ]) {
     await link(name).click();
+    await pick();
     const combo = sourcePicker(name);
     await combo.getByText(kinds[0], { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.sourceRoot), root);
@@ -257,6 +274,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   await search.fill('');
   assert.equal(await marketCard('graphify').count(), 0);
   await graphCard.click();
+  await advanced();
   const engine = name => page.getByRole('radio', { name, exact: true });
   const selected = name => page.getByRole('radio', { name, exact: true, checked: true }).waitFor();
   await selected('CodeGraph CLI');
@@ -289,7 +307,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   await page.evaluate(() => window.completeInstall());
   await page.getByText('运行环境已就绪').waitFor();
   await button('查看关键节点').click();
-  await page.getByText('当前项目目录还没有图谱，请先构建图谱。').waitFor();
+  await page.getByText('当前工作区还没有图谱，请先构建图谱。').waitFor();
   await button('构建 / 更新图谱').click();
   await page.getByText(/4 个节点 · 5 条关系/).waitFor();
   await button('查看关键节点').click();
@@ -297,6 +315,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   assert.equal(await button('全量建图').count(), 0);
   await page.goto(base + '/tools/graphify');
   await page.reload();
+  await advanced();
   await selected('Graphify');
   await page.evaluate(() => { window.noGit = true; });
   await engine('CodeGraph CLI').click();
@@ -319,6 +338,7 @@ test('exclusive graph engines, independent services, scoped library and live-onl
   });
   await page.reload();
   await graphCard.getByText('待选择').click();
+  await advanced();
   await page.getByText(/旧配置同时启用了两个引擎/).waitFor();
   await engine('Graphify').click();
   await selected('Graphify');

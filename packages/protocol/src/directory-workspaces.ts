@@ -26,6 +26,7 @@ export interface WorkspaceRelation {
 
 export interface WorkspaceGraph {
   repositories: { root: string; name: string; files: number }[];
+  files?: Pick<GraphLocation, 'repo' | 'file'>[];
   relations: WorkspaceRelation[];
   issues: string[];
   incomplete: boolean;

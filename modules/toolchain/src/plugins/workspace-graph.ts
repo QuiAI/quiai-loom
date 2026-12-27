@@ -47,9 +47,9 @@ function entry(value: unknown): string | undefined {
   }
 }
 
-export function analyzeWorkspace(group: DirectoryWorkspace, search = ''): WorkspaceGraph {
+export function analyzeWorkspace(group: DirectoryWorkspace, search = '', overview = false): WorkspaceGraph {
   const roots = group.folders.map(dir => fs.realpathSync(dir));
-  if (roots.length < 2 || new Set(roots).size !== roots.length) throw new Error('跨仓分析至少需要两个不同的仓库目录。');
+  if (roots.length < (overview ? 1 : 2) || new Set(roots).size !== roots.length) throw new Error(overview ? '请选择包含有效目录的工作区。' : '跨仓分析至少需要两个不同的仓库目录。');
   const repositories = roots.map(root => ({ root, name: path.basename(root) || root, files: 0 }));
   const files = new Map<string, Source>();
   const packages = new Map<string, Package[]>();
@@ -152,12 +152,18 @@ export function analyzeWorkspace(group: DirectoryWorkspace, search = ''): Worksp
   }
 
   const relations: WorkspaceRelation[] = [];
+  const internal: WorkspaceRelation[] = [];
   function location(file: string, line: number, symbol?: string): GraphLocation {
     const source = files.get(file)!;
     return { repo: source.repo, file: source.file, line, symbol };
   }
   function add(kind: WorkspaceRelation['kind'], from: GraphLocation, to: GraphLocation, specifier?: string) {
-    if (from.repo === to.repo) return;
+    if (from.repo === to.repo) {
+      if (!overview || (from.file === to.file && kind !== 'call')) return;
+      if (internal.length < 15000) internal.push({ kind, from, to, specifier });
+      else issues.add('内部关系超过 15000 条，已保留前 15000 条及全部跨仓关系。');
+      return;
+    }
     if (relations.length >= 50000) throw new Error('跨仓关系超过 5 万条，请缩小分析范围。');
     relations.push({ kind, from, to, specifier });
   }
@@ -222,7 +228,7 @@ export function analyzeWorkspace(group: DirectoryWorkspace, search = ''): Worksp
         const target = resolve(key, spec.text);
         if (target) add(ts.isExportDeclaration(node) ? 'export' : 'import', location(key, lineAt(file, node), caller),
           location(target, 1), spec.text);
-      } else if (crossImports.has(key) && (ts.isCallExpression(node) || ts.isNewExpression(node))) {
+      } else if ((overview || crossImports.has(key)) && (ts.isCallExpression(node) || ts.isNewExpression(node))) {
         const expr = node.expression;
         let symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(expr) ? expr.name : expr);
         if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
@@ -230,7 +236,7 @@ export function analyzeWorkspace(group: DirectoryWorkspace, search = ''): Worksp
         if (declaration && symbol) {
           const target = declaration.getSourceFile();
           const targetKey = path.normalize(target.fileName);
-          if (files.has(targetKey) && files.get(targetKey)!.repo !== files.get(key)!.repo) {
+          if (files.has(targetKey) && (overview || files.get(targetKey)!.repo !== files.get(key)!.repo)) {
             const name = symbol.name === 'default' ? expr.getText(file) : symbol.name;
             add('call', location(key, lineAt(file, node), caller), location(targetKey, lineAt(target, declaration), name), expr.getText(file));
           }
@@ -240,9 +246,12 @@ export function analyzeWorkspace(group: DirectoryWorkspace, search = ''): Worksp
     }
     visit(file);
   }
+  const inventory = overview ? [...files.values()].filter(source => !source.file.endsWith('.json'))
+    .map(({ repo, file }) => ({ repo, file })) : undefined;
+  if (overview) relations.push(...internal);
   const needle = search.trim().toLowerCase();
   const filtered = !needle ? relations : relations.filter(({ from, to, specifier }) =>
     [from.symbol, to.symbol, from.file, to.file, specifier, repositories[from.repo].name, repositories[to.repo].name]
       .some(value => value?.toLowerCase().includes(needle)));
-  return { repositories, relations: filtered, issues: [...issues].sort(), incomplete: !!issues.size };
+  return { repositories, ...(overview && { files: inventory }), relations: filtered, issues: [...issues].sort(), incomplete: !!issues.size };
 }

@@ -1,3 +1,4 @@
+import type { DirectoryWorkspace } from '@quiai/loom-protocol';
 import { useCallback, useEffect, useState } from 'react';
 import { Download, FolderOpen, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -32,7 +33,7 @@ const STATUS_TONE: Record<string, 'success' | 'danger' | 'warning' | 'neutral'> 
   interrupted: 'warning',
 };
 
-export function HistoryPage({ projectRoot }: { projectRoot: string }) {
+export function HistoryPage({ workspace }: { workspace?: DirectoryWorkspace }) {
   const { plugins } = useAppStore();
   const [search, setSearch] = useState('');
   const [pluginFilter, setPluginFilter] = useState('all');
@@ -59,7 +60,7 @@ export function HistoryPage({ projectRoot }: { projectRoot: string }) {
       try {
         const res = await historyBridge.request<HistoryListResult>({
           action: 'list',
-          project: projectRoot,
+          workspace,
           pluginId: pluginFilter === 'all' ? undefined : pluginFilter,
           status: statusFilter === 'all' ? '' : statusFilter,
           search: search.trim(),
@@ -77,13 +78,13 @@ export function HistoryPage({ projectRoot }: { projectRoot: string }) {
         setLoading(false);
       }
     },
-    [page, pluginFilter, search, statusFilter, projectRoot],
+    [page, pluginFilter, search, statusFilter, workspace],
   );
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(0), 160);
     return () => window.clearTimeout(timer);
-  }, [search, pluginFilter, statusFilter, projectRoot]);
+  }, [search, pluginFilter, statusFilter, workspace]);
 
   const handleRequestRestore = async (row: OperationEntry) => {
     setActing(true);
@@ -144,7 +145,7 @@ export function HistoryPage({ projectRoot }: { projectRoot: string }) {
     try {
       const res = await historyBridge.request<{ path: string; count: number }>({
         action: 'export-file',
-        project: projectRoot,
+        workspace,
         pluginId: pluginFilter === 'all' ? undefined : pluginFilter,
         status: statusFilter === 'all' ? '' : statusFilter,
         search: search.trim(),
@@ -232,7 +233,7 @@ export function HistoryPage({ projectRoot }: { projectRoot: string }) {
             {pendingRestore.preview.kind === 'feishu' ? '确认恢复飞书原表？' : '确认回滚到此次操作之前？'}
           </div>
           <p className="text-xs text-[var(--fg-muted)]">
-            {pendingRestore.row.action} · 涉及 {pendingRestore.preview.targets.slice(0, 4).join('、')}
+            {pendingRestore.row.action} · 涉及 {pendingRestore.preview.targets.slice(0, 4).map(t=>t.split(/[\\/]/).pop()).join('、')}
             {pendingRestore.preview.description ? `。${pendingRestore.preview.description}` : ''}
             {pendingRestore.preview.conflicts > 0
               ? `（注意：其中 ${pendingRestore.preview.conflicts} 项已有后续修改，回滚将覆盖它们。）`
@@ -267,7 +268,7 @@ export function HistoryPage({ projectRoot }: { projectRoot: string }) {
                   </span>
                 </div>
                 <div className="truncate text-xs text-[var(--fg-muted)]">
-                  对象：{row.target || '—'} · 发起方：{row.caller || 'desktop'}
+                  对象：{row.target?.split(/[\\/]/).pop() || '—'} · 发起方：{row.caller || 'desktop'}
                   {row.reason ? ` · ${row.reason}` : ''}
                 </div>
               </div>

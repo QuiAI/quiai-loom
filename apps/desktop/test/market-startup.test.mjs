@@ -25,19 +25,19 @@ test('startup checks only enabled plugins and the market installs and rechecks w
       const { id, projectRoot: root } = args || {};
       if (cmd === 'db_get_all_settings') return Object.fromEntries(
         ids.filter(id => id !== 'sentry-observability').map(id => ['pluginDirectory.' + id, '/tmp/0']));
-      if (cmd === 'validate_workspace_directory') return { path: args.path };
+      if (cmd === 'manage_operation_history') return JSON.stringify([{name:'乙',folders:['/tmp/1']}]);
       if (cmd === 'db_set_setting') window.saved = args;
       if (cmd === 'read_workspaces_registry') return JSON.stringify(['甲', '乙'].map((name, i) =>
         ({ id: String(i), name, path: '/tmp/' + i })));
       if (cmd === 'query_daemon_health') return ok({ pid: 1 });
       if (cmd === 'plugin_list') return { ok: true, result: ids.map(id => ({ manifest: { id, name: id },
-        enabled: root === '' ? id === 'sentry-observability' : root === '/tmp/1' ? ['context7', 'web-electron-verify'].includes(id)
-          : !['codegraph', 'sentry-observability'].includes(id) })) };
+        enabled: root === '/tmp/1' ? ['context7', 'web-electron-verify'].includes(id)
+          : id !== 'codegraph' })) };
       if (cmd === 'plugin_doctor') {
         window.doctors.push([root, id]);
         const issue = (key, detail = key) => ({ key, status: 'fail', label: key, detail });
         const fail = (...checks) => ({ ok: false, code: 'PLUGIN_DOCTOR_FAILED', doctor: { id, checks, status: 'fail' } });
-        if (root === '/tmp/0' && id === 'web-electron-verify') {
+        if (root === '' && id === 'web-electron-verify') {
           await new Promise(resolve => { window.finishOldScan = resolve; });
           return fail(issue('backend'));
         }
@@ -48,7 +48,7 @@ test('startup checks only enabled plugins and the market installs and rechecks w
           return installed.has(id) ? fail(issue('credentials', '请扫码登录')) : fail(issue('lark-cli'));
         }
         if (id === 'graphify') return fail(issue('python'), issue('graphify'));
-        if (root === '/tmp/0' && id !== 'flutter-dart' && !installed.has(id)) return fail(issue(id === 'context7' ? 'mcp' : 'qpilot-binary'));
+        if (root === '' && id !== 'flutter-dart' && !installed.has(id)) return fail(issue(id === 'context7' ? 'mcp' : 'qpilot-binary'));
         return { ok: true, result: { id, status: 'pass', checks: [{ key: 'ok', status: 'pass' }] } };
       }
       if (cmd === 'plugin_resources' && args.action === 'install') {
@@ -107,10 +107,10 @@ test('startup checks only enabled plugins and the market installs and rechecks w
   assert.equal(await page.evaluate(() => window.doctors.length), 12);
   // Only the edited plugin changes roots. Its old scan must not publish a late failure.
   await page.goto(base + '/tools/web-electron-verify');
-  await page.getByLabel('插件目录', { exact: true }).fill('/tmp/1');
-  await page.getByRole('button', { name: '保存目录' }).click();
+  await page.getByRole('button',{name:'选择工作区'}).click();
+  await page.getByRole('menuitem',{name:'乙'}).click();
   await page.waitForFunction(() => window.doctors.some(([root, id]) => root === '/tmp/1' && id === 'web-electron-verify'));
-  assert.deepEqual(await page.evaluate(() => window.saved), { key: 'pluginDirectory.web-electron-verify', value: '/tmp/1' });
+  assert.deepEqual(await page.evaluate(() => window.saved), undefined);
   await page.goto(base + '/tools');
   await page.evaluate(async () => {
     window.finishOldScan();

@@ -8,7 +8,7 @@ import test from 'node:test';
 import { preview } from 'vite';
 import { chromium } from 'playwright-core';
 
-test('workspace folders fill the plugin draft and stay local to each tool', async t => {
+test('named workspace scopes cover every member without disclosing directories', async t => {
   const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'loom-picker-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const env = { ...process.env, HOME: home, USERPROFILE: home, SHADOW_TOOLCHAIN_CACHE_DIR: path.join(home, 'cache') };
@@ -54,7 +54,10 @@ test('workspace folders fill the plugin draft and stay local to each tool', asyn
     if (cmd === 'feishu_table' && args.action === 'web-read') return '{"id":"web","kind":"web","fields":[],"rows":[],"content":"测试文档正文"}';
     if (cmd === 'global_sources') return '{"ok":true,"result":{"entries":[]}}';
     if (cmd === 'run_project_preflight') return '{"exists":true,"hasTsconfig":true}';
-    if (cmd === 'query_telemetry') return '{"ok":true,"result":{"totalCalls":3,"events":[]}}';
+    if (cmd === 'query_file_locks') return '{"ok":true,"result":{"locks":[]}}';
+    if (cmd === 'query_telemetry') return JSON.stringify({ok:true,result:{revision:1,activeCalls:[],events:[
+      {id:'same-id',timestamp:new Date().toISOString(),caller:'codex',tool:args.projectRoot===a?'openPanel':args.projectRoot===b?'findContact':'sourceAction'}
+    ]}});
     if (cmd === 'query_sources') return JSON.stringify({ ok: true, result: { sources: [
       { alias: '进度', url: 'https://demo.feishu.cn/base/' + path.basename(args.projectRoot), kind: 'feishu-table' },
     ] } });
@@ -64,11 +67,11 @@ test('workspace folders fill the plugin draft and stay local to each tool', asyn
     if (cmd === 'pick_workspace_directories') return picks.shift();
     if (cmd === 'manage_operation_history') {
       const request = JSON.parse(args.request);
-      if (['workspace-graph', 'directory-workspaces', 'recent-directories'].includes(request.action)) {
+      if (['monitored-workspaces','source-workspace','workspace-graph', 'directory-workspaces', 'recent-directories'].includes(request.action)) {
         return execFileSync(process.execPath, ['modules/toolchain/dist/cli/daemon-cli.js', 'history', '--input', '-'],
           { env, input: args.request, encoding: 'utf8' });
       }
-      if (request.action === 'list' && request.project === a) {
+      if (request.action === 'list' && request.workspace?.name === '商城') {
         return JSON.stringify({ items: [{ id: 'filtered', action: '前端操作', status: 'success', at: 1 }], page: 0, total: 1 });
       }
       return '{"items":[],"page":0,"total":0}';
@@ -132,12 +135,22 @@ test('workspace folders fill the plugin draft and stay local to each tool', asyn
   assert.deepEqual(cli('list'), [{ name: '商城', folders: [a, b] }]);
   await go('tools/codegraph');
   await open();
-  await select('选择整个工作区 商城');
-  await button('分析跨仓关系').click();
-  await page.getByText('findContact', { exact: true }).first().waitFor();
-  await page.getByLabel('搜索跨仓关系').fill('openPanel');
-  await page.getByText('main.ts:2', { exact: true }).waitFor();
-  await page.getByText('index.ts:1', { exact: true }).waitFor();
+  assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['商城']);
+  await select('商城');
+  const graph = page.getByLabel('代码关系星图');
+  await graph.waitFor();
+  assert.equal(await graph.locator('line').count(), 1);
+  assert.equal(await graph.getByRole('button').count(), 2);
+  await graph.getByRole('button',{name:'main.ts'}).click();
+  await page.getByText('findContact · index.ts:1', { exact: true }).first().waitFor();
+  await button('放大').click();
+  await button('复位').click();
+  await button('只看跨仓').click();
+  await page.getByLabel('搜索星图').fill('openPanel');
+  await page.getByText('openPanel · main.ts:2', { exact: true }).waitFor();
+  await page.getByText('findContact · index.ts:1', { exact: true }).waitFor();
+  await page.getByLabel('搜索星图').clear();
+  await page.getByText('高级工具 · 索引和符号查询').click();
   await button('批量启用').click();
   await button('确认启用').waitFor();
   await button('取消').click();
@@ -148,47 +161,34 @@ test('workspace folders fill the plugin draft and stay local to each tool', asyn
   if (process.env.LOOM_SCREENSHOT_DIR) {
     await page.screenshot({ animations: 'disabled', path: path.join(process.env.LOOM_SCREENSHOT_DIR, 'workspace-graph.png') });
   }
-  await button('backend').click();
-  assert.equal(await page.locator('#plugin-directory').inputValue(), b);
-  assert.equal(await button('批量建图').count(), 0);
-  assert.deepEqual(settings, { theme: 'light' });
+  const privateScope = async () => {
+    const main = await page.locator('main').innerHTML();
+    for (const path of [a,b]) assert.ok(!main.includes(path),'workspace directory leaked');
+    assert.doesNotMatch(main,/插件目录|选择目录|保存目录|最近目录|资料源保存仓库|筛选仓库/);
+  };
+  await privateScope();
   await go('tools/git-safety');
   await open();
-  await select('选择整个工作区 商城');
+  await select('商城');
   await button('为全部仓库创建快照').click();
   await button('取消').click();
+  await privateScope();
   assert.equal(calls.filter(([cmd]) => cmd === 'create_safety_snapshot').length, 0);
-  await open();
-  assert.equal(await page.getByRole('menuitem', { name: '管理工作区' }).count(), 0);
-  await select(b);
-  assert.equal(await page.locator('#plugin-directory').inputValue(), b);
-  assert.deepEqual(settings, { theme: 'light' });
-  await button('保存目录').click();
-  await page.waitForFunction(() => document.querySelector('#plugin-directory')?.value && document.querySelector('#plugin-directory')?.disabled === false);
-  assert.equal(settings['pluginDirectory.git-safety'], b);
-  await go('monitor?tab=devops');
-  await open();
-  await select(a);
-  await page.getByTitle(a, { exact: true }).waitFor();
-  await button('重置').click();
-  await page.getByTitle(b, { exact: true }).waitFor();
+  assert.deepEqual(settings, {theme:'light'});
+  const service = execFileSync(process.execPath,['modules/toolchain/dist/cli/daemon-cli.js','workspaces','source-root','商城'],{env,encoding:'utf8'}).trim();
   await go('monitor');
   await open();
-  await select('选择整个工作区 商城');
-  await page.getByLabel('工作区汇总').getByText(b, { exact: true }).waitFor();
-  await page.getByLabel('工作区汇总').getByText(a, { exact: true }).waitFor();
-  await open();
-  await select(a);
-  await page.waitForFunction(dir => document.querySelector('[aria-label="监控目录"]')?.value === dir, a);
-  await go('monitor?tab=history');
-  await open();
-  await select('选择整个工作区 商城');
-  await page.getByLabel('工作区汇总').getByText(b, { exact: true }).waitFor();
-  await page.getByLabel('工作区汇总').getByText(a, { exact: true }).waitFor();
-  await open();
-  await select(a);
-  await page.getByTitle(a, { exact: true }).waitFor();
-  await page.getByText('前端操作', { exact: true }).waitFor();
+  await select('商城');
+  for (const tool of ['openPanel','findContact','sourceAction']) await page.getByRole('table').getByText(tool).first().waitFor();
+  await privateScope();
+  await tab('端口与安全快照').click();
+  await button('创建快照').click();
+  await button('取消').click();
+  for(const root of [a,b]) assert.ok(calls.some(([cmd,args])=>cmd==='list_git_worktrees' && args.projectRoot===root));
+  assert.ok(!calls.some(([cmd,args])=>cmd==='list_git_worktrees' && args.projectRoot===service));
+  await tab('操作历史与回滚').click();
+  await page.getByText('前端操作', {exact:true}).waitFor();
+  await privateScope();
   await go('tools');
   await tab('插件市场').waitFor();
   assert.equal(await page.getByText('AI 接入', { exact: true }).count(), 0);
@@ -212,31 +212,15 @@ test('workspace folders fill the plugin draft and stay local to each tool', asyn
     assert.equal(await button('重置').count(), 0, route);
     const start = calls.length;
     await open();
-    if (route === 'feishu' && process.env.LOOM_SCREENSHOT_DIR) {
-      await page.getByRole('menuitem', { name: '选择整个工作区 商城' }).waitFor();
-      await page.screenshot({ animations: 'disabled', path: path.join(process.env.LOOM_SCREENSHOT_DIR, 'whole-workspace.png') });
+    await select('商城');
+    await button('选择工作区').getByText('商城',{exact:true}).waitFor();
+    if (!route.startsWith('tools')) {
+      await page.getByRole('combobox').first().waitFor();
+      const sourceCalls=calls.slice(start).filter(([cmd])=>cmd==='query_sources');
+      assert.ok(sourceCalls.length,route);
+      for(const [,args] of sourceCalls) assert.match(args.projectRoot,/source-workspaces/);
     }
-    await page.getByRole('menuitem', { name: '选择整个工作区 商城' }).getByText('商城', { exact: true }).click();
-    await button('选择工作区').getByText('商城 · 全部 2 个目录').waitFor();
-    if (route.startsWith('tools')) {
-      for (const dir of [a, b]) await page.getByLabel('工作区汇总').getByText(dir, { exact: true }).waitFor();
-    } else {
-      if (route === 'feishu') {
-        await page.getByRole('combobox', { name: '选择飞书资料源' }).click();
-        await page.getByRole('option', { name: 'frontend · 进度' }).waitFor();
-        await page.getByRole('option', { name: 'backend · 进度' }).click();
-        await button('打开链接').click();
-        await page.getByText('当前链接所属仓库 · backend').waitFor();
-        assert.ok(calls.some(([cmd, args]) => cmd === 'feishu_table' && args.projectRoot === b && args.url.endsWith('/backend')));
-        await button('添加').click();
-        assert.equal(await page.getByLabel('资料源保存仓库').inputValue(), '');
-      }
-      for (const dir of [a, b]) assert.ok(calls.slice(start).some(([cmd, args]) => cmd === 'query_sources' && args.projectRoot === dir), route);
-    }
-    await open();
-    await select(a);
-    await page.getByRole('group', { name: '工作区仓库' }).waitFor({ state: 'detached' });
-    await page.getByTitle(a, { exact: true }).waitFor();
+    await privateScope();
     if (route === 'feishu') {
       const cliLogin = button('飞书 CLI 扫码授权');
       const webLogin = button('使用网页登录');
@@ -290,13 +274,14 @@ test('workspace folders fill the plugin draft and stay local to each tool', asyn
   assert.ok(calls.some(([cmd, args]) => cmd === 'list_installed_skills' && args.projectRoot === a));
   assert.ok(calls.some(([cmd, args]) => cmd === 'run_project_preflight' && args.projectRoot === a));
   assert.ok(calls.every(([cmd, args]) => cmd !== 'configure_harness' || args.project === ''));
-  assert.ok(calls.some(([cmd, args]) => cmd === 'query_sources' && args.projectRoot === a));
+  assert.ok(!calls.some(([cmd,args])=>cmd==='query_sources' && [a,b].includes(args.projectRoot)));
+  for(const action of ['list_installed_skills','run_project_preflight']) assert.ok(calls.some(([cmd,args])=>cmd===action && args.projectRoot===b));
   await go('tools/dbhub');
   await button('选择工作区').waitFor();
   await button('切换深浅主题').click();
   cli('rename', '商城', '商城开发');
   await open();
-  await page.getByRole('group', { name: '商城开发' }).waitFor();
+  await page.getByRole('menuitem', { name: '商城开发' }).waitFor();
   await page.keyboard.press('Escape');
   await go('workspaces');
   await page.getByRole('heading', { name: '商城开发' }).waitFor();
@@ -339,7 +324,7 @@ test('workspace folders fill the plugin draft and stay local to each tool', asyn
   }
   await page.getByText('暂无工作区', { exact: true }).waitFor();
   assert.deepEqual(cli('list'), []);
-  assert.equal(settings['pluginDirectory.git-safety'], b);
+  assert.equal(settings['pluginDirectory.git-safety'], undefined);
   assert.deepEqual(errors, []);
   assert.deepEqual([a, b, c].map(dir => fs.readdirSync(dir)), before);
 });

@@ -62,7 +62,7 @@ export function OnboardingModal({ onClose }: { onClose: () => void }) {
       setChecking(name);
       try {
         if (!plugin) throw new Error('插件未注册');
-        if (plugin.scope === 'project' && !scope(id)) throw new Error('请在插件详情页配置目录');
+        if (plugin.scope === 'project' && !scope(id)) throw new Error('请在插件详情页选择工作区');
         const { report, warning } = await pluginsBridge.setEnabled(scope(id), id, true);
         const checked = report ?? await readDoctor(scope(id), id);
         recordDoctor(scope(id), id, checked);

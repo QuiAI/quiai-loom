@@ -1,6 +1,6 @@
 {
   "name": "quiai-loom",
-  "version": "0.5.14",
+  "version": "0.5.15",
   "private": true,
   "description": "QuiAI Loom — Modular AI Shadow Toolchain Desktop Workbench (Tauri 2 + React 19), Sub-ms Rust CLI & VitePress Landing Site",
   "workspaces": [

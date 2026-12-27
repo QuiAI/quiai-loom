@@ -1,5 +1,5 @@
-import type { DirectoryWorkspace } from '@quiai/loom-protocol';
-import { folderLabel } from '@/lib/workspaceReads';
+import type { SourceWorkspace } from '@/components/SourceScope';
+import { sourceMessage } from '@/components/SourceLoginBar';
 import { FeishuWebTasksPanel, PasteWebGrid } from '@/components/FeishuWebData';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -49,7 +49,9 @@ function displayValue(value: unknown): string {
   return String(value);
 }
 
-export function FeishuPage({ projectRoot, group, onConnected }: { projectRoot: string; group?: DirectoryWorkspace; onConnected?: () => void }) {
+export function FeishuPage({ projectRoot, workspace, onConnected }: {
+  projectRoot: string; workspace?: SourceWorkspace; onConnected?: () => void;
+}) {
   const [session, setSession] = useState<FeishuSessionState>({ loggedIn: false });
   const [loadingSession, setLoadingSession] = useState(true);
   const [mode, setMode] = useState<'web' | 'browser' | 'lark-cli' | 'self-built'>();
@@ -235,7 +237,7 @@ export function FeishuPage({ projectRoot, group, onConnected }: { projectRoot: s
       setTable(data);
     } catch (err) {
       setTable(null);
-      const message = webOnly ? feishuAuthError(err) : err instanceof Error ? err.message : String(err);
+      const message = webOnly ? feishuAuthError(err) : sourceMessage(err);
       setTableError(message);
       if (webOnly && message.includes('失效')) setSession({ loggedIn: false, authMode: 'web', error: message });
     } finally {
@@ -324,7 +326,7 @@ export function FeishuPage({ projectRoot, group, onConnected }: { projectRoot: s
       setEditingRowId(null);
       await handleLoadTable(tableUrl);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      toast.error(sourceMessage(err));
     } finally {
       setMutating(false);
     }
@@ -351,7 +353,7 @@ export function FeishuPage({ projectRoot, group, onConnected }: { projectRoot: s
       setConfirmDeleteRow(null);
       await handleLoadTable(tableUrl);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      toast.error(sourceMessage(err));
     } finally {
       setMutating(false);
     }
@@ -404,7 +406,7 @@ export function FeishuPage({ projectRoot, group, onConnected }: { projectRoot: s
             </button>
           </div>
         )}
-        {(authError || session.error) && <StateBanner kind="error" message={authError || session.error} />}
+        {(authError || session.error) && <StateBanner kind="error" message={sourceMessage(authError || session.error)} />}
         {loginBusy && (
           <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -426,7 +428,7 @@ export function FeishuPage({ projectRoot, group, onConnected }: { projectRoot: s
                 {progress.qr && <img src={progress.qr} alt="飞书扫码授权二维码" className="h-44 w-44 rounded-lg bg-white p-2" />}
                 <div className="space-y-2">
                   <p>{mode === 'web' ? '请在系统浏览器确认授权，完成后返回此页。' : '请用手机飞书扫码确认。'}</p>
-                  {progress.message && <StateBanner kind="error" message={progress.message} />}
+                  {progress.message && <StateBanner kind="error" message={sourceMessage(progress.message)} />}
                   {progress.url && (
                     <Button variant="ghost" size="sm" className="text-[var(--fg-muted)]" onClick={() => void reopenAuthorization()}>
                       <ExternalLink className="h-3.5 w-3.5" />{mode === 'web' ? '重新打开授权页' : '在浏览器打开本次授权'}
@@ -484,8 +486,7 @@ export function FeishuPage({ projectRoot, group, onConnected }: { projectRoot: s
           <span className="text-sm font-medium">{webOnly ? '飞书网页资料' : '飞书多维表格 / 电子表格 / 文档读写'}</span>
         </div>
 
-        <SourceWorkbench projectRoot={projectRoot} group={group} key={projectRoot} section="feishu" onOpen={(url, root) => void handleLoadTable(url, root)} />
-        {group && tableRoot && <p className="text-xs text-[var(--fg-muted)]">当前链接所属仓库 · {folderLabel(tableRoot, group.folders)}</p>}
+        <SourceWorkbench projectRoot={projectRoot} workspace={workspace} key={projectRoot} section="feishu" onOpen={(url, root) => void handleLoadTable(url, root)} />
 
         <div className="flex gap-2">
           <input
@@ -507,7 +508,7 @@ export function FeishuPage({ projectRoot, group, onConnected }: { projectRoot: s
           <span>读取链接指定的表格视图。无法自动读取时，可粘贴有权复制的选区。</span>
           <PasteWebGrid onRead={grid => { setFilter(''); setLimit(100); setTableError(''); setTable(grid); }} />
         </div>}
-        {tableError && <StateBanner kind="error" title="读取飞书数据失败" description={tableError} />}
+        {tableError && <StateBanner kind="error" title="读取飞书数据失败" description={sourceMessage(tableError)} />}
 
         {table && (
           <div className="space-y-3 pt-2">

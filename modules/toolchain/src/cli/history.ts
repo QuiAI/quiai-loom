@@ -8,13 +8,13 @@ import type { DirectoryWorkspace, DirectoryWorkspaceEdit } from '@quiai/loom-pro
 import { ShadowWorkspace } from '../workspace/shadow-workspace.js';
 import { openFeishuWorkspaceConfig } from '../plugins/market.js';
 import { resolvePluginDir } from '../tools/sources-registry.js';
-import { directoryWorkspaces, parseDirectoryEdit } from './directory-workspaces.js';
+import { directoryWorkspaces, monitoredWorkspaces, parseDirectoryEdit, sourceWorkspace } from './directory-workspaces.js';
 
 interface WorkspaceItem { id: string; path: string; name: string; folders?: string[]; sources?: unknown[] }
 interface Request {
   action: string; pluginId?: string; destination?: string; id?: string; project?: string; search?: string; status?: string;
   confirmed?: boolean; token?: string; page?: number; key?: string; value?: string;
-  workspace?: DirectoryWorkspace;
+  workspace?: DirectoryWorkspace; overview?: boolean;
   edit?: DirectoryWorkspaceEdit; expected?: DirectoryWorkspace[];
   before?: WorkspaceItem[]; after?: WorkspaceItem[];
   settings?: Record<string, string>;
@@ -83,7 +83,15 @@ function hydratedRegistry(data: WorkspaceItem[], commitLegacy?: () => void) {
 export async function historyRequest(request: Request) {
   const ctx = projectContext();
   const id = request.id || '';
-  const filter = { pluginId: request.pluginId, project: request.project ? projectContext(request.project).project : '', search: request.search, status: request.status };
+  let projects: string[] | undefined;
+  if (request.workspace && ['list','export','export-file'].includes(request.action)) {
+    const group = (await monitoredWorkspaces(readCliRegistry)).find(g => g.name === request.workspace!.name);
+    if (!group || JSON.stringify(group.folders) !== JSON.stringify(request.workspace.folders)) {
+      throw new Error('工作区已变化，请重新选择。');
+    }
+    projects = [...group.folders, ...(group.service ? [group.service] : [])].map(dir => projectContext(dir).project);
+  }
+  const filter = { projects, pluginId: request.pluginId, project: request.project ? projectContext(request.project).project : '', search: request.search, status: request.status };
   const unreadable: string[] = [];
   const coverage = () => unreadable.length ? { incomplete: true, unreadable } : {};
   const exportRows = (items: ReturnType<typeof listHistory>) => unreadable.length ? { items, ...coverage() } : items;
@@ -171,8 +179,10 @@ export async function historyRequest(request: Request) {
         throw new Error('工作区目录已更改，请重新选择工作区。');
       }
       const { analyzeWorkspace } = await import('../plugins/workspace-graph.js');
-      return analyzeWorkspace(group, request.search);
+      return analyzeWorkspace(group, request.search, request.overview === true);
     }
+    case 'monitored-workspaces': return monitoredWorkspaces(readCliRegistry);
+    case 'source-workspace': return sourceWorkspace(readCliRegistry, request.workspace?.name ?? '', request.workspace?.folders);
     case 'directory-workspaces': return directoryWorkspaces(readCliRegistry, request.edit, request.expected);
     case 'recent-directories': return directorySuggestions(readDocument(ctx, 'preferences') as Record<string, string>);
     case 'preferences-read': return readDocument(ctx, 'preferences');
@@ -244,13 +254,27 @@ async function selectedWorkspace(name?: string) {
 }
 
 export async function cliWorkspaces(args: string[]) {
+  if (args[0] === 'source-root') {
+    try {
+      const names = args.slice(1).filter(arg => arg !== '--json');
+      if (names.length !== 1) throw new Error('请使用 workspaces source-root <名称>。');
+      const { root } = await sourceWorkspace(readCliRegistry, names[0]);
+      console.log(args.includes('--json') ? JSON.stringify({ ok: true, result: { root } }) : root);
+    } catch (error) {
+      console.log(JSON.stringify({ ok: false, code: 'WORKSPACE_SOURCE_ERROR', incomplete: true, message: String(error) }));
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (args[0] === 'graph' || args[0] === 'run') {
     try {
       const [command, name, ...rest] = args.filter(arg => arg !== '--json');
       const group = await selectedWorkspace(name);
+      const overview = command === 'graph' && rest.includes('--overview');
+      if (overview) rest.splice(rest.indexOf('--overview'), 1);
       if (command === 'graph' && rest.length > 1) throw new Error('请使用 workspaces graph <名称> [符号或路径]。');
       const result = command === 'graph'
-        ? (await import('../plugins/workspace-graph.js')).analyzeWorkspace(group, rest[0])
+        ? (await import('../plugins/workspace-graph.js')).analyzeWorkspace(group, rest[0], overview)
         : await (await import('./workspace-run.js')).runWorkspace(group, rest);
       if (result.incomplete) {
         console.log(JSON.stringify({ ok: false, incomplete: true, code: 'WORKSPACE_INCOMPLETE', result }));

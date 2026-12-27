@@ -1,3 +1,7 @@
+import type { DirectoryWorkspace } from '@quiai/loom-protocol';
+import { WorkspacePicker } from '@/components/WorkspacePicker';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import { readWorkspace } from '@/lib/workspaceReads';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, ExternalLink, RefreshCw, Search, ShieldCheck, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -11,14 +15,27 @@ import {
 } from '@/bridge/skills';
 import { Badge, Button, Card, StateBanner } from '@/components/ui/primitives';
 
-export function SkillsPage({ projectRoot }: { projectRoot: string }) {
-  const [scope, setScope] = useState<SkillScope>('global');
+export function SkillsPage() {
+  const [group,choose] = useState<DirectoryWorkspace>();
+  return <>
+    <WorkspacePicker selected={group} onGroup={choose} fallback="全局" onClear={()=>choose(undefined)} />
+    <SkillInventory key={JSON.stringify(group)} group={group} />
+  </>;
+}
+
+type SkillRow = InstalledSkill & { root:string };
+type Offer = CatalogItem & { targets:string[] };
+const globalRoots = [''];
+function SkillInventory({group}:{group?:DirectoryWorkspace}) {
+  const scope: SkillScope = group ? 'project' : 'global';
+  const roots = group?.folders ?? globalRoots;
+  const [pending,setPending] = useState<SkillRow>();
   const [tab, setTab] = useState<'installed' | 'catalog'>('installed');
   const [query, setQuery] = useState('');
   const [clientFilter, setClientFilter] = useState('all');
 
-  const [installed, setInstalled] = useState<InstalledSkill[]>([]);
-  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [installed, setInstalled] = useState<SkillRow[]>([]);
+  const [catalog, setCatalog] = useState<Offer[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -27,18 +44,30 @@ export function SkillsPage({ projectRoot }: { projectRoot: string }) {
     setLoading(true);
     setError('');
     try {
-      const [skillsList, catalogList] = await Promise.all([
-        skillsBridge.readSkills(projectRoot || ''),
-        skillsBridge.readCatalog(projectRoot || '', scope),
-      ]);
-      setInstalled(skillsList);
-      setCatalog(catalogList);
+      const rows = await readWorkspace(roots,root=>Promise.all([
+        skillsBridge.readSkills(root),skillsBridge.readCatalog(root,scope)
+      ]),new AbortController().signal);
+      const offers=new Map<string,Offer>();
+      const list:SkillRow[]=[];
+      for(const {root,data} of rows){
+        if (!data) {setError('部分技能读取失败，请刷新重试。');continue;}
+        const [skills,catalog] = data;
+        list.push(...skills.filter(item=>item.scope===scope).map(item=>({...item,root})));
+        for(const entry of catalog){
+          const offer=offers.get(entry.skill.id) ?? {...entry,targets:[] as string[],installed:[],missing:[],occupied:[],canInstall:false} as Offer;
+          if(entry.canInstall) {offer.targets.push(root);offer.canInstall=true;offer.action=entry.action;offer.status=entry.status;}
+          for(const key of ['installed','missing','occupied'] as const) offer[key]=[...new Set([...offer[key],...entry[key]])];
+          offers.set(entry.skill.id,offer);
+        }
+      }
+      setInstalled(list);
+      setCatalog([...offers.values()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [projectRoot, scope]);
+  }, [roots, scope]);
 
   useEffect(() => {
     void loadAll();
@@ -69,11 +98,12 @@ export function SkillsPage({ projectRoot }: { projectRoot: string }) {
     [filteredInstalled],
   );
 
-  const handleInstall = async (item: CatalogItem) => {
+  const handleInstall = async (item: Offer) => {
     setBusyKey(`install:${item.skill.id}`);
     try {
-      const res = await skillsBridge.install(projectRoot || '', item.skill, scope);
-      toast.success(`已安装 ${item.skill.name}（写入 ${res.paths?.length ?? 1} 处）`);
+      const rows=await readWorkspace(item.targets,root=>skillsBridge.install(root,item.skill,scope),new AbortController().signal);
+      if(rows.some(row=>'error' in row)) toast.error('部分安装失败，请刷新检查。');
+      else toast.success('已安装 '+item.skill.name);
       await loadAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -82,11 +112,11 @@ export function SkillsPage({ projectRoot }: { projectRoot: string }) {
     }
   };
 
-  const handleToggle = async (item: InstalledSkill) => {
+  const handleToggle = async (item: SkillRow) => {
     setBusyKey(`toggle:${item.id}`);
     try {
       const next = item.enabled === false;
-      await skillsBridge.setEnabled(projectRoot || '', item, next);
+      await skillsBridge.setEnabled(item.root, item, next);
       toast.success(`${item.name} 已${next ? '启用' : '停用'}`);
       await loadAll();
     } catch (err) {
@@ -96,10 +126,10 @@ export function SkillsPage({ projectRoot }: { projectRoot: string }) {
     }
   };
 
-  const handleRemove = async (item: InstalledSkill) => {
+  const handleRemove = async (item: SkillRow) => {
     setBusyKey(`remove:${item.id}`);
     try {
-      await skillsBridge.remove(projectRoot || '', item);
+      await skillsBridge.remove(item.root, item);
       toast.success(`已移除 ${item.name}`);
       await loadAll();
     } catch (err) {
@@ -111,6 +141,15 @@ export function SkillsPage({ projectRoot }: { projectRoot: string }) {
 
   return (
     <div className="space-y-4">
+      <Dialog open={!!pending} onOpenChange={open=>{if(!open)setPending(undefined);}}>
+        <DialogContent><DialogTitle>移除技能？</DialogTitle>
+          <DialogDescription>确认移除 {pending?.name}？</DialogDescription>
+          <DialogFooter>
+            <Button variant="outline" onClick={()=>setPending(undefined)}>取消</Button>
+            <Button onClick={()=>{if(pending)void handleRemove(pending);setPending(undefined);}}>确认移除</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">Skills 技能市场与管理</h1>
@@ -119,23 +158,6 @@ export function SkillsPage({ projectRoot }: { projectRoot: string }) {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-md border border-[var(--border)] p-0.5 text-xs">
-            <button
-              type="button"
-              className={`rounded px-2.5 py-1 ${scope === 'global' ? 'bg-[var(--accent)] text-[var(--accent-fg)]' : ''}`}
-              onClick={() => setScope('global')}
-            >
-              全局目录
-            </button>
-            <button
-              type="button"
-              className={`rounded px-2.5 py-1 ${scope === 'project' ? 'bg-[var(--accent)] text-[var(--accent-fg)]' : ''}`}
-              onClick={() => setScope('project')}
-              disabled={!projectRoot}
-            >
-              当前项目
-            </button>
-          </div>
           <Button variant="outline" size="sm" onClick={() => void loadAll()} disabled={loading}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             刷新
@@ -194,7 +216,7 @@ export function SkillsPage({ projectRoot }: { projectRoot: string }) {
             {filteredInstalled.map((item) => {
               const isReadOnly = item.origin === 'repository' || (!item.manageable && !item.removable);
               return (
-                <Card key={item.id} className="space-y-2 p-4">
+                <Card key={item.root+item.id} className="space-y-2 p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="truncate text-sm font-medium">{item.name}</div>
@@ -210,7 +232,7 @@ export function SkillsPage({ projectRoot }: { projectRoot: string }) {
                     </Badge>
                   </div>
                   <div className="truncate rounded bg-[var(--surface)] px-2 py-1 font-mono text-[11px] text-[var(--fg-muted)]">
-                    {item.path}
+                    {group ? group.name + ' · ' + (roots.indexOf(item.root)+1) : '全局'}
                   </div>
                   <div className="flex items-center justify-between pt-1 text-xs">
                     <span className="text-[var(--fg-muted)]">
@@ -232,7 +254,7 @@ export function SkillsPage({ projectRoot }: { projectRoot: string }) {
                           variant="outline"
                           size="sm"
                           disabled={busyKey !== null}
-                          onClick={() => void handleRemove(item)}
+                          onClick={() => setPending(item)}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                           移除

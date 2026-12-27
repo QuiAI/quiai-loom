@@ -59,6 +59,8 @@ try {
   fs.writeFileSync(path.join(folders[1], 'index.ts'), 'export function lookup() { return 42; }');
   const created = cli('workspaces', 'folders', 'create', 'sample', ...folders);
   assert.deepEqual(created.result, [{ name: 'sample', folders }]);
+  const overview = cli('workspaces', 'graph', 'sample', '--overview', '--json');
+  assert.equal(overview.result.files.length, 2);
   const graph = cli('workspaces', 'graph', 'sample', 'lookup', '--json');
   assert.ok(graph.result.relations.some(edge => edge.kind === 'call' && edge.from.repo === 0 && edge.to.repo === 1));
   assert.deepEqual(cli('workspaces', 'list'), []);

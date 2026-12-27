@@ -35,7 +35,7 @@ export function GraphifyPanel({ projectRoot }: { projectRoot: string }) {
   return (
     <Card className="space-y-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">建图与查询</h2>
+        <h2 className="text-sm font-semibold">高级索引工具</h2>
         <div className="flex flex-wrap gap-2">
           {(Object.keys(actions) as Action[]).map(action => (
             <Button key={action} size="sm" variant={action === 'build' ? 'primary' : 'outline'}
@@ -59,7 +59,7 @@ export function GraphifyPanel({ projectRoot }: { projectRoot: string }) {
           <div>{result.nodes} 个节点 · {result.edges} 条关系 · {new Date(result.builtAt).toLocaleString()}</div>
           {result.diagnostics?.map((line, i) => <div key={i} className="break-all text-[var(--fg-muted)]">{line}</div>)}
         </div>
-      ) : <StateBanner kind="empty" message="当前项目目录还没有图谱，请先构建图谱。" />)}
+      ) : <StateBanner kind="empty" message="当前工作区还没有图谱，请先构建图谱。" />)}
     </Card>
   );
 }

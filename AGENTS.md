@@ -29,8 +29,8 @@
 
 ## 3. 防回归禁区（改动前必核对）
 - **真实状态**　未配置目录时保持为空，不预置示例工作区、假链接、待办或成功状态。桌面、CLI 和 Agent 共用全局待办。
-- **目录选择**　工作区是可选的多目录收藏。仅在「设置 → 工作区」`/settings?tab=workspaces` 使用 `WorkspaceEditor` 管理，CLI 对应 `shadow-check workspaces folders`。新建与追加目录均使用原生多选或多行粘贴，去重后整批保存。所有 `WorkspacePicker` 必须支持点击外层工作区名选择整组，点击子项选择单仓。资料源按仓库路径和别名区分，同名源分别保留，增删、登录与写入按所属仓库执行。整组仅在当前页面生效，单仓草稿须点击「保存目录」才切换插件目录。批量启用和创建快照均需确认，逐仓保留结果，CLI 使用 `shadow-check workspaces run`。CodeGraph 与 Graphify 共用目录。禁止引入全局当前工作区，禁止通过收藏修改旧 `workspaces.json` 的资料授权、插件开关或待办范围。
-- **跨仓图谱**　`shadow-check workspaces graph` 和桌面共用只读的 JS、TS、Vue 脚本静态分析。仅解析所选目录内的源码，不执行项目代码。与 CodeGraph、Graphify 分仓建图相互独立，禁止按同名符号猜测跨仓调用。
+- **工作区**　实际目录仅在「设置 → 工作区」`/settings?tab=workspaces` 的 `WorkspaceEditor` 展示和管理，支持原生多选与多行粘贴。CLI 对应 `shadow-check workspaces folders`。其他页面使用 `WorkspacePicker`，只展示和选择工作区名。禁止路径输入、最近目录、成员选择、保存目录、隐式回退首仓以及全局当前工作区。CodeGraph 和 Graphify 共享选择，星图默认使用 `workspaces graph --overview`。批量启用和创建快照必须确认。监控按范围合并实时流、历史与文件锁，保留部分失败提示。
+- **资料范围**　飞书、蓝湖和其他资料源使用 `SourceScope`。工作区独立资料空间由 `shadow-check workspaces source-root <名称>` 解析，改名和成员变更须保留身份，删除后同名重建必须隔离。旧链接操作保留原归属，禁止改写旧 `workspaces.json` 授权、插件开关和全局待办。
 - **界面与路由**　沿用 `apps/desktop/src/components/ui/` 的 React 组件和 `src/index.css` 主题变量，验证浅色与深色模式。React Bits 动效使用 `src/components/react-bits/` 并随包保留 `public/react-bits-license.md`，遵循系统减弱动效偏好。首页为「工作台」。路由见 `src/App.tsx` 的 HashRouter，导航见 `src/layout/AppShell.tsx`。保留服务可见性、各 Hub 的标签页和旧深链跳转。
 - **操作确认**　删除、移除、强杀和强制解锁必须先请求二次确认，再执行操作。沿用现有受控 Dialog 确认流程。取消不得写入数据。
 - **AI 接入**　桌面启动时在 `src/main.tsx` 调用一次无项目的 `sync`，在「设置 → AI 接入」管理。保留内部 `ai-harness` 适配器和项目开关，插件市场和岗位预设不展示它。自动接入只更新受管项，保留个人配置、关闭或断开偏好和显式指定的项目。默认按客户端调用目录定位 Git 仓库，工作区选择仅影响预检、规则同步和项目启动命令。CLI 对应 `shadow-check harness status|sync|on|off`。测试注入时隔离 HOME、客户端配置目录和缓存。

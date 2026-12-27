@@ -90,7 +90,8 @@ Usage:
   shadow-check workspaces [list|add <path> [name]|rename <id> <name>|remove <id> --yes]
   shadow-check workspaces folders [list|create <name> <paths...>|add <name> <paths...>|rename <name> <new-name>]
   shadow-check workspaces folders [remove <name> <path>|delete <name>] --yes
-  shadow-check workspaces graph <name> [symbol-or-path] [--json]
+  shadow-check workspaces source-root <name> [--json]
+  shadow-check workspaces graph <name> [--overview] [symbol-or-path] [--json]
   shadow-check workspaces run <name> <plugin-id> <action> [symbol] [--yes] [--json]
   shadow-check history [list|recent-directories|export|export-file [path]|preview <id>|restore <id> [--token <token>] --yes|remove <id> --yes] [--project <dir>] [--search <text>]
   shadow-check feishu [install|uninstall --yes|login|status|logout|list|create|update|delete|pull] [options]

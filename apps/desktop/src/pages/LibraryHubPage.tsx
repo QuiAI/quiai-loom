@@ -1,4 +1,4 @@
-import { DirectoryScope } from '@/components/WorkspacePicker';
+import { SourceScope } from '@/components/SourceScope';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { SourceWorkbench } from '@/pages/SourceWorkbench';
 import type { SourceSection } from '@/lib/sourceSections';
@@ -13,9 +13,9 @@ export function LibraryHubPage({ section }: { section?: SourceSection }) {
   }
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <DirectoryScope area="sources" key={section} placeholder="未选择项目目录 · 当前仅管理全局资料源" plugin={section === 'lanhu' ? 'lanhu-design' : 'builtin-document'}>
-        {(root, group) => <SourceWorkbench group={group} projectRoot={root} section={section} />}
-      </DirectoryScope>
+      <SourceScope key={section}>
+        {(root, workspace) => <SourceWorkbench projectRoot={root} workspace={workspace} section={section} />}
+      </SourceScope>
     </div>
   );
 }
