@@ -1,6 +1,6 @@
 // Offline component fixture. No preview server, desktop build or real daemon.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -9,7 +9,17 @@ import { chromium } from 'playwright-core';
 
 test('source login, recovery, refresh failure and confirmed logout', async t => {
   const home = mkdtempSync(path.join(tmpdir(), 'loom-source-login-'));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+  let browser;
+  t.after(async () => {
+    // Chrome may hold GPU cache files under the isolated Windows profile.
+    await browser?.close();
+    rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+  });
+  // Chrome resolves the default profile under Local AppData before it accepts
+  // Playwright's separate debugging profile. Keep both inside the test setup.
+  if (process.platform === 'win32') {
+    mkdirSync(path.join(home, 'AppData', 'Local'), { recursive: true });
+  }
   const desktop = path.resolve('apps/desktop');
   const result = await build({
     absWorkingDir: desktop, write: false, bundle: true, jsx: 'automatic',
@@ -23,11 +33,10 @@ test('source login, recovery, refresh failure and confirmed logout', async t => 
         <SourceWorkbench key={section + projectRoot} section={section} projectRoot={projectRoot} />);
     ` },
   });
-  const browser = await chromium.launch({
+  browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
     env: { HOME: home, USERPROFILE: home, TMPDIR: home, PATH: process.env.PATH },
   });
-  t.after(() => browser.close());
   const page = await browser.newPage({ offline: true });
   page.setDefaultTimeout(3500);
   const project = path.join(home, 'fixture');
