@@ -37,6 +37,8 @@ test('#252 counts require a complete read of the global queue', {
   const noCounts = async () => {
     for (const label of ['待完成', '已完成', '全部']) assert.equal(await tab(label).count(), 1);
   };
+  // The dashboard has the same error text until the lazy route mounts.
+  await tab('待完成').waitFor();
   await page.getByText('项目读取失败').waitFor();
   await noCounts();
   await page.evaluate(() => { window.empty = true; });

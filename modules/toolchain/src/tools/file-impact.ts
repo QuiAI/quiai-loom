@@ -3,6 +3,7 @@ import type * as TS from 'typescript';
 import fs from 'node:fs';
 import path from 'node:path';
 import { listSourceFiles } from './source-files.js';
+import { pythonImpact } from './python-impact.js';
 
 const SOURCE_EXTS = new Set(['.ts', '.tsx', '.mts', '.cts', '.cjs', '.js', '.jsx', '.mjs', '.vue']);
 
@@ -154,6 +155,10 @@ export function analyzeFileImpact(projectRoot: string, targetFile: string): File
     ? path.resolve(targetFile)
     : path.resolve(absRoot, targetFile);
   const relTarget = normalizePosix(absRoot, absTarget);
+  if (relTarget.endsWith('.py')) {
+    const result = pythonImpact(absRoot, relTarget);
+    return formatImpact(relTarget, result.exports, result.importers, result.warnings);
+  }
   const exportsSet = new Set<string>();
   if (fs.existsSync(absTarget)) {
     const content = fs.readFileSync(absTarget, 'utf8');
@@ -184,9 +189,13 @@ export function analyzeFileImpact(projectRoot: string, targetFile: string): File
     }
   }
 
+  return formatImpact(relTarget, [...exportsSet], importers, [...unresolvedSet]);
+}
+
+function formatImpact(relTarget: string, exportsList: string[], importers: string[], unresolvedAliases: string[]): FileImpactResult {
   importers.sort();
-  const exportsList = Array.from(exportsSet).sort();
-  const unresolvedAliases = Array.from(unresolvedSet).sort();
+  exportsList.sort();
+  unresolvedAliases.sort();
   const incomplete = unresolvedAliases.length > 0;
 
   const lines = [

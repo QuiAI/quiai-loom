@@ -19,6 +19,8 @@
 
 ## 2. 仓库目录地图
 
+Python 影响分析由 CLI 与 MCP 共用的 `modules/toolchain/src/tools/python-impact.ts` 处理。使用 PATH 中项目外的 Python 3 隔离解析 AST，禁止导入目标模块。缺失解释器、文件不可读或语法错误须报告影响范围不完整。
+
 项目上下文从根目录 `pyproject.toml` 的 `[project]` 读取 Python 名称和版本约束。变更地图时同步核对 Rust CLI 和 TypeScript MCP 的源码后缀、忽略目录和顶层符号提取，回归见 `repo_map::tests` 与 `modules/toolchain/test/python-context.test.ts`。
 - `crates/shadow-core/` 提供 Rust 标准库实现的 NDJSON IPC、JSON 解析和工作区路径哈希。
 - `crates/shadow-check/` 构建原生 CLI。命令解析见 `src/cli.rs`，分发见 `src/main.rs`、`src/commands/`。转发选项与 Node 共用 `modules/toolchain/runtime/forwarded-options.json`。

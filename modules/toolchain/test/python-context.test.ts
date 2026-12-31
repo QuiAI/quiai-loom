@@ -5,6 +5,7 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { inspectProjectContext } from '../src/context/project-context.js';
 import { generateRepoMap } from '../src/tools/repo-map.js';
+import { analyzeFileImpact } from '../src/tools/file-impact.js';
 
 function fixture(t: TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-python-'));
@@ -12,6 +13,44 @@ function fixture(t: TestContext) {
   fs.writeFileSync(path.join(root, 'pyproject.toml'), '[project]\nname = "sample"\nrequires-python = ">=3.11"\n');
   return root;
 }
+
+test('Python impact finds namespace packages, aliases, relative and multiline imports without running source', t => {
+  const root = fixture(t);
+  for (const [file, text] of Object.entries({
+    'backend/echo/worker.py': 'raise RuntimeError()\nclass Worker: pass\nasync def sync(): pass\nVALUE: int = 1\ndef _internal(): pass',
+    'backend/echo/app.py': 'from . import worker as local',
+    'backend/views/view.py': 'from ..echo.worker import sync',
+    'tests/test_sync.py': 'from backend.echo import (\n worker as w,\n)\nimport backend.echo.worker',
+    'service.py': 'def main():\n import os, backend.echo.worker as w',
+    'other/worker.py': '# import backend.echo.worker\ntext = "from backend.echo import worker"',
+    'other/app.py': 'from . import worker',
+    'venv/other.py': 'import backend.echo.worker',
+    'web.ts': "import x from '@/missing'",
+  })) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  }
+  const result = analyzeFileImpact(root, 'backend/echo/worker.py');
+  assert.deepEqual(result.exports, ['VALUE', 'Worker', 'sync']);
+  assert.deepEqual(result.importers, ['backend/echo/app.py', 'backend/views/view.py', 'service.py', 'tests/test_sync.py']);
+  assert.equal(result.incomplete, false);
+  assert.equal(fs.existsSync(path.join(root, 'backend/echo/__pycache__')), false);
+});
+
+test('Python src layout reports parse gaps, missing targets and fresh edits', t => {
+  const root = fixture(t);
+  fs.mkdirSync(path.join(root, 'src/pkg'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'src/pkg/mod.py'), 'def run(): pass');
+  fs.writeFileSync(path.join(root, 'broken.py'), 'def bad(:');
+  fs.writeFileSync(path.join(root, 'client.py'), 'from pkg.mod import run');
+  const result = analyzeFileImpact(root, 'src/pkg/mod.py');
+  assert.deepEqual(result.importers, ['client.py']);
+  assert.equal(result.incomplete, true);
+  assert.deepEqual(result.unresolvedAliases, ['broken.py']);
+  fs.writeFileSync(path.join(root, 'client.py'), 'pass');
+  assert.deepEqual(analyzeFileImpact(root, 'src/pkg/mod.py').importers, []);
+  assert.equal(analyzeFileImpact(root, '../external.py').incomplete, true);
+});
 
 test('Python manifest and top-level declarations appear without reading the virtualenv', t => {
   const root = fixture(t);
