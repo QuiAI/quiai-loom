@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { parse as parseToml } from 'smol-toml';
 import type { ProjectContextSummary } from '@quiai/loom-protocol';
 import { detectHostTsconfig, parseJsonc } from '../../runtime/host-tsconfig.mjs';
 
@@ -56,6 +57,25 @@ export function inspectProjectContext(projectRoot: string): ProjectContextSummar
       if (allDeps.typescript) frameworks.push(`TypeScript ${allDeps.typescript}`);
     } catch {
       // ignore malformed package.json
+    }
+  }
+
+  const pyproject = path.join(absRoot, 'pyproject.toml');
+  if (fs.existsSync(pyproject)) {
+    try {
+      const stat = fs.lstatSync(pyproject);
+      if (stat.isFile() && stat.size <= 512 * 1024) {
+        const { project } = parseToml(fs.readFileSync(pyproject, 'utf8'));
+        if (project && typeof project === 'object' && !Array.isArray(project) && 'name' in project &&
+            typeof project.name === 'string' && /^[a-zA-Z0-9_.-]+$/.test(project.name)) {
+          if (!fs.existsSync(pkgPath)) projectName = project.name;
+          const version = 'requires-python' in project ? project['requires-python'] : undefined;
+          frameworks.push(typeof version === 'string' && /^[0-9.*!=<>~, ]+$/.test(version)
+            ? 'Python ' + version : 'Python');
+        }
+      }
+    } catch {
+      // A malformed or unreadable optional manifest must not hide the JS context.
     }
   }
 

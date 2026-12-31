@@ -6,6 +6,8 @@ use std::process::Command;
 const IGNORED_DIRS: &[&str] = &[
     ".git",
     "node_modules",
+    "venv",
+    "__pycache__",
     "dist",
     "build",
     "out",
@@ -23,7 +25,7 @@ const IGNORED_DIRS: &[&str] = &[
 ];
 
 const SOURCE_EXTS: &[&str] = &[
-    "ts", "tsx", "vue", "js", "jsx", "mjs", "cjs", "rs", "json", "toml", "css", "scss",
+    "ts", "tsx", "vue", "js", "jsx", "mjs", "cjs", "rs", "py", "json", "toml", "css", "scss",
 ];
 
 fn load_gitignore_tokens(project_root: &Path) -> HashSet<String> {
@@ -107,6 +109,20 @@ fn extract_compact_symbols(rel_path: &str, content: &str) -> Vec<String> {
                     }
                 }
             }
+            "py" => {
+                for (prefix, kind) in [("def ", "fn"), ("async def ", "fn"), ("class ", "class")] {
+                    if let Some(rest) = line.strip_prefix(prefix) {
+                        let name: String = rest
+                            .trim_start()
+                            .chars()
+                            .take_while(|c| c.is_alphanumeric() || *c == '_')
+                            .collect();
+                        if !name.is_empty() {
+                            push_sym(format!("{kind} {name}"), &mut symbols, &mut seen);
+                        }
+                    }
+                }
+            }
             "rs" => {
                 if t.starts_with("#[tauri::command]") {
                     push_sym("#[tauri::command]".to_string(), &mut symbols, &mut seen);
@@ -169,7 +185,10 @@ fn score_file(rel_path: &str, focus_paths: &[String]) -> i32 {
         }
     }
 
-    if lower.ends_with("package.json") || lower.ends_with("cargo.toml") {
+    if lower.ends_with("package.json")
+        || lower.ends_with("cargo.toml")
+        || lower.ends_with("pyproject.toml")
+    {
         score += 40;
     }
     if lower.ends_with("app.vue")
@@ -504,6 +523,22 @@ pub fn skim_file_skeleton(project_root: &str, file_arg: &str) -> Result<String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn python_sources_include_top_level_symbols_without_virtualenv() {
+        let tmp = crate::test_workspace::TempDir::new("python-map");
+        let root = &tmp.0;
+        fs::create_dir(root.join("venv")).unwrap();
+        fs::write(root.join("venv/vendor.py"), "def vendor(): pass").unwrap();
+        fs::write(
+            root.join("audit.py"),
+            "class Audit:\n    def nested(self): pass\nasync def fetch(): pass\ndef run(): pass\n",
+        )
+        .unwrap();
+        let map = generate_repo_map(root.to_str().unwrap(), &[], 500, 6).unwrap();
+        assert!(map.contains("audit.py") && map.contains("class Audit, fn fetch, fn run"));
+        assert!(!map.contains("nested") && !map.contains("vendor"));
+    }
 
     #[test]
     fn focus_precedes_scan_limit_in_plain_and_git_directories() {

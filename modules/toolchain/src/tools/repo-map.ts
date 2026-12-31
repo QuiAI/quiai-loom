@@ -5,6 +5,8 @@ import path from 'node:path';
 const DEFAULT_IGNORED_DIRS = new Set([
   '.git',
   'node_modules',
+  'venv',
+  '__pycache__',
   'dist',
   'build',
   'out',
@@ -30,6 +32,7 @@ const SOURCE_EXTS = new Set([
   '.mjs',
   '.cjs',
   '.rs',
+  '.py',
   '.json',
   '.toml',
   '.css',
@@ -90,6 +93,9 @@ function extractCompactSymbols(relPath: string, content: string): string[] {
       }
       const ipc = line.match(/ipcMain\.handle\(\s*['"]([^'"]+)['"]/);
       if (ipc) push(`ipc:${ipc[1]}`);
+    } else if (ext === '.py') {
+      const match = rawLine.match(/^(async def|def|class)\s+([\p{L}_][\p{L}\p{N}_]*)/u);
+      if (match) push((match[1] === 'class' ? 'class ' : 'fn ') + match[2]);
     } else if (ext === '.rs') {
       if (line.startsWith('#[tauri::command]')) push('#[tauri::command]');
       const m = line.match(/^pub\s+(?:async\s+)?(fn|struct|enum|trait)\s+([A-Za-z0-9_]+)/);
@@ -109,7 +115,7 @@ function scorePath(relPath: string, focus: string[]): number {
       score += 200;
     }
   }
-  if (lower.endsWith('package.json') || lower.endsWith('cargo.toml')) score += 40;
+  if (lower.endsWith('package.json') || lower.endsWith('cargo.toml') || lower.endsWith('pyproject.toml')) score += 40;
   if (
     lower.endsWith('app.vue') ||
     lower.endsWith('main.ts') ||

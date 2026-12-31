@@ -22,6 +22,7 @@
 | --- | --- | --- |
 | 前端 | 前端开发 | 在项目根目录执行 `shadow-check map --focus src --budget 800`，核对目录摘要与入口文件，再用 `shadow-check impact <file> --json` 检查公共模块引用。[插件目录](../plugins/) |
 | 后端 | 后端 / 全栈 | 为测试库配置只读凭据，用 `shadow-check plugin dbhub schema --json` 读回已知表名，检查是否截断。[DBHub](../plugins/dbhub) |
+| Python 开发 | 后端 / 全栈 | 在包含 `pyproject.toml` 的根目录运行 `shadow-check context`，核对 `[project]` 中的名称和 Python 版本约束。用 `shadow-check map --budget 800` 检查 `.py` 文件及顶层类、函数和异步函数。地图默认跳过虚拟环境目录 `.venv` 和 `venv`。 |
 | 全栈 | 后端 / 全栈 | 在联调环境执行 `shadow-check ports list`，将前端和 API 的监听端口、PID 与「端口雷达」逐项对照。[端口雷达](../plugins/port-radar) |
 | 产品 | 通用办公 / 产品 | 选定已授权需求表，执行 `shadow-check pull requirements --strict`，对照原表的一条需求编号和最近修改的字段。[飞书 CLI](./harness-workflow) |
 | 运营 | 通用办公 / 产品 | 在「工作台 → 新建待办」输入「复核活动上线时间」，执行 `shadow-check todo --project . --strict`，把读回的编号和标题发给交接人。[待办验收](./getting-started#verify) |
